@@ -1,5 +1,5 @@
 // The head-up display, drawn over the picture. Everything on it comes from the numbers that Rattle reports.
-import { KINDS } from './text.js';
+import { KINDS, own } from './text.js';
 const deg = 57.29578, F = '"Saira Condensed", "IBM Plex Sans KR", "Malgun Gothic", sans-serif';
 export function makeHud(canvas) {
   const c = canvas.getContext('2d'); let W = 0, H = 0, S = 1, blink = 0, flashes = [], lockAge = 0;
@@ -17,11 +17,11 @@ export function makeHud(canvas) {
   }
   function draw(r, dt, opt) {
     const w = canvas.clientWidth, h = canvas.clientHeight, d = Math.min(devicePixelRatio || 1, 2); if (canvas.width !== Math.round(w * d) || canvas.height !== Math.round(h * d)) { canvas.width = Math.round(w * d); canvas.height = Math.round(h * d); }
-    W = canvas.width; H = canvas.height; S = Math.max(.72 * d, Math.min(W / 1280, H / 720)); const compact = w < 700 || h < 430; c.clearRect(0, 0, W, H); c.lineJoin = 'round'; blink += dt; const on = blink % .5 < .3, q = read(r), view = r[25];
+    W = canvas.width; H = canvas.height; S = Math.max((opt.touch ? .84 : .72) * d, Math.min(W / 1280, H / 720)); const compact = w < 700 || h < 430; c.clearRect(0, 0, W, H); c.lineJoin = 'round'; blink += dt; const on = blink % .5 < .3, q = read(r), view = r[25];
     if (opt.hidden) return q;
     if (view === 7) { drawFlashes(dt); return q; }
     c.shadowColor = 'rgba(0,16,8,.95)'; c.shadowBlur = 5 * S; const fast = view === 4 || view === 5; const col = r[9] < 35 && on ? A : G;
-    const nose = q.at(q.back.map(v => -v)), pit = view === 1, X = pit || view !== 3 ? nose.x : W / 2, Y = pit || view !== 3 ? nose.y : H / 2, aim = nose.front && view < 3;
+    const nose = q.at(q.back.map(v => -v)), pit = view === 1, X = pit || view !== 3 ? nose.x : W / 2, Y = pit || view !== 3 ? nose.y : H / 2, aim = nose.front && own(view) && view !== 3 && view !== 11 && view !== 13;
     if (!fast) {
       if (aim) {
         // Boresight, and where it really flies.
@@ -40,12 +40,12 @@ export function makeHud(canvas) {
       const ox = pit ? 106 * S : Math.min(250 * S, W * .27), y0 = (pit ? Y : H / 2) + (pit ? 6 * S : 0), xl = (pit ? X : W / 2) - ox, xr = (pit ? X : W / 2) + ox, box = (x, s, big, small) => { const bw = 92 * S, bh = 31 * S; c.fillStyle = 'rgba(0,18,9,.32)'; c.fillRect(s < 0 ? x - bw : x, y0 - bh / 2, bw, bh); line([[x, y0 - bh / 2], [x + bw * s, y0 - bh / 2], [x + bw * s, y0 + bh / 2], [x, y0 + bh / 2], [x - 8 * S * s, y0]], col, 1.6, true); text(big, s < 0 ? x - 7 * S : x + bw - 7 * S, y0 + 8 * S, 24, WHT, 'right'); text(small, s < 0 ? x - bw + 2 * S : x + 2 * S, y0 - bh / 2 - 6 * S, 12.5, col, 'left'); };
       box(xl, -1, Math.round(r[0] * 3.6), '속도 km/h'); box(xr, 1, Math.max(0, Math.round(r[1])), '고도 m');
       text(`M ${r[3].toFixed(2)}`, xl - 7 * S, y0 + 36 * S, 15, col, 'right'); text(`${r[4].toFixed(1)} G`, xl - 7 * S, y0 + 54 * S, 15, Math.abs(r[4]) > 7.5 ? A : col, 'right'); text(`α ${r[5].toFixed(0)}°`, xl - 7 * S, y0 + 72 * S, 15, r[5] > 24 ? A : col, 'right'); if (r[2] < 900) text(`R ${Math.max(0, Math.round(r[2]))}`, xr + 85 * S, y0 + 36 * S, 15, r[2] < 150 && r[53] < .5 ? A : col, 'right');
-      // Throttle.
-      { const x = xl - 104 * S, y = y0 + 80 * S, hh = 126 * S, t = r[7]; c.fillStyle = 'rgba(0,18,9,.35)'; c.fillRect(x, y - hh, 7 * S, hh); c.fillStyle = r[8] > .02 ? A : col; c.fillRect(x, y - hh * t, 7 * S, hh * t); line([[x - 3 * S, y - hh * .8], [x + 10 * S, y - hh * .8]], col, 1.2); if (r[54] > .1) text('BRK', x + 3 * S, y + 17 * S, 13, A, 'center'); if (r[53] > .01) text(r[53] > .99 ? 'GEAR' : 'GEAR…', x + 3 * S, y + 32 * S, 13, A, 'center'); }
+      // Throttle. The lever on the screen says the same.
+      if (!opt.touch || opt.bare) { const x = xl - 104 * S, y = y0 + 80 * S, hh = 126 * S, t = r[7]; c.fillStyle = 'rgba(0,18,9,.35)'; c.fillRect(x, y - hh, 7 * S, hh); c.fillStyle = r[8] > .02 ? A : col; c.fillRect(x, y - hh * t, 7 * S, hh * t); line([[x - 3 * S, y - hh * .8], [x + 10 * S, y - hh * .8]], col, 1.2); if (r[54] > .1) text('BRK', x + 3 * S, y + 17 * S, 13, A, 'center'); if (r[53] > .01) text(r[53] > .99 ? 'GEAR' : 'GEAR…', x + 3 * S, y + 32 * S, 13, A, 'center'); }
       // Rudder: how far the pedals are down, between the names of what moves them.
       if (opt.rudder) { const x = xl - (pit ? 14 : 40) * S, y = y0 + 95 * S, m = 28 * S, p = r[110]; c.fillStyle = 'rgba(0,18,9,.35)'; c.fillRect(x - m, y - 3.5 * S, m * 2, 7 * S); c.fillStyle = WHT; c.fillRect(Math.min(x, x + m * p), y - 3.5 * S, Math.abs(m * p), 7 * S); line([[x, y - 7 * S], [x, y + 7 * S]], col, 1.4); text(opt.rudder[0], x - m - 9 * S, y + 5 * S, 14, p < -.05 ? WHT : col, 'center', 700); text(opt.rudder[1], x + m + 9 * S, y + 5 * S, 14, p > .05 ? WHT : col, 'center', 700); text('러더', x, y + 20 * S, 12.5, col, 'center'); }
       // Heading.
-      if (!compact) { const y = pit ? 44 * S : 40 * S, k = 5.4 * S, hd = (r[6] + 360) % 360; c.save(); c.beginPath(); c.rect(W / 2 - 165 * S, 0, 330 * S, 80 * S); c.clip(); for (let a = Math.ceil((hd - 32) / 5) * 5; a < hd + 32; a += 5) { const x = W / 2 + (a - hd) * k, n = ((a % 360) + 360) % 360; line([[x, y], [x, y - (n % 10 ? 5 : 9) * S]], col, 1.3); if (n % 10 === 0) text(n % 90 ? String(n / 10).padStart(2, '0') : 'NESW'[n / 90], x, y - 13 * S, n % 90 ? 13 : 16, col, 'center'); } c.restore(); line([[W / 2, y + 3 * S], [W / 2 - 5 * S, y + 11 * S], [W / 2 + 5 * S, y + 11 * S]], col, 1.5, true); }
+      if (!compact) { const y = (pit ? 44 : 40) * S + (opt.touch ? 50 * d : 0), k = 5.4 * S, hd = (r[6] + 360) % 360; c.save(); c.beginPath(); c.rect(W / 2 - 165 * S, 0, 330 * S, y + 20 * S); c.clip(); for (let a = Math.ceil((hd - 32) / 5) * 5; a < hd + 32; a += 5) { const x = W / 2 + (a - hd) * k, n = ((a % 360) + 360) % 360; line([[x, y], [x, y - (n % 10 ? 5 : 9) * S]], col, 1.3); if (n % 10 === 0) text(n % 90 ? String(n / 10).padStart(2, '0') : 'NESW'[n / 90], x, y - 13 * S, n % 90 ? 13 : 16, col, 'center'); } c.restore(); line([[W / 2, y + 3 * S], [W / 2 - 5 * S, y + 11 * S], [W / 2 + 5 * S, y + 11 * S]], col, 1.5, true); }
     }
     // Who is around.
     lockAge = r[21] > 0 ? lockAge + dt : 0; let chosen = null;
@@ -74,7 +74,7 @@ export function makeHud(canvas) {
   }
   function warnings(r, q, on, X, Y) {
     if (r[24] < 9000) {
-      const near = r[24] < 1200, rate = near ? .16 : .34, lit = blink % rate < rate * .6; if (lit) text('MISSILE', W / 2, H * .30, near ? 38 : 30, R, 'center', 700);
+      const near = r[24] < 1200, rate = near ? .16 : .34, lit = blink % rate < rate * .6; if (lit) text('MISSILE', W / 2, Math.min(H * .30, H / 2 - 134 * S), near ? 38 : 30, R, 'center', 700);
       // From where it comes, seen from above.
       const h = r[6] / deg; for (const s of q.shots) if (s.atme) { const a = Math.atan2(s.x, -s.z) - h, R0 = 118 * S, x = W / 2 + Math.sin(a) * R0, y = H / 2 - Math.cos(a) * R0; c.save(); c.translate(x, y); c.rotate(a); c.fillStyle = R; c.beginPath(); c.moveTo(0, 12 * S); c.lineTo(9 * S, -6 * S); c.lineTo(-9 * S, -6 * S); c.fill(); c.restore(); }
     }
@@ -84,18 +84,20 @@ export function makeHud(canvas) {
   }
   function corner(r, q, compact, on, opt) {
     // Radar, bottom left.
-    const m = (compact ? 54 : 78) * S, x = (compact ? 70 : 108) * S, y = compact && opt.touch ? 78 * S : H - (compact ? 70 : 108) * S, h = r[6] / deg, range = 12000, k = m / range, ca = Math.cos(-h), sa = Math.sin(-h);
+    const m = (compact ? 54 : 78) * S, x = (compact ? 70 : 108) * S, y = opt.touch ? (compact ? 66 : 96) * S : H - (compact ? 70 : 108) * S, h = r[6] / deg, range = 12000, k = m / range, ca = Math.cos(-h), sa = Math.sin(-h);
     if (r[25] !== 1 || compact) { c.fillStyle = 'rgba(4,20,14,.42)'; c.beginPath(); c.arc(x, y, m, 0, 7); c.fill(); c.strokeStyle = 'rgba(141,255,176,.55)'; c.lineWidth = 1.2 * S; for (const s of [1, .5]) { c.beginPath(); c.arc(x, y, m * s, 0, 7); c.stroke(); } text('N', x + Math.sin(-h) * m * .88, y - Math.cos(-h) * m * .88 + 4 * S, 12, G, 'center'); line([[x, y - 6 * S], [x + 4.5 * S, y + 5 * S], [x, y + 2 * S], [x - 4.5 * S, y + 5 * S]], WHT, 1.5, true);
       const spot = (px, pz) => { let a = px * ca - pz * sa, b = px * sa + pz * ca; const l = Math.hypot(a, b); if (l > range) { a *= range / l; b *= range / l; } return [x + a * k, y + b * k, l > range]; };
       for (const t of q.targets) { const [a, b, far] = spot(t.wx, t.wz), color = t.side ? (t.goal ? R : A) : B; if (far && !t.now && !t.goal) continue; c.save(); c.translate(a, b); if (t.kind < 10) { c.rotate(t.heading - h); c.fillStyle = color; c.beginPath(); c.moveTo(0, -5 * S); c.lineTo(3.6 * S, 4 * S); c.lineTo(-3.6 * S, 4 * S); c.fill(); } else { c.fillStyle = color; c.fillRect(-2.6 * S, -2.6 * S, 5.2 * S, 5.2 * S); } c.restore(); if (t.now) { c.strokeStyle = WHT; c.lineWidth = 1.4 * S; c.strokeRect(a - 7 * S, b - 7 * S, 14 * S, 14 * S); } }
       for (const s of q.shots) { const [a, b] = spot(s.x, s.z); c.fillStyle = s.mine ? WHT : R; c.beginPath(); c.arc(a, b, 2 * S, 0, 7); c.fill(); } }
-    if (opt.touch) return arms(r, W - 24 * S, 92 * S, on, true); arms(r, W - 26 * S, H - 128 * S, on, false);
+    // Buttons carry their own numbers, so with them only the state of the aircraft is left.
+    if (opt.touch && !opt.bare) return health(r, W - 24 * S, 34 * S); arms(r, W - 26 * S, opt.touch ? 40 * S : H - 128 * S, on);
   }
-  function arms(r, x, y, on, small) {
+  function health(r, x, y) { const hp = Math.round(r[9]); text('기체', x - 92 * S, y, 17, hp < 35 ? R : 'rgba(141,255,176,.65)', 'right'); c.fillStyle = 'rgba(141,255,176,.22)'; c.fillRect(x - 78 * S, y - 9 * S, 78 * S, 8 * S); c.fillStyle = hp < 35 ? R : hp < 65 ? A : G; c.fillRect(x - 78 * S, y - 9 * S, 78 * S * hp / 100, 8 * S); }
+  function arms(r, x, y, on) {
     const row = (n, v, sel, yy, bars) => { text(n, x - 92 * S, yy, 17, sel ? WHT : 'rgba(141,255,176,.65)', 'right', sel ? 700 : 600); text(v, x, yy, sel ? 25 : 19, v <= 5 && on ? A : sel ? WHT : G, 'right', 700); if (bars) bars.forEach((t, i) => { const w = 78 * S / bars.length - 3 * S, a = x - 78 * S + i * (w + 3 * S); c.fillStyle = 'rgba(141,255,176,.22)'; c.fillRect(a, yy + 6 * S, w, 3 * S); c.fillStyle = t > 0 ? A : G; c.fillRect(a, yy + 6 * S, w * (1 - Math.min(1, t)), 3 * S); }); if (sel) line([[x - 176 * S, yy - 11 * S], [x - 168 * S, yy - 5 * S], [x - 176 * S, yy + 1 * S]], WHT, 2); };
-    row('미사일', r[10], !r[14], y, [r[15] / 3.4, r[16] / 3.4]); row('다중 유도', r[11], !!r[14], y + 32 * S, [r[17] / 7, r[18] / 7, r[19] / 7, r[20] / 7]); if (small) return; row('기총', r[12], false, y + 60 * S); row('플레어', r[13], false, y + 82 * S);
-    const hp = Math.round(r[9]); text('기체', x - 92 * S, y + 106 * S, 17, hp < 35 ? R : 'rgba(141,255,176,.65)', 'right'); c.fillStyle = 'rgba(141,255,176,.22)'; c.fillRect(x - 78 * S, y + 97 * S, 78 * S, 8 * S); c.fillStyle = hp < 35 ? R : hp < 65 ? A : G; c.fillRect(x - 78 * S, y + 97 * S, 78 * S * hp / 100, 8 * S);
+    row('미사일', r[10], !r[14], y, [r[15] / 3.4, r[16] / 3.4]); row('다중 유도', r[11], !!r[14], y + 32 * S, [r[17] / 7, r[18] / 7, r[19] / 7, r[20] / 7]); row('기총', r[12], false, y + 60 * S); row('플레어', r[13], false, y + 82 * S);
+    health(r, x, y + 106 * S);
   }
-  function drawFlashes(dt) { flashes = flashes.filter(f => (f.t += dt) < 1.7); flashes.forEach((f, i) => { const a = Math.min(1, f.t * 9) * Math.min(1, (1.7 - f.t) * 3), k = 1 + Math.max(0, .12 - f.t) * 3; c.globalAlpha = a; text(f.s, W / 2, H * .235 + i * 40 * S, 36 * k, f.color, 'center', 700); if (f.sub) text(f.sub, W / 2, H * .235 + i * 40 * S + 22 * S, 16, f.color, 'center'); c.globalAlpha = 1; }); }
+  function drawFlashes(dt) { const top = H * (H < 480 * S ? .37 : .235); flashes = flashes.filter(f => (f.t += dt) < 1.7); flashes.forEach((f, i) => { const a = Math.min(1, f.t * 9) * Math.min(1, (1.7 - f.t) * 3), k = 1 + Math.max(0, .12 - f.t) * 3; c.globalAlpha = a; text(f.s, W / 2, top + i * 40 * S, 36 * k, f.color, 'center', 700); if (f.sub) text(f.sub, W / 2, top + i * 40 * S + 22 * S, 16, f.color, 'center'); c.globalAlpha = 1; }); }
   return { draw, flash, read, clear() { c.clearRect(0, 0, canvas.width, canvas.height); flashes = []; } };
 }
