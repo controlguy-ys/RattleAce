@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RATTLER</title>
+<meta name="claude:search" content="A ray-traced jet fighter action game in the browser. The player flies a twin-engine fighter through three missions or free flight, dogfights enemy aces, strikes ships and bases, and can ride along with missiles. The cockpit, control surfaces, clouds, sea and mountains are all simulated and rendered by path-following kernels on WebGPU. Korean interface. Also: flight combat game, air combat, 전투기 게임, 비행 슈팅.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=Saira+Condensed:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="v4/style.css">
+</head>
+<body>
+<main id="root">
+  <canvas id="view" aria-label="게임 화면"></canvas>
+  <canvas id="hud"></canvas>
+  <div id="radio" aria-live="polite"></div>
+  <div id="touch" hidden>
+    <div id="stick"><i></i></div>
+    <div id="rudder"><i>러더</i></div>
+    <div id="pads">
+      <button data-k="up">가속</button><button data-k="dn">감속</button><button data-k="fire" class="big">미사일</button><button data-k="gun" class="big">기총</button><button data-k="1">표적</button><button data-k="4">무장</button><button data-k="flare">플레어</button><button data-k="2">시점</button><button data-k="pause" aria-label="일시정지">Ⅱ</button>
+    </div>
+  </div>
+  <section id="title" class="sheet">
+    <h1>RATTLER</h1>
+    <div id="missions"></div>
+    <div class="row"><button id="settings-open">설정</button><button id="keys-open">조작</button><button id="full" hidden>전체 화면</button></div>
+  </section>
+  <section id="pause" class="sheet" hidden><h2>일시정지</h2><div class="col"><button data-go="resume" class="main">계속</button><button data-go="again">다시 시작</button><button data-go="settings">설정</button><button data-go="keys">조작</button><button data-go="title">임무 선택</button></div></section>
+  <section id="end" class="sheet" hidden><h2 id="end-name"></h2><dl id="end-list"></dl><div class="row"><button data-go="next" class="main">다음 임무</button><button data-go="back" class="main">중간 지점부터</button><button data-go="again">다시</button><button data-go="title">임무 선택</button></div></section>
+  <dialog id="settings"><h2>설정</h2>
+    <label>난이도<select id="s-hard"><option value="0">쉬움</option><option value="1">보통</option><option value="2">어려움</option></select></label>
+    <label>화질<select id="s-quality"><option value="auto">자동</option><option value="0">낮음</option><option value="1">보통</option><option value="2">높음</option><option value="3">최고</option></select></label>
+    <label>미사일 시점<select id="s-shotcam"><option value="1">발사 키를 누르고 있을 때</option><option value="2">항상</option><option value="0">끔</option></select></label>
+    <label>기본 시점<select id="s-view"><option value="0">추적</option><option value="1">조종석</option><option value="2">기수</option></select></label>
+    <label>비행 보조<input type="checkbox" id="s-assist"></label>
+    <label>마우스로 조종<input type="checkbox" id="s-mouse"></label>
+    <label>마우스 감도<input type="range" id="s-sense" min="0.3" max="2.5" step="0.1"></label>
+    <label>상하 반전<input type="checkbox" id="s-invert"></label>
+    <label>전체 음량<input type="range" id="s-all" min="0" max="1" step="0.05"></label>
+    <label>음악<input type="range" id="s-music" min="0" max="1" step="0.05"></label>
+    <label>성능 표시<input type="checkbox" id="s-stats"></label>
+    <div class="row"><button data-close class="main">닫기</button></div></dialog>
+  <dialog id="keys"><h2>조작</h2><dl id="key-list"></dl><div class="row"><button data-close class="main">닫기</button></div></dialog>
+  <div id="load"><h1>RATTLER</h1><div class="bar"><i></i></div><p id="load-text">불러오는 중</p></div>
+  <output id="stats" hidden></output>
+</main>
+<script type="module" src="v4/main.js"></script>
+</body>
+</html>

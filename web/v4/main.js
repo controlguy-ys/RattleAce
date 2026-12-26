@@ -1,0 +1,102 @@
+// The page around the game: loading, menus, settings, and the loop that asks Rattle for one picture after another.
+import { load } from './core.js'; import { makeCard } from './card.js'; import { paint, displays } from './paint.js'; import { makeHud } from './hud.js'; import { makeInput, I } from './input.js'; import { makeSound } from './sound.js'; import { LINES, SPEAKERS, MISSIONS, KEYS } from './text.js';
+const $ = i => document.getElementById(i), root = $('root'), canvas = $('view');
+const set = Object.assign({ hard: 1, quality: 'auto', shotcam: 1, view: 0, real: false, mouse: false, sense: 1, invert: false, all: .8, music: .5, stats: false }, (() => { try { return JSON.parse(localStorage.getItem('rattler.set') ?? '{}'); } catch { return {}; } })());
+const keep = () => { try { localStorage.setItem('rattler.set', JSON.stringify(set)); } catch { /* it works without */ } };
+let best = {}; try { best = JSON.parse(localStorage.getItem('rattler.best') ?? '{}'); } catch { /* none yet */ }
+const bar = $('load').querySelector('i'), say = (s, k) => { if (s) $('load-text').textContent = s; bar.style.width = `${k * 100}%`; };
+let state = 'load', g, card, hud, input, sound = makeSound(), show, mission = 1, touch = matchMedia('(pointer: coarse)').matches;
+
+// ---------------------------------------------------------------- menus
+const time = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+function missions() { $('missions').replaceChildren(...MISSIONS.map(m => { const b = document.createElement('button'), n = document.createElement('b'), s = document.createElement('span'), e = document.createElement('em'); n.textContent = m.name; s.textContent = m.goal; e.textContent = best[m.id] ? `${best[m.id].toLocaleString()}점` : m.sky; b.append(n, e, s); b.onclick = () => begin(m.id); return b; })); }
+$('key-list').replaceChildren(...KEYS.flatMap(([k, v]) => { const a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = k; b.textContent = v; return [a, b]; }));
+const bind = (id, key, kind) => { const e = $(id); if (kind === 'check') { e.checked = key === 'real' ? !set.real : set[key]; } else e.value = set[key]; e.addEventListener('input', () => { set[key] = kind === 'check' ? (key === 'real' ? !e.checked : e.checked) : kind === 'text' ? e.value : +e.value; keep(); apply(); }); };
+bind('s-hard', 'hard'); bind('s-quality', 'quality', 'text'); bind('s-shotcam', 'shotcam'); bind('s-view', 'view'); bind('s-assist', 'real', 'check'); bind('s-mouse', 'mouse', 'check'); bind('s-sense', 'sense'); bind('s-invert', 'invert', 'check'); bind('s-all', 'all'); bind('s-music', 'music'); bind('s-stats', 'stats', 'check');
+function apply() { sound.volume(set.all, set.music); $('stats').hidden = !set.stats; if (!set.mouse && document.pointerLockElement) document.exitPointerLock(); }
+for (const d of ['settings', 'keys']) { $(d).querySelector('[data-close]').onclick = () => $(d).close(); $(`${d}-open`).onclick = () => $(d).showModal(); }
+const act = { resume, back: () => begin(mission, true), again: () => begin(mission), title: toTitle, settings: () => $('settings').showModal(), keys: () => $('keys').showModal(), next: () => begin(MISSIONS[(MISSIONS.findIndex(m => m.id === mission) + 1) % MISSIONS.length].id) };
+for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => act[b.dataset.go]();
+document.addEventListener('click', e => { if (e.target.closest?.('button')) { sound.start(); sound.volume(set.all, set.music); sound.click(); } });
+
+// Everything that changes between flying and the menus.
+function go(to) { state = to; root.classList.toggle('play', to === 'play'); menu.was = null; if (to !== 'play' && document.pointerLockElement) document.exitPointerLock(); }
+function begin(id, half) {
+  const old = half && g.call('command', 12, 0, 0, 0); mission = id; sound.start(); sound.volume(set.all, set.music); sound.hush(false); if (!old) g.call('start', id, set.hard); g.call('command', 8, set.view, 0, 0); g.call('command', 5, 0, 0, 0); input.clear(); input.grab(); hud.clear(); const r = g.report; said = old ? r[32] : 0; kills = old ? [r[30], r[59]] : [0, 0]; ended = 0; queue.length = 0; line = null; $('radio').replaceChildren();
+  for (const s of ['title', 'pause', 'end']) $(s).hidden = true; $('touch').hidden = !touch; go('play'); forget = true; calmAt = performance.now() + 1500; document.activeElement?.blur?.();
+}
+function toTitle() { g.call('start', 9, 0); g.call('command', 5, 0, 0, 0); hud.clear(); $('radio').replaceChildren(); queue.length = 0; line = null; missions(); $('title').hidden = false; $('pause').hidden = $('end').hidden = true; $('touch').hidden = true; go('title'); forget = true; }
+function pause() { if (state !== 'play') return state === 'pause' ? resume() : undefined; go('pause'); g.call('command', 5, 1, 0, 0); $('pause').hidden = false; $('touch').hidden = true; input.clear(); sound.hush(true); $('pause').querySelector('.main').focus(); }
+function resume() { go('play'); input.clear(); input.grab(); g.call('command', 5, 0, 0, 0); $('pause').hidden = true; $('touch').hidden = !touch; sound.hush(false); document.activeElement?.blur?.(); }
+document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') pause(); });
+let locked = false; document.addEventListener('pointerlockchange', () => { const was = locked; locked = !!document.pointerLockElement; if (was && !locked && state === 'play' && set.mouse) pause(); });
+addEventListener('keydown', e => { if (state === 'pause' && (e.code === 'Escape' || e.code === 'KeyP') && !$('settings').open && !$('keys').open) { e.preventDefault(); e.stopImmediatePropagation(); resume(); } });
+addEventListener('pointerdown', e => { if (e.pointerType === 'touch') { touch = true; if (state === 'play') $('touch').hidden = false; } }, true);
+function finish(won) {
+  const r = g.report, m = MISSIONS.find(q => q.id === mission), hp = Math.round(r[9]), score = Math.round(r[29] + (won ? 3000 + hp * 20 + Math.max(0, 600 - r[28]) * 5 : 0)); go('end'); queue.length = 0; line = null; $('radio').replaceChildren(); $('end-name').textContent = won ? '임무 완료' : '격추당함';
+  if (won && score > (best[mission] ?? 0)) { best[mission] = score; try { localStorage.setItem('rattler.best', JSON.stringify(best)); } catch { /* only for this visit then */ } }
+  $('end-list').replaceChildren(...[['임무', m.name], ['시간', time(r[28])], ['격추', r[30]], ['지상 · 함선', r[59]], ['점수', score.toLocaleString()]].flatMap(([a, b]) => { const x = document.createElement('dt'), y = document.createElement('dd'); x.textContent = a; y.textContent = b; return [x, y]; })); $('end').querySelector('[data-go=next]').hidden = !won; $('end').querySelector('[data-go=back]').hidden = won || !r[57]; $('end').hidden = false; $('touch').hidden = true; $('end').querySelector('button:not([hidden])').focus();
+}
+
+// A gamepad walks through the menus: up and down, A to choose, B to go back.
+const menu = { was: null };
+function padMenu() {
+  const q = input.gamepad(); if (!q) return; const b = n => q.buttons[n]?.pressed ?? false, now = [b(12) || q.axes[1] < -.55, b(13) || q.axes[1] > .55, b(14) || q.axes[0] < -.55, b(15) || q.axes[0] > .55, b(0), b(1), b(9)], was = menu.was; menu.was = now; if (!was) return; const hit = now.map((v, i) => v && !was[i]); if (!hit.includes(true)) return; root.classList.add('pad');
+  const open = [$('settings'), $('keys')].find(d => d.open), box = open ?? ['pause', 'end', 'title'].map($).find(s => !s.hidden); if (!box) return; const list = [...box.querySelectorAll('button, select, input')].filter(e => e.offsetParent), i = list.indexOf(document.activeElement), e = list[i], turn = +hit[3] - +hit[2];
+  if (turn && e?.tagName === 'SELECT') { e.selectedIndex = Math.max(0, Math.min(e.length - 1, e.selectedIndex + turn)); e.dispatchEvent(new Event('input', { bubbles: true })); } else if (turn && e?.type === 'range') { if (turn > 0) e.stepUp(2); else e.stepDown(2); e.dispatchEvent(new Event('input', { bubbles: true })); }
+  else if (hit[0] || hit[1] || turn) { const to = list[i < 0 ? 0 : (i + (hit[1] || turn > 0 ? 1 : -1) + list.length) % list.length]; to?.focus(); to?.scrollIntoView({ block: 'nearest' }); }
+  else if (hit[4]) e?.click(); else if (hit[5]) { if (open) open.close(); else if (state === 'pause') resume(); } else if (hit[6] && !open && state === 'pause') resume();
+  // The page may be without focus of its own in its frame, so the choice is marked by hand.
+  for (const q of document.querySelectorAll('.on')) q.classList.remove('on'); document.activeElement?.classList.add('on');
+}
+addEventListener('pointermove', () => root.classList.remove('pad'));
+// The whole screen, where the browser allows it. Leaving it also pauses, since Escape does both.
+const full = $('full'); full.hidden = !document.fullscreenEnabled; full.onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => { full.hidden = true; }); };
+document.addEventListener('fullscreenchange', () => { full.textContent = document.fullscreenElement ? '창 화면' : '전체 화면'; if (!document.fullscreenElement && state === 'play') pause(); });
+
+// ---------------------------------------------------------------- what is said
+let said = 0, kills = [0, 0], ended = 0, line = null; const queue = [];
+function talk(r, dt) {
+  const n = r[32]; for (let k = Math.max(said, n - 16); k < n; k++) for (const l of LINES[r[33 + (k & 15)]] ?? []) queue.push(l); said = n;
+  if (line && (line.t -= dt) <= 0) { line = null; $('radio').replaceChildren(); }
+  if (!line && queue.length) { const [who, what] = queue.shift(); line = { t: 1.5 + what.length * .085 }; const p = document.createElement('p'), b = document.createElement('b'); p.style.margin = 0; b.textContent = SPEAKERS[who]; p.append(b, what); if (who === 'x') p.className = 'foe'; $('radio').replaceChildren(p); sound.radio(); }
+  if (r[30] > kills[0]) hud.flash('격추', '#f4fff8', `${r[30]}`); if (r[59] > kills[1]) hud.flash('파괴', '#f4fff8'); kills = [r[30], r[59]];
+}
+
+// ---------------------------------------------------------------- pictures
+let forget = true, scale = .85, tier = 2, highest = 2, last = 0, count = 0, fps = 60, shownAt = 0;
+function sizes() {
+  const w = root.clientWidth, h = root.clientHeight, d = devicePixelRatio || 1, tiers = [540, 900, 1080, 1300], q = set.quality === 'auto' ? tier : +set.quality; let ow = w * d, oh = h * d; const most = Math.min(1, tiers[q] / Math.min(ow, oh), Math.sqrt(2_390_000 / (ow * oh))); ow = Math.max(64, Math.floor(ow * most)); oh = Math.max(64, Math.floor(oh * most));
+  const k = Math.min(set.quality === 'auto' ? scale : [.5, .67, .85, 1][q], Math.sqrt(1_470_000 / (ow * oh))); if (canvas.width !== ow || canvas.height !== oh) { canvas.width = ow; canvas.height = oh; } return [Math.max(48, Math.round(ow * k / 8) * 8), Math.max(48, Math.round(oh * k / 8) * 8), ow, oh, q];
+}
+// Looks for the size that the card manages. What counts is whether pictures are missing, since a card that has
+// little to do slows itself down and then seems to be busy.
+let pace = {}, calmAt = 0, ticks = 0, drew = 0, since = 0, roof = 9, roofAt = 0;
+function adapt(now) {
+  if (now - since < 800) return; const s = (now - since) / 1000, rate = drew / s, hz = ticks / s, load = card.total; ticks = drew = 0; since = now; pace = { fps: Math.round(rate), hz: Math.round(hz), load: +load.toFixed(1), scale: +scale.toFixed(2), tier }; if (now < calmAt) return; if (set.quality !== 'auto' || s > 2 || state === 'pause' || card.seen < 5) return;
+  const goal = Math.min(tier ? 56 : 36, hz * .92), least = tier ? .45 : .62, was = scale; if (now - roofAt > 12000) roof = 9;
+  if (rate < goal && load > (tier ? 7 : 14)) { roof = scale; roofAt = now; scale *= Math.max(.82, rate / goal * .97); if (scale < least && tier > 0) { tier--; scale = .75; roof = 9; } } else if (load < (tier ? 10 : 20)) { const to = scale * 1.09; if (to < roof * .98) scale = to; if (scale > 1.02 && tier && tier < highest) { tier++; scale = .72; } }
+  scale = Math.max(least, Math.min(1, scale)); if (Math.abs(scale - was) < .015) scale = was; else card.forget();
+}
+function frame(now) {
+  requestAnimationFrame(frame); ticks++; if (!g || card.lost || document.hidden) return; const real = Math.min((now - last) / 1000, .1); if (state !== 'play') padMenu(); if (card.busy > 1) return; last = now; drew++; fps += (1 / Math.max(real, .001) - fps) * .05;
+  if (state === 'title') { g.input.fill(0); g.input[I.FAR] = root.clientWidth > 900 ? -3.4 : 0; } else if (state === 'end') g.input.fill(0); else input.poll(real); if (state !== 'pause') g.call('step', Math.max(1, real * 1e6)); else g.call('step', 1);
+  const [w, h, ow, oh, q] = sizes(); card.draw(w, h, ow, oh, (forget ? 1 : 0) | (q === 0 ? 2 : 0)); forget = false; adapt(now); const r = g.report; root.classList.toggle('pit', state === 'play' && r[25] === 1);
+  const seen = hud.draw(r, real, { hidden: state !== 'play', touch, stats: set.stats, stick: input.stick(), rudder: touch ? null : input.gamepad() ? ['LB', 'RB'] : ['Q', 'E'] }); if (now - shownAt > (r[25] === 1 ? 66 : 400)) { shownAt = now; const b = Math.asin(Math.max(-1, Math.min(1, -r[83]))); show(r, { targets: seen.targets, shots: seen.shots, pitch: b, bank: Math.atan2(-r[77], r[80]), line: r[24] < 9000 ? 'MISSILE' : r[14] ? 'MRM  ' + (r[21] > 0 ? 'LOCK' : 'SRCH') : 'SRM  ' + (r[21] > 0 ? 'LOCK' : 'SRCH') }); card.screens = true; }
+  const foes = seen.targets.filter(t => t.side > 0 && t.dist < 9000).length; sound.mood(state === 'title' ? 1 : state === 'play' ? 1 : 0, state === 'title' ? .22 : r[24] < 6000 ? 1 : Math.min(1, .30 + foes * .22)); sound.frame(r, { live: state === 'play', gun: g.input[I.GUN] > 0 && r[25] < 4, on: k => { if (k === 6) hud.flash('빗나감', '#c9d6cd'); else if (state === 'play' && k === 3) input.rumble(1, .7, 260); else if (state === 'play' && k === 2) input.rumble(.15, .5, 140); } });
+  if (state === 'play') { talk(r, real); if (r[31] > 0 && !ended) { ended = 1; setTimeout(() => { if (state === 'play') finish(r[31] === 1); }, r[31] === 1 ? 300 : 500); } }
+  if (set.stats && ++count % 12 === 0) $('stats').textContent = `${fps.toFixed(0)} fps  GPU ${card.total.toFixed(1)} ms  CPU ${card.cpu.toFixed(1)} ms\n${w}×${h} → ${ow}×${oh}  ${card.name}`;
+}
+
+// Lets the page draw between steps. Timers would crawl in a page that is not in view.
+const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
+async function main() {
+  try {
+    if (!navigator.gpu) throw new Error('no-webgpu'); say('불러오는 중', .05); g = await load({ progress: () => say('', .25) }); await paint(g); say('기체 조립 중', .35); for (let s = 0; ;) { s = g.call('build', s); say('', .35 + .05 * (s || 6)); await breathe(); if (!s) break; }
+    say('셰이더 준비 중', .66); card = await makeCard({ ...g, canvas, kernels: g.kernels, progress: (a, b) => say('', .66 + .28 * a / b) }); say('구름 만드는 중', .95); await card.settle(); g.kernels = null; tier = /intel/i.test(card.name) || touch ? 0 : 2; if (!tier) scale = .7; card.onlost = () => { $('load').hidden = false; $('load').classList.remove('gone'); say('그래픽 장치 연결이 끊겼습니다. 페이지를 새로 고치세요.', 0); };
+    hud = makeHud($('hud')); input = makeInput({ input: g.input, set, command: (k, a = 0) => { if (state === 'play') { g.call('command', k, a, 0, 0); if (k === 1 || k === 4) sound.click(k === 1 ? 1250 : 700, .05); } }, pause, playing: () => state === 'play', root }); show = displays(g); missions(); apply(); toTitle(); say('', 1); last = performance.now(); requestAnimationFrame(frame); $('load').classList.add('gone'); window.rattler = { g, card, begin, get state() { return state; }, get pace() { return pace; } };
+  } catch (e) {
+    console.error(e); const m = String(e.message ?? e); say(m === 'no-webgpu' ? '이 게임은 WebGPU가 필요합니다. 최신 크롬이나 엣지, 사파리 26 이상에서 하드웨어 가속을 켜고 열어 주세요.' : m === 'small-buffers' ? '그래픽 메모리가 부족해 실행할 수 없습니다. 데스크톱에서 열어 주세요.' : `시작하지 못했습니다: ${m}`, 0); window.rattler = { failed: m };
+  }
+}
+main();

@@ -1,0 +1,8 @@
+* text=auto
+*.sh text eol=lf
+*.wasm binary
+*.png binary
+*.jpg binary
+web/v*/kernels.json -diff linguist-generated
+third_party/** -text linguist-vendored
+*.rs linguist-language=Rust

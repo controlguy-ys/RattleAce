@@ -1,0 +1,852 @@
+//! Everything else that flies, shoots and burns: other aircraft and their pilots, missiles, guns, targets on the
+//! ground, and the smoke that all of them leave.
+
+use crate::film::puff;
+use crate::fly::{G, air};
+use crate::gpu::*;
+use crate::land::{Land, height};
+use crate::math::*;
+
+pub const JETS: usize = 12;
+pub const SITES: usize = 40;
+pub const SHOTS: usize = 40;
+pub const ROUNDS: usize = 256;
+pub const BITS: usize = 3600;
+pub const CHUNKS: usize = 72;
+pub const TRAILS: usize = 56;
+pub const KNOTS: usize = 72;
+/// Whom a missile follows: jets from 0, sites from 100, and the player.
+pub const PLAYER: i32 = 1000;
+pub const NOBODY: i32 = -1;
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Jet {
+    pub on: bool,
+    pub p: V3,
+    pub v: V3,
+    pub b: M34,
+    pub was: M34,
+    pub hp: f32,
+    /// 0 flies with the player, 1 against.
+    pub side: u32,
+    pub kind: u32,
+    pub ace: f32,
+    pub mode: u32,
+    pub clock: f32,
+    pub target: i32,
+    pub home: V3,
+    pub roll: f32,
+    pub load: f32,
+    pub burn: f32,
+    pub reload: f32,
+    pub flares: u32,
+    pub threat: f32,
+    pub dying: f32,
+    pub trail: [i32; 2],
+    pub seed: u32,
+    pub gun: f32,
+    pub goal: bool,
+    pub drawn_p: V3,
+    pub drawn_b: M34,
+}
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Site {
+    pub on: bool,
+    pub p: V3,
+    pub yaw: f32,
+    pub kind: u32,
+    pub hp: f32,
+    pub full: f32,
+    pub v: V3,
+    pub reload: f32,
+    pub goal: bool,
+    pub down: f32,
+    pub aim: f32,
+    pub drawn_p: V3,
+}
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Shot {
+    pub on: bool,
+    pub p: V3,
+    pub v: V3,
+    pub b: M34,
+    pub was: M34,
+    pub age: f32,
+    /// PLAYER, or the number of who fired.
+    pub by: i32,
+    pub target: i32,
+    pub lost: bool,
+    pub kind: u32,
+    pub trail: i32,
+    pub near: f32,
+    pub spin: f32,
+    pub drawn_p: V3,
+    pub drawn_b: M34,
+}
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Round {
+    pub on: bool,
+    pub p: V3,
+    pub v: V3,
+    pub age: f32,
+    pub mine: bool,
+    pub bright: bool,
+}
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Bit {
+    pub p: V3,
+    pub v: V3,
+    pub age: f32,
+    pub life: f32,
+    pub s0: f32,
+    pub s1: f32,
+    pub kind: u32,
+    pub color: V3,
+    pub alpha: f32,
+    pub seed: f32,
+    pub heat: f32,
+    pub spin: f32,
+    pub drag: f32,
+    pub sink: f32,
+}
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Chunk {
+    pub on: bool,
+    pub mesh: u32,
+    pub p: V3,
+    pub v: V3,
+    pub b: M34,
+    pub was: M34,
+    pub axis: V3,
+    pub rate: f32,
+    pub age: f32,
+    pub fire: f32,
+    pub trail: i32,
+    pub mid: V3,
+    pub drawn_p: V3,
+    pub drawn_b: M34,
+}
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Trail {
+    pub on: bool,
+    pub fed: bool,
+    pub kind: u32,
+    pub n: u32,
+    pub head: u32,
+    pub gap: f32,
+    pub life: f32,
+    pub wide: f32,
+    pub grow: f32,
+    pub color: V3,
+    pub alpha: f32,
+    pub seed: f32,
+    pub knots: [(V3, f32, f32); KNOTS],
+}
+/// What the page should let be heard, and what the picture should flash with.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Event {
+    pub kind: f32,
+    pub p: V3,
+    pub size: f32,
+}
+pub mod event {
+    pub const BLAST: f32 = 1.0;
+    pub const LAUNCH: f32 = 2.0;
+    pub const HIT_ME: f32 = 3.0;
+    pub const KILL: f32 = 4.0;
+    pub const FLARE: f32 = 5.0;
+    pub const MISS: f32 = 6.0;
+    pub const GUN_HIT: f32 = 7.0;
+}
+
+#[repr(C)]
+pub struct War {
+    pub jets: [Jet; JETS],
+    pub sites: [Site; SITES],
+    pub shots: [Shot; SHOTS],
+    pub rounds: [Round; ROUNDS],
+    pub bits: [Bit; BITS],
+    pub chunks: [Chunk; CHUNKS],
+    pub trails: [Trail; TRAILS],
+    pub nextbit: usize,
+    pub nextchunk: usize,
+    pub nextround: usize,
+    pub events: [Event; 32],
+    pub nevents: u32,
+    pub flash: [(V3, V3, f32); 2],
+    pub time: f32,
+    pub seed: u32,
+    /// The player as the others see him.
+    pub me: V3,
+    pub me_v: V3,
+    pub me_b: M34,
+    pub me_on: bool,
+    pub me_flare: f32,
+    pub hurt: f32,
+    /// Until when nobody fires another missile at the player.
+    pub calm: f32,
+    /// Set when a missile of the player's hits or misses: which one, and what it did.
+    pub ended: (i32, u32),
+    pub kills: u32,
+    pub ground_kills: u32,
+    pub score: u32,
+    pub hard: f32,
+    pub wind: V3,
+}
+
+impl War {
+    pub fn rnd(&mut self) -> f32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        unit(self.seed.wrapping_mul(0x2545F491))
+    }
+    pub fn both(&mut self) -> f32 {
+        self.rnd() * 2.0 - 1.0
+    }
+    pub fn any(&mut self) -> V3 {
+        v3(self.both(), self.both(), self.both())
+    }
+    pub fn tell(&mut self, kind: f32, p: V3, size: f32) {
+        self.events[(self.nevents & 31) as usize] = Event { kind, p, size };
+        self.nevents += 1;
+    }
+    pub fn bit(&mut self, b: Bit) {
+        self.bits[self.nextbit] = b;
+        self.nextbit = (self.nextbit + 1) % BITS;
+    }
+    pub fn trail(&mut self, kind: u32, gap: f32, life: f32, wide: f32, grow: f32, color: V3, alpha: f32) -> i32 {
+        for k in 0..TRAILS {
+            if !self.trails[k].on {
+                let seed = self.rnd();
+                let t = &mut self.trails[k];
+                (t.on, t.fed, t.kind, t.n, t.head, t.gap, t.life, t.wide, t.grow, t.color, t.alpha, t.seed) = (true, true, kind, 0, 0, gap, life, wide, grow, color, alpha, seed);
+                return k as i32;
+            }
+        }
+        -1
+    }
+    /// Leads a trail on to `p`. `much` says how thick it is there.
+    pub fn feed(&mut self, k: i32, p: V3, much: f32) {
+        if k < 0 {
+            return;
+        }
+        let now = self.time;
+        let t = &mut self.trails[k as usize];
+        t.fed = true;
+        let last = t.knots[((t.head + KNOTS as u32 - 1) % KNOTS as u32) as usize];
+        if t.n == 0 || (last.0 - p).len() > t.gap {
+            // It begins thin, not with a cut edge.
+            t.knots[t.head as usize] = (p, now, much * min((t.n as f32 + 0.3) * 0.22, 1.0));
+            t.head = (t.head + 1) % KNOTS as u32;
+            t.n = (t.n + 1).min(KNOTS as u32);
+        }
+    }
+    pub fn boom(&mut self, p: V3, v: V3, size: f32, ground: bool) {
+        self.tell(event::BLAST, p, size);
+        let k = if self.flash[0].2 > self.flash[1].2 { 1 } else { 0 };
+        self.flash[k] = (p, v3(1.0, 0.62, 0.30) * (2600.0 * size * size), 1.0);
+        let n = (16.0 + 10.0 * size) as i32;
+        for _ in 0..n {
+            let d = self.any();
+            let d = if ground { v3(d.x, abs(d.y) * 1.2, d.z) } else { d };
+            let (a, b, c, e, f) = (self.rnd(), self.rnd(), self.rnd(), self.rnd(), self.both());
+            self.bit(Bit { p: p + d * (2.2 * size), v: v * 0.55 + d * (15.0 * size * (0.4 + a)), age: -0.05 * a, life: 0.75 + 0.9 * b * size.sqrt(), s0: 2.2 * size, s1: (5.5 + 4.0 * c) * size, kind: puff::FIRE, color: v3(0.10, 0.09, 0.085), alpha: 1.0, seed: e, heat: 1.25, spin: f * 3.0, drag: 1.6, sink: -3.0 });
+        }
+        for _ in 0..n {
+            let d = self.any();
+            let d = if ground { v3(d.x, abs(d.y) * 1.6, d.z) } else { d };
+            let (a, b, c, e, f) = (self.rnd(), self.rnd(), self.rnd(), self.rnd(), self.both());
+            let k = 0.05 + 0.08 * c;
+            self.bit(Bit { p: p + d * (3.0 * size), v: v * 0.45 + d * (9.0 * size * (0.4 + a)), age: -0.18 - 0.35 * b, life: 3.5 + 4.5 * b, s0: 3.0 * size, s1: (9.0 + 9.0 * c) * size, kind: puff::SMOKE, color: v3(k, k * 0.95, k * 0.9), alpha: 0.85, seed: e, heat: 0.0, spin: f * 3.0, drag: 1.2, sink: -2.2 });
+        }
+        for _ in 0..(26.0 * size) as i32 {
+            let d = self.any().norm();
+            let (a, b) = (self.rnd(), self.rnd());
+            let d = if ground { v3(d.x, abs(d.y), d.z) } else { d };
+            self.bit(Bit { p, v: v * 0.7 + d * (35.0 + 130.0 * a * size.sqrt()), age: 0.0, life: 0.5 + 1.4 * b, s0: 0.10, s1: 0.05, kind: puff::SPARK, color: v3(40.0, 17.0, 5.0), alpha: 1.0, seed: 0.0, heat: 1.0, spin: 0.0, drag: 0.9, sink: 9.0 });
+        }
+        self.bit(Bit { p, v, age: 0.0, life: 0.13, s0: 11.0 * size, s1: 19.0 * size, kind: puff::GLOW, color: v3(60.0, 38.0, 20.0), alpha: 1.0, seed: 0.0, heat: 1.0, spin: 0.0, drag: 0.0, sink: 0.0 });
+        if !ground {
+            self.bit(Bit { p, v, age: 0.0, life: 0.30, s0: 4.0 * size, s1: 44.0 * size, kind: puff::RING, color: ONE, alpha: 0.20, seed: 0.0, heat: 0.0, spin: 0.0, drag: 0.0, sink: 0.0 });
+        }
+    }
+    pub fn chunk(&mut self, mesh: u32, b: &M34, p: V3, v: V3, rate: f32, fire: f32, mid: V3) {
+        let axis = self.any().norm();
+        let trail = if fire > 0.2 { self.trail(1, 9.0, 3.2, 1.0, 1.6, v3(0.07, 0.065, 0.06), 0.8) } else { -1 };
+        let k = self.nextchunk;
+        if self.chunks[k].on && self.chunks[k].trail >= 0 {
+            self.trails[self.chunks[k].trail as usize].fed = false;
+        }
+        self.chunks[k] = Chunk { on: true, mesh, p, v, b: *b, was: M34 { t: p, ..*b }, axis, rate, age: 0.0, fire, trail, mid, drawn_p: p, drawn_b: *b };
+        self.nextchunk = (k + 1) % CHUNKS;
+    }
+    /// Breaks an aircraft into its parts.
+    pub fn wreck(&mut self, first: u32, b: &M34, p: V3, v: V3) {
+        self.boom(p, v, 1.7, false);
+        // Wings and tails fly off; the body goes on burning.
+        for (mesh, x, y, z) in [(4u32, 3.2, 0.0, 4.6), (5, -3.2, 0.0, 4.6), (6, 5.2, 0.0, 4.4), (7, -5.2, 0.0, 4.4), (8, 3.3, -0.2, 7.6), (9, -3.3, -0.2, 7.6), (10, 2.0, 1.6, 7.6), (11, -2.0, 1.6, 7.6), (2, 4.4, 0.0, 0.8), (3, -4.4, 0.0, 0.8), (1, 0.0, 0.9, -5.0), (12, 0.0, 0.9, -0.8)] {
+            let at = v3(x, y, z);
+            let d = b.dir(at).norm();
+            let (a, c, e) = (self.rnd(), self.rnd(), self.any());
+            self.chunk(first + mesh, b, p + b.dir(at), v * (0.80 + 0.15 * a) + (d + e * 0.6) * (16.0 + 26.0 * c), 3.0 + 9.0 * a, if c > 0.5 { 0.8 } else { 0.1 }, at);
+        }
+        let a = self.rnd();
+        self.chunk(first, b, p, v * 0.92, 1.0 + 1.5 * a, 1.0, ZERO);
+    }
+
+    // ------------------------------------------------------------ targets
+    /// Where a target is, how it moves, and whether it is still there.
+    pub fn about(&self, k: i32) -> (V3, V3, bool) {
+        if k == PLAYER {
+            (self.me, self.me_v, self.me_on)
+        } else if k >= 100 && ((k - 100) as usize) < SITES {
+            let s = &self.sites[(k - 100) as usize];
+            (s.p + UP * 6.0, s.v, s.on)
+        } else if k >= 0 && (k as usize) < JETS {
+            let j = &self.jets[k as usize];
+            (j.p, j.v, j.on && j.dying <= 0.0)
+        } else {
+            (ZERO, ZERO, false)
+        }
+    }
+    /// Whether one more missile may go for the player. More than he can keep track of is no fun.
+    fn room(&self) -> bool {
+        let n = self.shots.iter().filter(|s| s.on && !s.lost && s.target == PLAYER).count();
+        n < if self.hard < 0.25 { 1 } else if self.hard < 0.75 { 2 } else { 4 } && self.time > self.calm
+    }
+    pub fn harm(&mut self, k: i32, much: f32, mine: bool) {
+        if k == PLAYER {
+            self.hurt += much;
+            if much > 10.0 {
+                // Time to get over it.
+                self.calm = self.time + 5.0 - 3.5 * self.hard;
+            }
+            let p = self.me;
+            self.tell(event::HIT_ME, p, much);
+        } else if k >= 100 {
+            let s = &mut self.sites[(k - 100) as usize];
+            if !s.on {
+                return;
+            }
+            s.hp -= much;
+            if s.hp <= 0.0 {
+                s.on = false;
+                s.down = 0.01;
+                let (p, kind, v, goal) = (s.p, s.kind, s.v, s.goal);
+                let big = if kind == crate::props::SHIP { 3.4 } else { 2.3 };
+                self.boom(p + UP * 5.0, v, big, true);
+                self.tell(event::KILL, p, big);
+                if mine {
+                    self.ground_kills += 1;
+                    self.score += if goal { 1200 } else { 500 };
+                }
+            }
+        } else {
+            let j = &mut self.jets[k as usize];
+            if !j.on || j.dying > 0.0 {
+                return;
+            }
+            j.hp -= much;
+            j.threat = 1.0;
+            if j.hp <= 0.0 {
+                let (b, p, v, kind) = (j.b, j.p, j.v, j.kind);
+                j.on = false;
+                let trails = j.trail;
+                j.trail = [-1, -1];
+                let ace = j.ace;
+                let side = j.side;
+                for t in trails {
+                    if t >= 0 {
+                        self.trails[t as usize].fed = false;
+                    }
+                }
+                self.wreck(kind * 18, &b, p, v);
+                self.tell(event::KILL, p, 2.0);
+                if mine && side == 1 {
+                    self.kills += 1;
+                    self.score += 1000 + (ace * 1500.0) as u32;
+                }
+            } else {
+                let p = j.p;
+                let v = j.v;
+                self.boom(p, v, 0.7, false);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ missiles
+    pub fn launch(&mut self, by: i32, p: V3, b: &M34, v: V3, target: i32, kind: u32) -> i32 {
+        for k in 0..SHOTS {
+            if self.shots[k].on {
+                continue;
+            }
+            let c = v3(0.62, 0.62, 0.64);
+            if target == PLAYER {
+                // Some seconds until the next one.
+                self.calm = max(self.calm, self.time + if self.hard < 0.25 { 9.0 } else if self.hard < 0.75 { 7.0 } else { 2.0 });
+            }
+            let trail = self.trail(0, 11.0, if by == PLAYER { 7.5 } else { 6.0 }, 0.55, 0.55, c, 0.92);
+            self.shots[k] = Shot { on: true, p, v, b: *b, was: M34 { t: p, ..*b }, age: 0.0, by, target, lost: target < 0, kind, trail, near: 1e9, spin: 0.0, drawn_p: p, drawn_b: *b };
+            self.tell(event::LAUNCH, p, if by == PLAYER { 1.0 } else { 0.6 });
+            return k as i32;
+        }
+        -1
+    }
+    fn missiles(&mut self, dt: f32, land: &Land) {
+        for k in 0..SHOTS {
+            let mut s = self.shots[k];
+            if !s.on {
+                continue;
+            }
+            s.was = M34 { t: s.p, ..s.b };
+            s.age += dt;
+            let (tp, tv, there) = self.about(s.target);
+            let mine = s.by == PLAYER;
+            let speed = s.v.len();
+            // Falls clear of the rail before the motor lights.
+            let lit = s.age > 0.22 && s.age < 3.4;
+            let mut a = ZERO;
+            if there && !s.lost && s.age > 0.32 {
+                let r = tp - s.p;
+                let d = r.len();
+                // A steady bearing means that both will meet.
+                let vr = tv - s.v;
+                let turn = r.cross(vr) * (1.0 / max(d * d, 1.0));
+                a = -(s.v * (1.0 / speed)).cross(turn) * (4.2 * vr.len()) + UP * G;
+                let most = (if s.by == PLAYER || s.by >= 0 && s.by < 100 && self.jets[s.by as usize].side == 0 { 38.0 } else { 19.0 + 7.0 * self.hard }) * G * clamp(speed / 620.0, 0.35, 1.1);
+                let l = a.len();
+                if l > most {
+                    a = a * (most / l);
+                }
+                // The seeker cannot look over its shoulder.
+                let look = r.dot(s.v) / (d * speed);
+                if look < if mine { 0.25 } else { 0.5 } && s.age > 0.9 {
+                    s.lost = true;
+                }
+                if s.target == PLAYER && self.me_flare > 0.0 && d < 2600.0 && self.rnd() < dt * (2.1 - 0.8 * self.hard) {
+                    s.lost = true;
+                }
+                // From where it was to where it is, how near did it pass?
+                let rel = s.v - tv;
+                let t = clamp(r.dot(rel) / max(rel.dot(rel), 1.0), 0.0, dt * 1.5);
+                let miss = (r - rel * t).len();
+                let reach = if s.target >= 100 && s.target < 1000 { if self.sites[(s.target - 100) as usize].kind == crate::props::SHIP { 30.0 } else { 16.0 } } else { 11.0 };
+                if miss < reach {
+                    s.on = false;
+                    let much = if s.target == PLAYER { 13.0 + 4.0 * self.hard + 14.0 * self.hard * self.hard } else { 100.0 };
+                    let p = s.p + rel * t;
+                    self.boom(p, tv * 0.6, 0.9, false);
+                    self.harm(s.target, much, mine);
+                    if mine {
+                        self.ended = (k as i32, if self.about(s.target).2 { 1 } else { 2 });
+                    }
+                } else if d > s.near + 60.0 && s.age > 1.2 && r.dot(rel) < 0.0 {
+                    s.lost = true;
+                }
+                s.near = min(s.near, d);
+            }
+            let (rho, _) = air(s.p.y);
+            let way = s.v * (1.0 / max(speed, 1.0));
+            let push = if lit { 265.0 } else { 0.0 };
+            let slow = speed * speed * rho * 0.00020;
+            s.v = s.v + (way * (push - slow) + a - UP * G) * dt;
+            if s.age < 0.30 {
+                s.v = s.v - s.b.y * (14.0 * dt);
+            }
+            s.p = s.p + s.v * dt;
+            s.spin += dt * 3.0;
+            if s.age > 0.28 {
+                let t = M34::facing(s.v, s.b.y);
+                s.b = M34 { t: ZERO, ..t };
+            }
+            if s.age > 0.24 && s.trail >= 0 {
+                let much = if lit { 1.0 } else { clamp(1.0 - (s.age - 3.4) * 1.6, 0.0, 1.0) };
+                if much > 0.0 {
+                    self.feed(s.trail, s.p + s.b.z * 1.9, much);
+                }
+            }
+            let floor = max(height(land, s.p.x, s.p.z), 0.0);
+            if s.on && s.p.y < floor + 1.0 {
+                s.on = false;
+                self.boom(v3(s.p.x, floor + 1.0, s.p.z), ZERO, 0.9, true);
+                if mine {
+                    self.ended = (k as i32, 0);
+                }
+            }
+            if s.on && s.age > if s.lost { 6.0 } else { 11.0 } {
+                s.on = false;
+                if mine {
+                    self.ended = (k as i32, 0);
+                    self.tell(event::MISS, s.p, 1.0);
+                }
+            }
+            if !s.on && s.trail >= 0 {
+                self.trails[s.trail as usize].fed = false;
+            }
+            self.shots[k] = s;
+        }
+    }
+
+    // ------------------------------------------------------------ guns
+    pub fn fire(&mut self, p: V3, v: V3, d: V3, spread: f32, mine: bool) {
+        let e = self.any();
+        let k = self.nextround;
+        self.rounds[k] = Round { on: true, p, v: v + (d + e * spread).norm() * 1040.0, age: 0.0, mine, bright: k % 3 == 0 };
+        self.nextround = (k + 1) % ROUNDS;
+    }
+    fn bullets(&mut self, dt: f32, land: &Land) {
+        for k in 0..ROUNDS {
+            let mut r = self.rounds[k];
+            if !r.on {
+                continue;
+            }
+            r.age += dt;
+            let step = r.v * dt;
+            let mut hit = NOBODY;
+            let mut near = |p: V3, v: V3, size: f32| {
+                let (q, u) = (p - r.p, step - v * dt);
+                let t = clamp(q.dot(u) / max(u.dot(u), 1e-6), 0.0, 1.0);
+                (q - u * t).len() < size
+            };
+            if r.mine {
+                for j in 0..JETS {
+                    let t = &self.jets[j];
+                    if t.on && t.side == 1 && near(t.p, t.v, 7.0) {
+                        hit = j as i32;
+                    }
+                }
+                for j in 0..SITES {
+                    let t = &self.sites[j];
+                    if t.on && near(t.p + UP * 5.0, t.v, if t.kind == crate::props::SHIP { 24.0 } else { 11.0 }) {
+                        hit = 100 + j as i32;
+                    }
+                }
+            } else if self.me_on && near(self.me, self.me_v, 6.0) {
+                hit = PLAYER;
+            }
+            r.p = r.p + step;
+            r.v.y -= G * dt;
+            let floor = max(height(land, r.p.x, r.p.z), 0.0);
+            if hit != NOBODY || r.p.y < floor {
+                r.on = false;
+                let p = if hit != NOBODY { r.p } else { v3(r.p.x, floor + 0.5, r.p.z) };
+                let (a, b) = (self.rnd(), self.any());
+                self.bit(Bit { p, v: b * 6.0 + UP * 3.0, age: 0.0, life: 0.5 + 0.5 * a, s0: 0.5, s1: 3.0, kind: puff::SMOKE, color: if hit != NOBODY { v3(0.3, 0.3, 0.3) } else if floor <= 0.0 { v3(0.8, 0.85, 0.9) } else { v3(0.30, 0.25, 0.19) }, alpha: 0.6, seed: a, heat: 0.0, spin: a * 6.0, drag: 2.0, sink: 0.0 });
+                if hit != NOBODY {
+                    self.bit(Bit { p, v: b * 30.0, age: 0.0, life: 0.18, s0: 1.2, s1: 0.4, kind: puff::GLOW, color: v3(30.0, 18.0, 8.0), alpha: 1.0, seed: 0.0, heat: 1.0, spin: 0.0, drag: 1.0, sink: 0.0 });
+                    if r.mine {
+                        self.tell(event::GUN_HIT, p, 0.3);
+                    }
+                    self.harm(hit, if hit == PLAYER { 0.8 + 0.9 * self.hard } else { 7.0 }, r.mine);
+                }
+            }
+            if r.age > 1.7 {
+                r.on = false;
+            }
+            self.rounds[k] = r;
+        }
+    }
+
+    // ------------------------------------------------------------ pilots
+    pub fn spawn(&mut self, k: usize, p: V3, heading: f32, side: u32, kind: u32, ace: f32, home: V3, goal: bool) {
+        let b = M34::yaw(-heading, ZERO);
+        let seed = 77 + k as u32 * 31;
+        self.jets[k] = Jet { on: true, p, v: -b.z * 230.0, b, was: M34 { t: p, ..b }, hp: if ace > 0.5 { 180.0 } else { 100.0 }, side, kind, ace, mode: 0, clock: 0.0, target: NOBODY, home, roll: 0.0, load: 1.0, burn: 0.0, reload: 6.0 + k as f32 * 1.7, flares: 3 + (ace * 4.0) as u32, threat: 0.0, dying: 0.0, trail: [-1, -1], seed, gun: 0.0, goal, drawn_p: p, drawn_b: b };
+    }
+    fn pilots(&mut self, dt: f32, land: &Land) {
+        for k in 0..JETS {
+            let mut j = self.jets[k];
+            if !j.on {
+                continue;
+            }
+            j.was = M34 { t: j.p, ..j.b };
+            j.clock += dt;
+            j.threat = max(j.threat - dt * 0.4, 0.0);
+            let speed = j.v.len();
+            let nose = -j.b.z;
+            // Is a missile coming?
+            let mut danger = (1e9, ZERO, -1);
+            for (n, s) in self.shots.iter().enumerate() {
+                if s.on && !s.lost && s.target == k as i32 {
+                    let d = (s.p - j.p).len();
+                    if d < danger.0 {
+                        danger = (d, s.p, n as i32);
+                    }
+                }
+            }
+            // Whom to go for.
+            let mut t = NOBODY;
+            if j.side == 1 {
+                // Some go for the wingmen, so that not all are upon the player.
+                t = if k % 4 == 3 && self.jets[JETS - 1].on { JETS as i32 - 1 } else { PLAYER };
+            } else {
+                let mut best = 9000.0;
+                for (n, e) in self.jets.iter().enumerate() {
+                    let d = (e.p - j.p).len();
+                    if e.on && e.side == 1 && d < best {
+                        (best, t) = (d, n as i32);
+                    }
+                }
+            }
+            let (tp, tv, there) = self.about(t);
+            let to = tp - j.p;
+            let far = to.len();
+            let mut want = (j.home - j.p).norm();
+            let mut pull = 3.0;
+            let mut fast = 235.0;
+            let skill = 0.45 + 0.30 * self.hard + 0.35 * j.ace;
+            if j.side == 0 && (t == NOBODY || !there || far > 6500.0) {
+                // Holds its place beside the player.
+                let s = if k == JETS - 1 { 1.0 } else { -1.0 };
+                let slot = self.me + self.me_b.x * (46.0 * s) + self.me_b.z * 38.0 + UP * 4.0;
+                let d = slot - j.p;
+                want = (d + self.me_v * 2.6).norm();
+                fast = clamp(self.me_v.len() + d.dot(self.me_v.norm()) * 0.22, 130.0, 420.0);
+                pull = 7.0;
+            } else if there && far < 15000.0 {
+                // Aims ahead of the target, and breaks off when it gets too near.
+                let lead = clamp(far / 900.0, 0.0, 2.2) * (0.5 + 0.5 * skill);
+                want = (to + tv * lead).norm();
+                pull = 4.2 + 3.6 * skill;
+                fast = clamp(230.0 + (far - 700.0) * 0.05, 190.0, 350.0);
+                let ahead = nose.dot(to) / max(far, 1.0);
+                if j.mode == 1 {
+                    want = (j.b.y * 0.7 + nose + v3(0.0, 0.35, 0.0)).norm();
+                    if j.clock > 2.4 {
+                        (j.mode, j.clock) = (0, 0.0);
+                    }
+                } else if far < 420.0 {
+                    (j.mode, j.clock) = (1, 0.0);
+                }
+                // Behind him: turn in hard, weaving so that a gun has a hard time.
+                if t == PLAYER {
+                    let his = -self.me_b.z;
+                    if his.dot(to) < -0.86 * far && far < 1700.0 {
+                        let s = gpu_sin(j.clock * 1.1 + j.seed as f32);
+                        want = (nose + j.b.x * (1.4 * s) + UP * (0.5 * gpu_cos(j.clock * 0.7)) + j.b.y * 0.8).norm();
+                        pull = 5.0 + 3.4 * skill;
+                    }
+                }
+                j.reload -= dt;
+                if ahead > 0.90 && far > 650.0 && far < 3600.0 && j.reload < 0.0 && (t != PLAYER || self.room()) {
+                    j.reload = ((13.0 - 5.0 * skill) + 6.0 * self.rnd()) * if j.side == 0 { 2.4 } else { 1.0 };
+                    let (p, b, v) = (j.p - j.b.y * 0.9, j.b, j.v);
+                    self.launch(k as i32, p, &b, v, t, 0);
+                }
+                j.gun -= dt;
+                if ahead > 0.996 && far < 950.0 && j.gun < 0.0 {
+                    j.gun = 0.07;
+                    let aim = (to + tv * (far / 1040.0) - j.v * (far / 1040.0)).norm();
+                    let p = j.p + nose * 8.0;
+                    let v = j.v;
+                    self.fire(p, v, mix3(nose, aim, 0.8).norm(), 0.016 - 0.006 * skill, j.side == 0);
+                }
+            }
+            if danger.0 < 2600.0 {
+                // Across the missile's path, and flares when it is close.
+                let r = (danger.1 - j.p).norm();
+                let side = r.cross(UP).norm();
+                let side = if side.dot(nose) < 0.0 { -side } else { side };
+                want = (side + v3(0.0, -0.25, 0.0) + j.b.y * 0.25).norm();
+                pull = 5.5 + 3.5 * skill;
+                fast = 340.0;
+                if j.flares > 0 && danger.0 < 900.0 && self.rnd() < dt * (0.55 + 1.5 * j.ace) {
+                    j.flares -= 1;
+                    let (p, v, b) = (j.p, j.v, j.b);
+                    self.flare(p, v, &b);
+                    if self.rnd() < 0.26 + 0.40 * j.ace {
+                        self.shots[danger.2 as usize].lost = true;
+                    }
+                }
+            }
+            // The ground comes first.
+            let (jp, jv) = (j.p, j.v);
+            let ahead = |s: f32| {
+                let q = jp + jv * s;
+                q.y - max(height(land, q.x, q.z), 0.0)
+            };
+            let low = min(ahead(0.0), min(ahead(1.6), min(ahead(3.2), ahead(5.0) + 80.0)));
+            if low < 420.0 {
+                want = mix3(want, v3(nose.x, 0.0, nose.z).norm() + UP * 0.9, smooth(420.0, 190.0, low)).norm();
+                pull = max(pull, 7.5);
+            }
+            if j.p.y > 7600.0 {
+                want.y = min(want.y, -0.1);
+            }
+            // From where to go, to the load and the bank that lead there.
+            let across = want - nose * want.dot(nose);
+            let off = atan2(across.len(), want.dot(nose));
+            let most = min(pull, (speed / 105.0) * (speed / 105.0));
+            let a = across.norm() * (min(off * 5.0, 1.0) * most * G) + UP * G;
+            let l = a - nose * a.dot(nose);
+            let need = clamp(l.len() / G, 0.0, most + 0.6);
+            let l = l.norm();
+            let bank = atan2(l.dot(j.b.x), l.dot(j.b.y));
+            let quick = 2.6 + 1.2 * skill;
+            j.roll = ease(j.roll, clamp(bank * 3.6, -quick, quick), 7.0, dt);
+            j.load = ease(j.load, need * max(cos(bank), -0.12), 5.0, dt);
+            let pitch = G / max(speed, 60.0) * (j.load - j.b.y.y);
+            let yaw = -G / max(speed, 60.0) * j.b.x.y * -0.0;
+            let r = M34::about(v3(0.0, 0.0, 1.0), -j.roll * dt).then(&M34::about(v3(1.0, 0.0, 0.0), pitch * dt)).then(&M34::about(UP, yaw * dt));
+            j.b = M34 { x: j.b.dir(r.x), y: j.b.dir(r.y), z: j.b.dir(r.z), t: ZERO }.square();
+            // Speed: thrust against the drag of air and of lift.
+            let v = speed / 250.0;
+            let drag = 2.6 * v * v * (1.0 + 1.4 * smooth(330.0, 360.0, speed)) + 0.085 * j.load * j.load / max(v * v, 0.2);
+            let push = clamp(drag + (fast - speed) * 0.5, 0.0, 13.5);
+            j.burn = ease(j.burn, smooth(7.0, 11.0, push), 3.0, dt);
+            let speed = max(speed + (push - drag - G * nose.y) * dt, 90.0);
+            let alpha = 0.018 + 0.021 * (j.load - 1.0) / max(v * v, 0.3);
+            j.v = (-j.b.z - j.b.y * alpha).norm() * speed;
+            j.p = j.p + j.v * dt;
+            // Vortices from the wing tips when it pulls.
+            let hard = smooth(4.2, 7.0, j.load);
+            if hard > 0.0 && j.trail[0] < 0 {
+                j.trail = [self.trail(2, 9.0, 1.3, 0.12, 0.35, v3(0.9, 0.92, 0.95), 0.30), self.trail(2, 9.0, 1.3, 0.12, 0.35, v3(0.9, 0.92, 0.95), 0.30)];
+            }
+            if j.trail[0] >= 0 {
+                for (n, s) in [1.0f32, -1.0].iter().enumerate() {
+                    let q = j.p + j.b.x * (5.4 * s) + j.b.z * 5.6;
+                    self.feed(j.trail[n], q, hard);
+                    if hard <= 0.0 && j.trail[n] >= 0 {
+                        self.trails[j.trail[n] as usize].fed = false;
+                    }
+                }
+                if hard <= 0.0 {
+                    j.trail = [-1, -1];
+                }
+            }
+            if j.hp < 60.0 && self.rnd() < dt * 24.0 {
+                let (a, b) = (self.rnd(), self.both());
+                self.bit(Bit { p: j.p + j.b.z * 6.0, v: j.v * 0.3, age: 0.0, life: 1.8, s0: 0.8, s1: 5.0, kind: puff::SMOKE, color: v3(0.10, 0.10, 0.10), alpha: 0.6, seed: a, heat: 0.0, spin: b * 3.0, drag: 1.2, sink: -1.0 });
+            }
+            if low < 2.0 && ahead(0.0) < 2.0 {
+                j.hp = 0.0;
+                self.jets[k] = j;
+                self.harm(k as i32, 1.0, false);
+                continue;
+            }
+            self.jets[k] = j;
+        }
+    }
+    pub fn flare(&mut self, p: V3, v: V3, b: &M34) {
+        self.tell(event::FLARE, p, 1.0);
+        for n in 0..6 {
+            let s = if n % 2 == 0 { 1.0 } else { -1.0 };
+            let (a, c) = (self.rnd(), self.rnd());
+            self.bit(Bit { p: p + b.z * 5.0 - b.y * 0.6, v: v * 0.86 - b.y * (16.0 + 9.0 * a) + b.x * (s * (8.0 + 20.0 * c)), age: -0.09 * n as f32, life: 2.6 + a, s0: 2.6, s1: 1.4, kind: puff::GLOW, color: v3(70.0, 46.0, 24.0), alpha: 1.0, seed: 1.0, heat: 1.0, spin: 0.0, drag: 0.55, sink: 7.0 });
+        }
+    }
+
+    // ------------------------------------------------------------ on the ground
+    fn posts(&mut self, dt: f32) {
+        for k in 0..SITES {
+            let mut s = self.sites[k];
+            if s.down > 0.0 {
+                s.down += dt;
+                // What burned goes on smoking.
+                if s.down < 60.0 && self.rnd() < dt * 9.0 {
+                    let (a, b, c) = (self.rnd(), self.both(), self.any());
+                    let big = if s.kind == crate::props::SHIP { 1.8 } else { 1.0 };
+                    let fire = a > 0.6;
+                    self.bit(Bit { p: s.p + v3(c.x * 8.0 * big, 4.0, c.z * 8.0 * big), v: v3(3.0 + b, 9.0 + 5.0 * a, 1.0), age: 0.0, life: if fire { 1.6 } else { 9.0 }, s0: 4.0 * big, s1: if fire { 6.0 * big } else { 24.0 * big }, kind: if fire { puff::FIRE } else { puff::SMOKE }, color: v3(0.045, 0.042, 0.04), alpha: 0.85, seed: a, heat: 1.0, spin: b * 3.0, drag: 0.15, sink: -0.6 });
+                }
+            }
+            if s.on {
+                s.p = s.p + s.v * dt;
+                s.reload -= dt;
+                let d = self.me - s.p;
+                let far = d.len();
+                let armed = s.kind == crate::props::LAUNCHER || s.kind == crate::props::SHIP;
+                if armed && self.me_on {
+                    s.aim = s.aim + clamp(turn(s.aim, atan2(d.x, -d.z)), -1.2 * dt, 1.2 * dt);
+                    if far < 5200.0 && d.y > 120.0 && s.reload < 0.0 && self.room() {
+                        s.reload = (27.0 - 14.0 * self.hard) + 7.0 * self.rnd();
+                        let dir = (d.norm() + UP * 0.35).norm();
+                        let b = M34::facing(dir, UP);
+                        let p = s.p + UP * if s.kind == crate::props::SHIP { 16.0 } else { 5.0 };
+                        self.launch(100 + k as i32, p, &b, dir * 60.0, PLAYER, 1);
+                    }
+                }
+            }
+            self.sites[k] = s;
+        }
+    }
+
+    // ------------------------------------------------------------ everything
+    pub fn step(&mut self, dt: f32, land: &Land) {
+        self.time += dt;
+        self.me_flare = max(self.me_flare - dt, 0.0);
+        self.pilots(dt, land);
+        self.missiles(dt, land);
+        self.bullets(dt, land);
+        self.posts(dt);
+        for f in self.flash.iter_mut() {
+            f.2 = max(f.2 - dt * 3.2, 0.0);
+        }
+        for k in 0..CHUNKS {
+            let mut c = self.chunks[k];
+            if !c.on {
+                continue;
+            }
+            c.was = M34 { t: c.p, ..c.b };
+            c.age += dt;
+            c.v = c.v + (c.v * (-0.00055 * c.v.len()) - UP * G) * dt;
+            c.p = c.p + c.v * dt;
+            let r = M34::about(c.axis, c.rate * dt);
+            c.b = M34 { x: r.dir(c.b.x), y: r.dir(c.b.y), z: r.dir(c.b.z), t: ZERO };
+            if c.fire > 0.2 {
+                self.feed(c.trail, c.p, min(c.fire, 1.0));
+                if self.rnd() < dt * 38.0 * c.fire {
+                    let (a, b) = (self.rnd(), self.both());
+                    self.bit(Bit { p: c.p, v: c.v * 0.6, age: 0.0, life: 0.5 + 0.4 * a, s0: 0.9 * c.fire, s1: 2.6 * c.fire, kind: puff::FIRE, color: v3(0.08, 0.07, 0.065), alpha: 0.9, seed: a, heat: 1.2, spin: b * 3.0, drag: 1.4, sink: -2.0 });
+                }
+                c.fire -= dt * 0.11;
+            }
+            let floor = max(height(land, c.p.x, c.p.z), 0.0);
+            if c.p.y < floor || c.age > 16.0 {
+                c.on = false;
+                if c.trail >= 0 {
+                    self.trails[c.trail as usize].fed = false;
+                }
+                if c.p.y < floor && c.mid.len() < 0.1 {
+                    self.boom(v3(c.p.x, floor + 1.0, c.p.z), ZERO, 1.6, true);
+                }
+            }
+            self.chunks[k] = c;
+        }
+        let now = self.time;
+        for t in self.trails.iter_mut() {
+            if t.on && !t.fed && (t.n == 0 || now - t.knots[((t.head + KNOTS as u32 - 1) % KNOTS as u32) as usize].1 > t.life) {
+                t.on = false;
+            }
+        }
+        let wind = self.wind;
+        for b in self.bits.iter_mut() {
+            if b.life <= 0.0 {
+                continue;
+            }
+            b.age += dt;
+            if b.age < 0.0 {
+                b.p = b.p + b.v * dt;
+                continue;
+            }
+            if b.age > b.life {
+                b.life = 0.0;
+                continue;
+            }
+            let k = exp_neg(b.drag * dt);
+            b.v = (b.v - wind) * k + wind;
+            b.v.y -= b.sink * dt;
+            b.p = b.p + b.v * dt;
+        }
+    }
+}

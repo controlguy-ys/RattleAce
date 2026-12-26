@@ -1,0 +1,19 @@
+// A vertical cut and a level cut through the clouds, worked out as src/cloud.rs does, to judge their shape.
+import { png as encode } from '../png.mjs';
+const im = Math.imul, hash = (x, y, z) => { let h = im(x, 0x9E3779B1) ^ im(y, 0x85EBCA77) ^ im(z, 0xC2B2AE3D); h ^= h >>> 15; h = im(h, 0x2C1B3C6D); h ^= h >>> 12; h = im(h, 0x297A2D39); return (h ^ h >>> 15) >>> 0; };
+const fl = Math.floor, sat = v => v < 0 ? 0 : v > 1 ? 1 : v, mix = (a, b, t) => a + (b - a) * t, smooth = (a, b, x) => { const t = sat((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+function bubbles(p, n) { const q = p.map(v => v * n), c = q.map(fl); let best = 1; for (let i = 0; i < 27; i++) { const o = [i % 3 - 1, fl(i / 3) % 3 - 1, fl(i / 9) - 1], a = c.map((v, k) => v + o[k]), w = v => ((v % n) + n) % n, h = hash(w(a[0]), w(a[1]), w(a[2]) + n * 71), e = [a[0] + (h & 1023) / 1023 - q[0], a[1] + (h >>> 10 & 1023) / 1023 - q[1], a[2] + (h >>> 20 & 1023) / 1023 - q[2]]; best = Math.min(best, e[0] * e[0] + e[1] * e[1] + e[2] * e[2]); } return 1 - Math.sqrt(best); }
+function grain(p, n) { const q = p.map(v => v * n), c = q.map(fl), f = q.map((v, k) => v - c[k]), u = f.map(t => t * t * t * (t * (t * 6 - 15) + 10)); let s = 0; for (let i = 0; i < 8; i++) { const o = [i & 1, i >> 1 & 1, i >> 2], w = v => ((v % n) + n) % n, h = hash(w(c[0] + o[0]), w(c[1] + o[1]), w(c[2] + o[2]) + n * 131); let g = [(h & 255) - 127.5, (h >>> 8 & 255) - 127.5, (h >>> 16 & 255) - 127.5]; const l = Math.hypot(...g); s += (o[0] ? u[0] : 1 - u[0]) * (o[1] ? u[1] : 1 - u[1]) * (o[2] ? u[2] : 1 - u[2]) * (g[0] * (f[0] - o[0]) + g[1] * (f[1] - o[1]) + g[2] * (f[2] - o[2])) / l; } return s; }
+const fineAt = (p, f0) => { let v = 0, a = .5; for (let i = 0; i < 3; i++) { v += bubbles(p, f0 << i) * a; a *= .5; } return sat(v * 1.15); };
+const shapeAt = p => { let s = 0, a = 1; for (let i = 0; i < 6; i++) { s += grain(p, 4 << i) * a; a *= .55; } s = sat(s * .62 + .5); const f = fineAt(p, 6); return sat(f * .92 + s * (1 - f * .92)); };
+const memo = (N, fn) => { const m = new Map(); const at = (i, j, k) => { i &= N - 1; j &= N - 1; k &= N - 1; const key = (k * N + j) * N + i; let v = m.get(key); if (v === undefined) m.set(key, v = Math.round(fn([i / N, j / N, k / N]) * 255) / 255); return v; }; return (x, y, z) => { x *= N; y *= N; z *= N; const i = fl(x), j = fl(y), k = fl(z), u = x - i, v = y - j, w = z - k, l = d => mix(mix(at(i, j, k + d), at(i + 1, j, k + d), u), mix(at(i, j + 1, k + d), at(i + 1, j + 1, k + d), u), v); return mix(l(0), l(1), w); }; };
+const S = memo(128, shapeAt), C = memo(128, p => fineAt(p, 6)), W = memo(32, p => fineAt(p, 2));
+const FLOOR = 1650, ROOF = 4300;
+const { density } = await import('./shape_' + process.argv[2] + '.mjs');
+const env = { S, C, W, sat, mix, smooth, cover: 0 };
+const w = 900, h = 240, img = new Uint8Array(w * (h * 2 + 8) * 3); let st = [];
+for (let i = 0; i < 4000; i++) st.push(W(Math.random() * 9, Math.random() * 9, Math.random() * 9)); st.sort((a, b) => a - b); console.log('fine 5% 50% 95%', st[200].toFixed(2), st[2000].toFixed(2), st[3800].toFixed(2));
+const X0 = +(process.argv[3] ?? 0), Z0 = +(process.argv[4] ?? 0), M = +(process.argv[5] ?? 11);
+for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const alt = FLOOR + (ROOF - FLOOR) * (1 - (y + .5) / h), v = density(env, X0 + x * M, alt, Z0, (alt - FLOOR) / (ROOF - FLOOR)), o = (y * w + x) * 3; img[o] = 40 + 215 * v; img[o + 1] = 90 + 165 * v; img[o + 2] = 160 + 95 * v; }
+for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = density(env, X0 + x * M, FLOOR + 800, Z0 + (y - h / 2) * M, 800 / (ROOF - FLOOR)), o = ((y + h + 8) * w + x) * 3; img[o] = 40 + 215 * v; img[o + 1] = 90 + 165 * v; img[o + 2] = 160 + 95 * v; }
+encode('out/v3/slice_' + process.argv[2] + '.png', w, h * 2 + 8, img);

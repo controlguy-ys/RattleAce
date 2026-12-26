@@ -1,0 +1,913 @@
+//! Builds the world once, and says for every picture where everything is.
+
+use crate::World;
+use crate::film::puff;
+use crate::fly::{CG, induced};
+use crate::frame::*;
+use crate::game::{key, view};
+use crate::jet::{self, MANTIS, Plan, RATTLER, part};
+use crate::land::height;
+use crate::math::*;
+use crate::mesh::Bench;
+use crate::places::*;
+use crate::war::*;
+use crate::*;
+
+pub fn build(w: &mut World, step: u32) -> u32 {
+    let World { bench, shapes, land, picture, tables, swell, sea, .. } = w;
+    match step {
+        0 => {
+            tables.fill(1.0);
+            swell.start(sea, 11.0);
+        }
+        1 => jet::build(bench, shapes, &RATTLER, 0),
+        2 => jet::build(bench, shapes, &MANTIS, part::COUNT),
+        3 => land.take(&picture[..]),
+        4 => pit::build(bench, shapes),
+        _ => {
+            props::build(bench, shapes, land);
+            game::start(w, 9, 0);
+            return 0;
+        }
+    }
+    step + 1
+}
+fn halton(i: u32, b: u32) -> f32 {
+    let (mut f, mut r, mut i) = (1.0, 0.0, i);
+    while i > 0 {
+        f /= b as f32;
+        r += f * (i % b) as f32;
+        i /= b;
+    }
+    r
+}
+/// The light of the sky from three sides, summed roughly.
+pub fn light(w: &mut World) {
+    let l = &mut w.live;
+    let r = air::GROUND + max(l.cam.t.y, 2.0) * 0.001;
+    let s = l.sun;
+    let k = air::sunlight(&w.tables, r, s.y);
+    l.sunny = k * air::SUN;
+    let (mut up, mut side, mut nu, mut ns) = (ZERO, ZERO, 0.0, 0.0);
+    for j in 0..4 {
+        for i in 0..6 {
+            let (a, e) = (TAU * (i as f32 + 0.5) / 6.0, (j as f32 + 0.5) / 4.0 * 0.5 * PI);
+            let d = v3(cos(a) * cos(e), sin(e), sin(a) * cos(e));
+            let (c, _) = air::along(&w.tables, r, d, s, air::extent(r, d.y), 12, l.haze, 0.35, |_| 1.0);
+            let (p, q) = (sin(e) * cos(e), cos(e) * cos(e));
+            up = up + c * p;
+            nu += p;
+            side = side + c * q;
+            ns += q;
+        }
+    }
+    // Clouds take away blue and add white.
+    let white = l.sunny * (0.055 * max(s.y, 0.0).sqrt());
+    l.sky_up = up * (1.0 / nu) + white;
+    let earth = v3(0.075, 0.080, 0.050) * (l.sunny * (max(s.y, 0.0) / PI) + l.sky_up);
+    l.sky_low = earth + side * (0.10 / ns);
+    l.sky_side = side * (1.0 / ns);
+}
+pub fn stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode: u32) {
+    {
+        let l = &mut w.live;
+        l.count = l.count.wrapping_add(1);
+        (l.w, l.h, l.ow, l.oh) = (width, height, ow, oh);
+        l.mode = l.mode & 4 | mode;
+        let k = l.count & 15;
+        (l.jx, l.jy) = (halton(k + 1, 2) - 0.5, halton(k + 1, 3) - 0.5);
+        (l.n4, l.n8, l.n16, l.n64) = (4, 8, 16, 64);
+        l.nthings = 0;
+        l.npuffs = 0;
+    }
+    if mode & 1 != 0 {
+        w.game.reset = true;
+    }
+    game::draw(w);
+    // Tests that only fly ask for no light and no waves.
+    if mode & 32 != 0 {
+        return;
+    }
+    if w.live.count & 7 == 0 || mode & 1 != 0 {
+        light(w);
+    }
+    let t = w.live.time;
+    for k in 0..3 {
+        w.swell.roll(&mut w.sea, k, t);
+    }
+}
+
+// ---------------------------------------------------------------- cameras
+/// Turns `a` towards `b`, evenly at any rate of pictures.
+fn lean(a: &M34, b: &M34, rate: f32, dt: f32) -> M34 {
+    let k = 1.0 - exp_neg(rate * dt);
+    M34 { x: mix3(a.x, b.x, k), y: mix3(a.y, b.y, k), z: mix3(a.z, b.z, k), t: ZERO }.square()
+}
+pub fn cameras(w: &mut World, real: f32, dt: f32) {
+    let g = &mut w.game;
+    let i = g.input;
+    let c = &g.me;
+    // Which one it is.
+    let shot = g.follow;
+    if shot >= 0 {
+        let s = g.war.shots[shot as usize];
+        let astray = s.lost || !g.war.about(s.target).2;
+        let want = (i[key::SHOTCAM] > 1.5 || i[key::SHOTCAM] > 0.5 && g.held > 0.28) && !astray;
+        if g.war.ended.0 == shot && g.war.ended.1 != 9 && !s.on {
+            if g.view == view::SHOT && g.war.ended.1 == 0 {
+                g.view = g.base_view;
+                g.reset = true;
+            } else if g.view == view::SHOT {
+                g.view = view::AFTER;
+                g.after = 1.9;
+                g.after_result = g.war.ended.1;
+                g.after_at = s.p;
+            }
+            g.follow = -1;
+            g.war.ended = (-1, 9);
+        } else if !s.on {
+            g.follow = -1;
+        } else if want && s.age > 0.30 && g.alive && g.view < 4 {
+            g.view = view::SHOT;
+            g.cam = s.b;
+            g.reset = true;
+        } else if !want && g.view == view::SHOT {
+            g.view = g.base_view;
+            g.reset = true;
+        }
+    } else if g.view == view::SHOT {
+        g.view = g.base_view;
+        g.reset = true;
+    }
+    if g.view == view::AFTER {
+        g.after -= real;
+        if g.after <= 0.0 {
+            g.view = g.base_view;
+            g.reset = true;
+        }
+    }
+    let jolt = g.shake;
+    g.shake = max(g.shake - real * 1.6, 0.0);
+    let load = c.load;
+    let feel = c.buffet * 0.8 + jolt + if g.view == view::PIT && g.input[key::GUN] > 0.5 && g.barrel > 0.6 && g.ammo > 0 { 0.35 } else { 0.0 };
+    let t = w.live.time * 47.0;
+    let shake = v3(sin(t) + sin(t * 1.7 + 1.0), sin(t * 1.3 + 2.0) + sin(t * 2.1), sin(t * 0.8 + 4.0)) * (feel * 0.0024);
+    let ease_look = 9.0;
+    g.look = (ease(g.look.0, i[key::LOOK_X], ease_look, real), ease(g.look.1, i[key::LOOK_Y], ease_look, real));
+    let turn = M34::yaw(-g.look.0, ZERO).then(&M34::pitch(g.look.1));
+    let (tp, _, there) = g.war.about(g.target);
+    let watch = i[key::WATCH] > 0.5 && there;
+    g.anchor = c.p;
+    g.fov = 0.46;
+    match g.view {
+        view::PIT => {
+            // The head is pressed down and aside by the load, and leans into a turn.
+            let to = v3(clamp(-c.side_load * 0.03, -0.03, 0.03), clamp(-(load - 1.0) * 0.0045, -0.035, 0.02), clamp((c.thrust - c.drag) * 1.2e-7, -0.02, 0.03));
+            g.head = ease3(g.head, to, 5.0, real);
+            let mut m = c.b.then(&turn);
+            if watch {
+                let d = (tp - c.p).norm();
+                let m2 = M34::facing(d, c.b.y);
+                g.cam = if g.reset { m2 } else { lean(&g.cam, &m2, 9.0, real) };
+                m = g.cam;
+            } else {
+                g.cam = c.b;
+            }
+            let side = c.b.x * (g.look.0 * 0.06);
+            g.off = c.b.dir(pit::EYE - CG + g.head) + side;
+            g.cam.t = ZERO;
+            // The eyes rest a little below the horizon, where glass and instruments are.
+            w.live.cam = m.then(&M34::pitch(if watch { 0.0 } else { -0.165 * smooth(1.2, 0.2, abs(g.look.0)) }));
+            g.fov = 0.64;
+        }
+        view::NOSE => {
+            w.live.cam = c.b.then(&turn);
+            g.off = c.b.dir(v3(0.0, 0.25, -10.6) - CG);
+            g.fov = 0.50;
+        }
+        view::PASS => {
+            g.pass_t -= real;
+            let d = c.p - g.pass_at;
+            if g.pass_t <= 0.0 || d.len() > 900.0 {
+                let v = c.v.norm();
+                let s = v.cross(UP).norm() * if (g.total * 0.37) as i32 % 2 == 0 { 1.0 } else { -1.0 };
+                let q = c.p + c.v * 1.5 + s * 26.0 - UP * 7.0;
+                g.pass_at = v3(q.x, max(q.y, max(height(&w.land, q.x, q.z), 0.0) + 6.0), q.z);
+                g.pass_t = 5.0;
+                g.reset = true;
+            }
+            let d = c.p - g.pass_at;
+            w.live.cam = M34::facing(d, UP);
+            g.off = -d;
+            g.fov = clamp(17.0 / d.len(), 0.035, 0.50);
+        }
+        view::SHOT => {
+            let s = &g.war.shots[g.follow.max(0) as usize];
+            let (p, _, there) = g.war.about(s.target);
+            let mut to = s.b;
+            if there {
+                to = M34::facing((p - s.p).norm() * 0.75 + s.v.norm() * 0.25, UP);
+            }
+            g.cam = lean(&g.cam, &to, 7.0, real);
+            let k = smooth(0.4, 1.7, s.age);
+            g.anchor = s.p;
+            g.off = s.b.dir(v3(mix(0.9, 0.0, k), mix(0.75, 0.30, k), mix(5.6, 2.35, k)));
+            w.live.cam = g.cam;
+            g.fov = mix(0.52, 0.40, smooth(1200.0, 250.0, s.near));
+        }
+        view::AFTER => {
+            if g.after > 1.88 {
+                // Stops some way before what it hit.
+                let z = w.live.cam.z;
+                g.pass_at = g.after_at + v3(z.x, z.y * 0.4, z.z).norm() * 74.0 + UP * 10.0;
+            }
+            let d = g.after_at - g.pass_at;
+            let m = M34::facing(d, UP);
+            g.cam = lean(&g.cam, &m, 8.0, real);
+            w.live.cam = g.cam;
+            g.anchor = g.pass_at;
+            g.off = ZERO;
+            g.fov = 0.46;
+        }
+        view::LOST => {
+            g.after += real;
+            let a = g.after * 0.16 + 0.6;
+            let q = g.after_at + v3(sin(a), 0.0, cos(a)) * (95.0 + 14.0 * g.after) + UP * (34.0 + 5.0 * g.after);
+            let q = v3(q.x, max(q.y, max(height(&w.land, q.x, q.z), 0.0) + 8.0), q.z);
+            w.live.cam = M34::facing(g.after_at - q, UP);
+            g.anchor = q;
+            g.off = ZERO;
+        }
+        view::TITLE => {
+            let a = g.title * 0.055 + 2.35;
+            let far = 24.0 + 4.0 * sin(g.title * 0.11);
+            let d = v3(sin(a), 0.13 + 0.17 * sin(g.title * 0.083 + 0.6), cos(a)).norm();
+            let flat = M34 { x: v3(0.0, 0.0, 0.0), ..M34::facing(-c.b.z, UP) };
+            let flat = M34 { x: flat.y.cross(flat.z), ..flat };
+            let o = flat.dir(d) * far;
+            // Off the middle, so that there is room for words.
+            let m = M34::facing(-o, UP);
+            g.off = o + m.x * i[key::FAR] * 1.0 - m.y * 0.4;
+            w.live.cam = m;
+            g.fov = 0.36;
+        }
+        _ => {
+            let to = if watch { M34::facing((tp - c.p).norm(), mix3(UP, c.b.y, 0.35)) } else { c.b };
+            g.cam = if g.reset { to } else { lean(&g.cam, &to, if watch { 7.0 } else { 5.5 }, real) };
+            let m = g.cam.then(&turn);
+            let far = 15.6 + 1.7 * c.burn + clamp((c.thrust - c.drag) * 6e-6, -1.0, 1.6);
+            g.off = m.dir(v3(0.0, 3.35, far)) + if watch { ZERO } else { c.b.dir(v3(0.0, 0.0, 1.4)) };
+            w.live.cam = m;
+            g.fov = 0.445 + 0.035 * c.burn + 0.03 * smooth(250.0, 420.0, c.speed);
+        }
+    }
+    let l = &mut w.live;
+    l.cam = l.cam.then(&M34::pitch(shake.x)).then(&M34::yaw(shake.y, ZERO)).then(&M34::roll(shake.z)).square();
+    // Not into the ground.
+    let e = g.anchor + g.off;
+    let floor = max(height(&w.land, e.x, e.z), 0.0) + 1.6;
+    if e.y < floor {
+        g.off.y += floor - e.y;
+    }
+    // Blood leaves the head under load, and gathers there when pushed the other way.
+    let g1 = smooth(6.6, 9.6, load) * 0.62;
+    g.gray = if g1 > g.gray { g.gray + (g1 - g.gray) * min(dt * 0.55, 1.0) } else { g.gray + (g1 - g.gray) * min(dt * 1.6, 1.0) };
+    let inside = g.view == view::PIT || g.view == view::CHASE || g.view == view::NOSE;
+    l.gray = if inside && g.alive { g.gray } else { 0.0 };
+    l.red = ease(l.red, if inside { smooth(-1.6, -3.4, load) * 0.6 } else { 0.0 }, 2.5, real);
+    l.fade = 0.0;
+    l.grade = 0;
+}
+
+// ---------------------------------------------------------------- where everything is
+/// A way to turn a part about the line from `p` along `d`.
+fn hinge(m: &M34, p: V3, d: V3, a: f32) -> M34 {
+    m.then(&M34::hinge(p, d, a))
+}
+/// How the surfaces of an aircraft stand.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Pose {
+    pub slat: f32,
+    pub flap: [f32; 2],
+    pub ail: [f32; 2],
+    pub tail: [f32; 2],
+    pub rud: [f32; 2],
+    pub brake: f32,
+    pub nozzle: f32,
+    pub gear: f32,
+    pub burn: f32,
+}
+struct Stage<'a> {
+    live: &'a mut Live,
+    bench: &'a mut Bench,
+}
+impl Stage<'_> {
+    fn put(&mut self, mesh: usize, m: &M34, was: &M34, flags: u32, tint: u32, glow: f32) {
+        self.live.add(self.bench, mesh, m, was, flags, tint, glow);
+    }
+    /// All parts of an aircraft. `m` and `was` lead from its own axes to the camera, now and before.
+    fn craft(&mut self, p: &'static Plan, first: usize, m: &M34, was: &M34, s: &Pose, o: &Pose, flags: u32, near: bool) {
+        self.put(first + part::BODY, m, was, flags, 0, s.burn);
+        self.put(first + part::CANOPY, m, was, flags, 0, 0.0);
+        let (w, t, f) = (jet::main_wing(p), jet::tail_wing(p), jet::fin_wing(p));
+        let up = jet::fin_place(p);
+        for side in 0..2 {
+            let flip = |v: V3| if side == 0 { v } else { v3(-v.x, v.y, v.z) };
+            // An axis that points to the right on both sides.
+            let ax = |a: V3, b: V3| {
+                let d = (b - a).norm();
+                if side == 0 { d } else { v3(d.x, -d.y, -d.z) }
+            };
+            let mut go = |me: &mut Self, k: usize, a: V3, b: V3, now: f32, old: f32| {
+                let (q, d) = (flip(a), ax(a, b));
+                me.put(first + k + side, &hinge(m, q, d, now), &hinge(was, q, d, old), flags, 0, 0.0);
+            };
+            go(self, part::SLAT, w.line(p.root.0, 0.15), w.line(p.tip.0, 0.15), -s.slat, -o.slat);
+            go(self, part::FLAP, w.line(p.root.0, 0.75), w.line(p.flap.0, 0.75), s.flap[side], o.flap[side]);
+            go(self, part::AILERON, w.line(p.flap.0, 0.75), w.line(p.flap.1, 0.75), s.ail[side], o.ail[side]);
+            let c = v3(p.troot.0, p.ty, p.taxis);
+            go(self, part::TAIL, c, c + v3(1.0, t.droop, 0.0), s.tail[side], o.tail[side]);
+            let (a, b) = (up.point(f.line(0.0, 0.69)), up.point(f.line(p.fhigh, 0.69)));
+            let d = (b - a).norm();
+            let (q, d) = (flip(a), if side == 0 { d } else { v3(-d.x, d.y, d.z) });
+            self.put(first + part::RUDDER + side, &hinge(m, q, d, -s.rud[side]), &hinge(was, q, d, -o.rud[side]), flags, 0, 0.0);
+        }
+        if !near {
+            return;
+        }
+        let q = v3(0.0, jet::curve(p.top, -1.9) + jet::curve(p.mid, -1.9), -1.9);
+        let x = v3(1.0, 0.0, 0.0);
+        self.put(first + part::BRAKE, &hinge(m, q, x, -0.95 * s.brake), &hinge(was, q, x, -0.95 * o.brake), flags, 0, 0.0);
+        for side in 0..2 {
+            let c = v3(if side == 0 { p.pod.0 } else { -p.pod.0 }, p.pod.1, p.pod.3 + 0.08);
+            let k = p.pod_w[p.pod_w.len() - 1].1 / 0.60;
+            for n in 0..12 {
+                let r = M34::about(v3(0.0, 0.0, 1.0), TAU * n as f32 / 12.0);
+                let at = M34 { t: c + r.dir(v3(0.0, 0.60 * k, 0.0)), ..r }.scaled(v3(k, k, 1.0));
+                let bend = |z: f32| M34::pitch(mix(0.30, -0.03, z));
+                self.put(first + part::PETAL, &m.then(&at).then(&bend(s.nozzle)), &was.then(&at).then(&bend(o.nozzle)), flags, 0, s.burn * 0.8);
+            }
+        }
+        if s.gear > 0.01 {
+            let up = |g: f32| (1.0 - g) * 1.62;
+            let (n, l) = (v3(0.0, -0.77, -5.2), v3(1.75, -0.87, 2.5));
+            self.put(first + part::NOSE_GEAR, &hinge(m, n, x, up(s.gear)).moved_by(n), &hinge(was, n, x, up(o.gear)).moved_by(n), flags, 0, 1.0);
+            let open = |g: f32| smooth(0.0, 0.3, g) * 1.45;
+            for side in [1.0f32, -1.0] {
+                let q = v3(l.x * side, l.y, l.z);
+                self.put(first + part::MAIN_GEAR, &hinge(m, q, x, up(s.gear)).moved_by(q), &hinge(was, q, x, up(o.gear)).moved_by(q), flags, 0, 0.0);
+                let door = |b: &M34, at: V3, g: f32| {
+                    let t = M34 { x: v3(side, 0.0, 0.0), ..IDENT };
+                    let r = M34::about(v3(0.0, 0.0, 1.0), -open(g));
+                    b.then(&M34 { t: v3(at.x * side, at.y, at.z), ..t }).then(&r)
+                };
+                let (a, b) = (v3(1.98, -0.80, 2.0), v3(0.26, -0.66, -5.6));
+                self.put(first + part::MAIN_DOOR, &door(m, a, s.gear), &door(was, a, o.gear), flags, 0, 0.0);
+                self.put(first + part::NOSE_DOOR, &door(m, b, s.gear), &door(was, b, o.gear), flags, 0, 0.0);
+            }
+        }
+    }
+}
+trait MovedBy {
+    fn moved_by(&self, p: V3) -> M34;
+}
+impl MovedBy for M34 {
+    /// Shifts the mesh, whose own hinge lies at its origin, to its place before anything else turns it.
+    fn moved_by(&self, p: V3) -> M34 {
+        M34 { t: self.point(p), ..*self }
+    }
+}
+
+fn pose_of(c: &fly::Craft) -> Pose {
+    Pose { slat: c.slat, flap: c.flap, ail: c.ail, tail: c.tail, rud: c.rud, brake: c.brake, nozzle: c.nozzle, gear: c.gear, burn: c.burn }
+}
+
+pub fn place(w: &mut World) {
+    let World { live, bench, game: g, land, .. } = w;
+    let reset = g.reset;
+    // The last camera, and this one.
+    live.was = live.cam_drawn;
+    let (old_anchor, old_off) = (live.anchor, live.off);
+    let (anchor, off) = (g.anchor, g.off);
+    (live.was_wide, live.was_tall) = (live.wide, live.tall);
+    live.tall = g.fov;
+    live.wide = g.fov * live.w as f32 / live.h as f32;
+    live.cam.t = anchor + off;
+    let (old_anchor, old_off) = if reset {
+        live.mode |= 1;
+        live.was = live.cam;
+        (live.was_wide, live.was_tall) = (live.wide, live.tall);
+        (anchor, off)
+    } else {
+        (old_anchor, old_off)
+    };
+    live.step = (anchor - old_anchor) + (off - old_off);
+    (live.anchor, live.off) = (anchor, off);
+    live.cam_drawn = live.cam;
+    g.reset = false;
+    live.mode = live.mode & !4 | if g.view == view::PIT { 4 } else { 0 };
+    live.focus = 1.0;
+    let rel = |p: V3| (p - anchor) - off;
+    let old = |p: V3| (p - old_anchor) - old_off;
+    let eye = live.cam.t;
+    live.base = M34 { t: ZERO, ..g.me.b };
+    let mut s = Stage { live, bench };
+
+    // ------------------------------------------------ the player
+    let c = &g.me;
+    let now = pose_of(c);
+    let was = if reset { now } else { g.pose };
+    g.pose = now;
+    let shown = g.alive;
+    let m = M34 { t: rel(c.p) - c.b.dir(CG), ..c.b };
+    let wb = if reset { c.b } else { g.drawn_b };
+    let wp = if reset { c.p } else { g.drawn_p };
+    let o = M34 { t: old(wp) - wb.dir(CG), ..wb };
+    (g.drawn_b, g.drawn_p) = (c.b, c.p);
+    if shown {
+        s.craft(&RATTLER, 0, &m, &o, &now, &was, flag::OWN | flag::SHELL, true);
+        let inside = g.view == view::PIT;
+        s.put(pit::TUB, &m, &o, flag::OWN, 0, 1.0);
+        if inside {
+            s.put(pit::GLASS, &m, &o, flag::OWN | flag::GHOST, 0, 0.0);
+        }
+        s.put(pit::PILOT, &m, &o, flag::OWN | if inside { flag::UNSEEN } else { 0 }, 0, 0.0);
+        let hands = |c: (f32, f32, f32, f32)| {
+            let a = M34 { t: pit::STICK_AT, ..M34::pitch(c.0 * 0.20).then(&M34::roll(-c.1 * 0.22)) };
+            let b = M34 { t: pit::LEVER_AT, ..M34::pitch(0.42 - c.2 * 0.95) };
+            (a, b, c.3)
+        };
+        let cmd = (c.pull, c.bank, c.throttle, c.pedal);
+        let last = if reset { cmd } else { g.hands };
+        // Hands are not as quick as a key.
+        let cmd = (ease(last.0, cmd.0, 14.0, s.live.dt), ease(last.1, cmd.1, 14.0, s.live.dt), ease(last.2, cmd.2, 12.0, s.live.dt), ease(last.3, cmd.3, 12.0, s.live.dt));
+        g.hands = cmd;
+        let (a, b, p) = hands(cmd);
+        let (a0, b0, p0) = hands(last);
+        s.put(pit::STICK, &m.then(&a), &o.then(&a0), flag::OWN, 0, 0.0);
+        s.put(pit::LEVER, &m.then(&b), &o.then(&b0), flag::OWN, 0, 0.0);
+        s.put(pit::ARM_R, &m.then(&pit::arm(true, a.point(v3(0.022, 0.110, 0.055)))), &o.then(&pit::arm(true, a0.point(v3(0.022, 0.110, 0.055)))), flag::OWN, 0, 0.0);
+        s.put(pit::ARM_L, &m.then(&pit::arm(false, b.point(v3(-0.004, 0.185, 0.062)))), &o.then(&pit::arm(false, b0.point(v3(-0.004, 0.185, 0.062)))), flag::OWN, 0, 0.0);
+        for side in [1.0f32, -1.0] {
+            let q = |p: f32| M34::at(v3(pit::PEDAL_AT.x * side, pit::PEDAL_AT.y, pit::PEDAL_AT.z - 0.045 * p * side));
+            s.put(pit::PEDAL, &m.then(&q(p)), &o.then(&q(p0)), flag::OWN, 0, 0.0);
+        }
+        let mut hang = |mesh: usize, x: f32, y: f32, z: f32| {
+            let q = M34::at(v3(x, y, z));
+            s.put(mesh, &m.then(&q), &o.then(&q), flag::OWN, 0, 0.0);
+        };
+        for (k, x) in [(0usize, 3.45f32), (1, -3.45)] {
+            if g.rail[k] < 0.4 && g.missiles > k as i32 {
+                hang(props::MISSILE, x, -0.51, 0.95);
+            }
+        }
+        for (k, x, y, z) in [(0usize, 4.907f32, -0.60f32, 2.55f32), (1, -4.907, -0.60, 2.55), (2, 6.92, -0.195, 3.75), (3, -6.92, -0.195, 3.75)] {
+            if g.rail2[k] < 0.5 && g.specials > k as i32 {
+                hang(if k < 2 { props::LONG_MISSILE } else { props::MISSILE }, x, y, z);
+            }
+        }
+    }
+
+    // ------------------------------------------------ others in the air
+    for k in 0..JETS {
+        let j = &g.war.jets[k];
+        if !j.on {
+            continue;
+        }
+        let far = (j.p - eye).len();
+        if far > 26000.0 {
+            continue;
+        }
+        let m = M34 { t: rel(j.p) - j.b.dir(CG), ..j.b };
+        let o = if reset { m } else { M34 { t: old(j.drawn_p) - j.drawn_b.dir(CG), ..j.drawn_b } };
+        let l = clamp(j.load - 1.0, -2.0, 8.0);
+        let r = clamp(j.roll * 0.10, -0.40, 0.40);
+        let canard = if j.kind == 1 { 1.0 } else { -1.0 };
+        let q = Pose { slat: 0.04 * l, flap: [0.03 * l - r * 0.4, 0.03 * l + r * 0.4], ail: [-r, r], tail: [canard * 0.03 * l - r * 0.25, canard * 0.03 * l + r * 0.25], rud: [-r * 0.3, -r * 0.3], brake: 0.0, nozzle: j.burn, gear: 0.0, burn: j.burn };
+        let plan = if j.kind == 1 { &MANTIS } else { &RATTLER };
+        s.craft(plan, j.kind as usize * part::COUNT, &m, &o, &q, &q, 0, far < 420.0);
+        if far < 420.0 {
+            s.put(pit::PILOT, &m.then(&M34::at(v3(0.0, -0.06, if j.kind == 1 { 0.62 } else { 0.0 }))), &o.then(&M34::at(v3(0.0, -0.06, if j.kind == 1 { 0.62 } else { 0.0 }))), 0, 0, 0.0);
+        }
+    }
+    for j in g.war.jets.iter_mut() {
+        (j.drawn_p, j.drawn_b) = (j.p, j.b);
+    }
+    for q in g.war.shots.iter_mut() {
+        if q.on {
+            let mesh = if q.kind == 0 { props::MISSILE } else { props::LONG_MISSILE };
+            // Drawn a little larger than life, or nobody would see it.
+            let k = if g.view == view::SHOT { 1.0 } else { 1.35 };
+            let m = M34 { t: rel(q.p), ..q.b }.scaled(v3(k, k, k));
+            let o = if reset || q.age < 0.05 { m } else { M34 { t: old(q.drawn_p), ..q.drawn_b }.scaled(v3(k, k, k)) };
+            s.put(mesh, &m, &o, 0, 0, if q.age > 0.22 && q.age < 3.4 { 1.2 } else { 0.0 });
+        }
+        (q.drawn_p, q.drawn_b) = (q.p, q.b);
+    }
+    for q in g.war.chunks.iter_mut() {
+        if q.on {
+            let back = |b: &M34, t: V3| M34 { t: t - b.dir(q.mid), ..*b };
+            let m = back(&q.b, rel(q.p));
+            let o = if reset || q.age < 0.05 { m } else { back(&q.drawn_b, old(q.drawn_p)) };
+            s.put(q.mesh as usize, &m, &o, flag::BURNT, 0, max(q.fire, 0.0));
+        }
+        (q.drawn_p, q.drawn_b) = (q.p, q.b);
+    }
+
+    // ------------------------------------------------ on the ground
+    let still = |p: V3, yaw: f32| (M34::yaw(-yaw, rel(p)), M34::yaw(-yaw, old(p)));
+    let time = s.live.time;
+    for q in g.war.sites.iter_mut() {
+        if !q.on && q.down <= 0.0 {
+            continue;
+        }
+        if (q.p - eye).len() > 32000.0 {
+            continue;
+        }
+        let burnt = if q.down > 0.0 { flag::BURNT } else { 0 };
+        let sink = if q.kind == props::SHIP { min(q.down * 0.55, 13.0) } else { 0.0 };
+        let p = q.p - UP * sink;
+        let (mut m, mut o) = still(p, q.yaw);
+        if q.kind == props::SHIP {
+            let sway = M34::roll(0.018 * sin(time * 0.6) + min(q.down * 0.02, 0.35)).then(&M34::pitch(0.007 * sin(time * 0.43)));
+            m = m.then(&sway);
+            o = M34 { t: old(q.drawn_p), ..m };
+        }
+        q.drawn_p = p;
+        let glow = max(1.0 - q.down * 0.02, 0.2);
+        let mesh = match q.kind {
+            props::LAUNCHER => props::TRUCK,
+            props::RADAR => props::RADOME,
+            props::HANGAR => props::SHED,
+            props::DEPOT => props::TANKS,
+            props::SHIP => props::FRIGATE,
+            _ => props::TOWER_M,
+        };
+        s.put(mesh, &m, &o, burnt | flag::GROUND, 0, glow);
+        if q.kind == props::LAUNCHER {
+            let r = M34::at(v3(0.0, 1.95, 1.4)).then(&M34::yaw(-(q.aim - q.yaw), ZERO));
+            s.put(props::TUBES, &m.then(&r), &o.then(&r), burnt | flag::GROUND, 0, glow);
+        }
+        if q.kind == props::RADAR && q.down <= 0.0 {
+            let r = |t: f32| M34 { t: v3(-4.0, 8.0, 0.0), ..M34::yaw(t * 1.1, ZERO) };
+            s.put(props::DISH, &m.then(&r(time)), &o.then(&r(time - s.live.dt)), flag::GROUND, 0, 0.0);
+        }
+    }
+    let c = &PLACES[CITY];
+    let (a, b) = still(v3(c.x * 1000.0, c.high, c.z * 1000.0), 0.0);
+    s.put(props::CITY_M, &a, &b, flag::GROUND, 0, 0.0);
+    let c = &PLACES[PORT];
+    let (a, b) = still(v3(c.x * 1000.0, c.high, c.z * 1000.0), c.turn);
+    s.put(props::PORT_M, &a, &b, flag::GROUND, 0, 0.0);
+    for (k, n) in [(HOME, 5), (BASE, 0)] {
+        let q = &PLACES[k];
+        let (sn, cs) = (sin(q.turn), cos(q.turn));
+        let at = |a: f32, b: f32| {
+            let (x, z) = (q.x * 1000.0 + a * sn + b * cs, q.z * 1000.0 - a * cs + b * sn);
+            v3(x, max(height(land, x, z), q.high), z)
+        };
+        let (a, b) = still(at(120.0, 520.0), q.turn);
+        s.put(props::TOWER_M, &a, &b, flag::GROUND, 0, 0.0);
+        for i in 0..n {
+            let (a, b) = still(at(-560.0 + 105.0 * i as f32, 490.0), q.turn + 0.5 * PI);
+            s.put(props::SHED, &a, &b, flag::GROUND, 0, 0.0);
+            let p = at(-560.0 + 34.0 * i as f32, 375.0);
+            if (p - eye).len() < 6000.0 {
+                let (a, b) = still(p + UP * 1.05, q.turn - 0.5 * PI);
+                let rest = Pose { slat: 0.0, flap: [0.3; 2], ail: [0.0; 2], tail: [0.12; 2], rud: [0.0; 2], brake: 0.0, nozzle: 0.5, gear: 1.0, burn: 0.0 };
+                let up = M34::at(v3(0.0, 1.30, 0.0));
+                s.craft(&RATTLER, 0, &a.then(&up), &b.then(&up), &rest, &rest, flag::GROUND, true);
+            }
+        }
+    }
+    s.live.close(s.bench);
+    smoke(w);
+    report(w);
+}
+
+// ---------------------------------------------------------------- smoke and flames
+fn smoke(w: &mut World) {
+    let World { live: l, bench, game: g, .. } = w;
+    let (anchor, off) = (g.anchor, g.off);
+    let rel = |p: V3| (p - anchor) - off;
+    let ahead = -l.cam.z;
+    let mut n = 0usize;
+    let light = l.sunny * 0.155 + l.sky_up * 0.75;
+    let hazy = l.sky_side * 0.85;
+    // Smoke against the sun shines.
+    let sun = l.sun;
+    let lit = |d: V3, far: f32, c: V3| {
+        let k = max(d.dot(sun), 0.0);
+        let t = exp_neg(far * (1.0 / 26000.0));
+        c * (light + l.sunny * (0.24 * k * k * k * k)) * t + hazy * (1.0 - t)
+    };
+    // Those farthest away come first; so they are gathered with their distances.
+    let sort = &mut bench.sort;
+    let mut add = |l: &mut [Puff; MAX_PUFFS], q: Puff, far: f32| {
+        if n < MAX_PUFFS {
+            l[n] = q;
+            sort.lo[n].x = far;
+            n += 1;
+        }
+    };
+    let blank = Puff { p: ZERO, size: 1.0, to: ZERO, kind: 0, color: ONE, alpha: 1.0, seed: 0.0, heat: 0.0, spin: 0.0, pad: 0.0 };
+    let puffs = &mut w.spare;
+    // Flames of the burners.
+    let mut flame = |puffs: &mut [Puff; MAX_PUFFS], m: &M34, plan: &Plan, burn: f32, seed: f32| {
+        if burn < 0.03 {
+            return;
+        }
+        for s in [1.0f32, -1.0] {
+            let a = m.point(v3(plan.pod.0 * s, plan.pod.1, plan.pod.3 + 0.55));
+            let long = 2.4 + 5.6 * burn;
+            let b = a + m.z * long;
+            if ahead.dot(a) > 0.3 || ahead.dot(b) > 0.3 {
+                add(puffs, Puff { p: a, to: b, size: 0.95, kind: puff::FLAME, color: v3(1.0, 0.40, 0.14), alpha: 1.0, heat: 1.6 + 2.2 * burn, seed: seed + s * 0.21 + 0.3, ..blank }, a.len());
+                add(puffs, Puff { p: a - m.z * 0.3, size: 1.9 * burn, kind: puff::GLOW, color: v3(5.0, 2.2, 0.9), alpha: burn, ..blank }, a.len() + 0.1);
+            }
+        }
+    };
+    if g.alive {
+        let m = M34 { t: rel(g.me.p) - g.me.b.dir(CG), ..g.me.b };
+        flame(puffs, &m, &RATTLER, g.me.burn, 0.0);
+        let q = RATTLER.pod;
+        l.hot_at = [m.point(v3(q.0, q.1, q.3 + 0.4)), m.point(v3(-q.0, q.1, q.3 + 0.4))];
+        l.hot_to = m.z;
+    }
+    l.hot = if g.alive && g.view != view::PIT && g.view != view::NOSE && g.view != view::SHOT { g.me.core * 0.65 + g.me.burn * 0.55 } else { 0.0 };
+    for (k, j) in g.war.jets.iter().enumerate() {
+        if j.on && (j.p - g.me.p).len() < 9000.0 {
+            let m = M34 { t: rel(j.p) - j.b.dir(CG), ..j.b };
+            flame(puffs, &m, if j.kind == 1 { &MANTIS } else { &RATTLER }, j.burn, 0.17 * k as f32);
+        }
+    }
+    for (k, s) in g.war.shots.iter().enumerate() {
+        // The one that carries the camera would only blind it.
+        if g.view == view::SHOT && k as i32 == g.follow {
+            continue;
+        }
+        if s.on && s.age > 0.22 && s.age < 3.4 {
+            let a = rel(s.p) + s.b.z * 1.6;
+            if ahead.dot(a) > 0.4 {
+                add(puffs, Puff { p: a, to: a + s.b.z * 2.6, size: 0.30, kind: puff::FLAME, color: v3(1.0, 0.62, 0.30), alpha: 1.0, heat: 9.0, seed: 0.4, ..blank }, a.len());
+                add(puffs, Puff { p: a, size: 2.6, kind: puff::GLOW, color: v3(16.0, 9.0, 4.2), alpha: 1.0, ..blank }, a.len() - 0.1);
+            }
+        }
+    }
+    // Mist over the wings where the air is thin and cold: under load, and around the speed of sound.
+    if g.alive {
+        let c = &g.me;
+        let wet = smooth(5200.0, 1500.0, c.p.y);
+        let pulled = smooth(4.6, 8.2, abs(c.load)) * wet;
+        let cone = smooth(0.945, 0.985, c.mach) * smooth(1.045, 1.0, c.mach) * wet * smooth(5000.0, 1200.0, c.p.y);
+        let m = M34 { t: rel(c.p) - c.b.dir(CG), ..c.b };
+        if pulled > 0.02 {
+            for k in 0..46 {
+                let h = hash2(k, 3);
+                let (a, b, e) = (unit(h), unit(h.wrapping_mul(0x9E3779B1)), unit(h.wrapping_mul(0x85EBCA77)));
+                let s = if k & 1 == 0 { 1.0 } else { -1.0 };
+                let t = fract(b + l.time * (5.0 + 3.0 * e));
+                let x = mix(1.1, 6.2, a);
+                let z = mix(-1.9, 2.4, a) + 0.3 + t * mix(6.4, 2.6, a);
+                let q = m.point(v3(x * s, 0.30 + 0.34 * e + 0.25 * t, z));
+                let far = q.len();
+                let size = 0.55 + 0.75 * t + 0.35 * e;
+                let v = pulled * smooth(0.0, 0.15, t) * smooth(1.0, 0.5, t) * (0.16 + 0.22 * e);
+                add(puffs, Puff { p: q - c.b.z * (1.6 * size), to: q + c.b.z * (2.4 * size), size: size * 0.95, kind: puff::MIST, color: lit(q * (1.0 / far), far, v3(0.95, 0.96, 0.98)), alpha: v, seed: a * 7.0 + t * 0.3, ..blank }, far);
+            }
+        }
+        if cone > 0.02 {
+            for k in 0..44 {
+                let a = TAU * k as f32 / 22.0;
+                let h = unit(hash2(k, 11));
+                let r = if k < 22 { 3.1 } else { 5.0 };
+                let q = m.point(v3(cos(a) * r, sin(a) * r * 0.72, if k < 22 { 1.6 } else { 3.6 } + 0.8 * h));
+                let far = q.len();
+                add(puffs, Puff { p: q, size: 1.9, kind: puff::VAPOR, color: lit(q * (1.0 / far), far, v3(0.95, 0.96, 0.98)), alpha: 0.42 * cone, seed: h * 5.0 + l.time * 0.7, spin: a, ..blank }, far);
+            }
+        }
+        if g.flow {
+            stream(l, c, &m, &blank, puffs, &mut add);
+        }
+    }
+    // Trails, each stretch between two knots by itself.
+    let now = g.war.time;
+    for t in &g.war.trails {
+        if !t.on || t.n < 2 {
+            continue;
+        }
+        let mut k = 1;
+        while k < t.n {
+            let at = |k: u32| t.knots[((t.head + KNOTS as u32 - 1 - k) % KNOTS as u32) as usize];
+            let (a, b) = (at(k), at(k - 1));
+            k += 1;
+            let age = now - a.1;
+            if age > t.life {
+                break;
+            }
+            let (p, q) = (rel(a.0 + g.war.wind * (age * 0.4)), rel(b.0 + g.war.wind * ((now - b.1) * 0.4)));
+            let mid = (p + q) * 0.5;
+            let far = mid.len();
+            if ahead.dot(p) < 0.5 && ahead.dot(q) < 0.5 || (p - q).len() > 220.0 {
+                continue;
+            }
+            let u = age / t.life;
+            let size = t.wide * (0.35 + 0.65 * smooth(0.0, 0.05, u)) + t.grow * age.sqrt() * (1.0 + 0.5 * u);
+            let fade = (1.0 - u) * (1.0 - u * 0.35) * a.2 * t.alpha;
+            // Ends that lie behind the eye are cut off before it.
+            let cut = |p: V3, q: V3| {
+                let (a, b) = (ahead.dot(p), ahead.dot(q));
+                if a < 0.5 { p + (q - p) * ((0.5 - a) / max(b - a, 1e-3)) } else { p }
+            };
+            add(puffs, Puff { p: cut(p, q), to: cut(q, p), size, kind: puff::TRAIL, color: lit(mid * (1.0 / max(far, 0.1)), far, t.color), alpha: fade * 1.5, seed: t.seed * 9.0 + a.1 * 0.61, ..blank }, far);
+        }
+    }
+    for b in &g.war.bits {
+        if b.life <= 0.0 || b.age < 0.0 {
+            continue;
+        }
+        let p = rel(b.p);
+        if ahead.dot(p) < 0.3 {
+            continue;
+        }
+        let u = b.age / b.life;
+        let far = p.len();
+        let size = mix(b.s0, b.s1, (u * (2.0 - u)).sqrt());
+        let (mut fade, mut heat) = (1.0, b.heat);
+        if b.kind == puff::SMOKE {
+            fade = smooth(0.0, 0.08, u) * (1.0 - u) * (1.0 - 0.3 * u) * 1.25;
+        } else if b.kind == puff::FIRE {
+            heat = b.heat * (1.0 - u) * (1.0 - 0.4 * u);
+            fade = smooth(1.0, 0.45, u);
+        } else if b.kind == puff::RING {
+            fade = (1.0 - u) * (1.0 - u);
+        } else if b.kind == puff::SPARK {
+            fade = 1.0 - u * u;
+        } else if b.seed > 0.5 {
+            // Flares flicker, and burn out quickly at the end.
+            fade = smooth(1.0, 0.8, u) * (0.75 + 0.25 * sin(l.time * 70.0 + b.p.x));
+        } else {
+            fade = 1.0 - u;
+        }
+        add(puffs, Puff { p, to: p + b.v * 0.030, size, kind: b.kind, color: b.color, alpha: b.alpha * fade, seed: b.seed * 7.0, heat, spin: b.spin, ..blank }, far);
+    }
+    for r in &g.war.rounds {
+        if !r.on || !r.bright {
+            continue;
+        }
+        let p = rel(r.p);
+        if ahead.dot(p) < 1.0 {
+            continue;
+        }
+        let v = r.v - if r.mine { g.me.v } else { ZERO };
+        add(puffs, Puff { p: p - v * 0.012, to: p + v * 0.004, size: 0.09, kind: puff::TRACER, color: if r.mine { v3(46.0, 24.0, 8.0) } else { v3(12.0, 40.0, 14.0) }, alpha: 1.0, ..blank }, p.len());
+    }
+    // From far to near.
+    let most = 30000.0;
+    let mut count = [0u32; 1025];
+    // Near ones need finer slots than far ones.
+    let slot = |far: f32| ((1.0 - (clamp(far, 0.0, most) / most).sqrt()) * 1023.0) as i32 as usize;
+    for k in 0..n {
+        let s = slot(sort.lo[k].x);
+        sort.other[k] = s as u32;
+        count[s + 1] += 1;
+    }
+    for k in 0..1024 {
+        count[k + 1] += count[k];
+    }
+    for k in 0..n {
+        let s = sort.other[k] as usize;
+        sort.order[count[s] as usize] = k as u32;
+        count[s] += 1;
+    }
+    for k in 0..n {
+        l.puffs[k] = puffs[sort.order[k] as usize];
+    }
+    l.npuffs = n;
+    // Flashes light what is near them.
+    for k in 0..2 {
+        let f = g.war.flash[k];
+        let c = f.1 * (f.2 * f.2);
+        if k == 0 {
+            (l.flash, l.flash_c) = (rel(f.0), c);
+        } else {
+            (l.flash2, l.flash2_c) = (rel(f.0), c);
+        }
+    }
+    l.burn = [g.me.burn; 2];
+}
+
+/// Threads of air around the aircraft, bent by the swirls of its wings, and an arrow of force for every strip.
+fn stream(l: &Live, c: &fly::Craft, m: &M34, blank: &Puff, puffs: &mut [Puff; MAX_PUFFS], add: &mut impl FnMut(&mut [Puff; MAX_PUFFS], Puff, f32)) {
+    let flow = -c.b.back(c.v);
+    let speed = max(flow.len(), 1.0);
+    let ahead = -l.cam.z;
+    for k in 0..34 {
+        let x = (k % 17) as f32 - 8.0;
+        let y = if k < 17 { 0.45 } else { -0.55 };
+        let mut p = v3(x * 0.92, y, 0.0) - flow * (8.5 / speed) + v3(0.0, 0.0, 0.5);
+        for n in 0..30 {
+            // Threads end behind the tail, before they reach the eye.
+            if p.z > 11.5 {
+                break;
+            }
+            let e = induced(c, p);
+            let v = flow + e;
+            let q = p + v * (0.85 / speed);
+            let (a, b) = (m.point(p), m.point(q));
+            p = q;
+            if ahead.dot(a) < 0.4 || ahead.dot(b) < 0.4 {
+                continue;
+            }
+            let lift = clamp(e.y / speed * 9.0, -1.0, 1.0);
+            let color = if lift > 0.0 { mix3(v3(0.7, 0.9, 1.0), v3(3.2, 0.75, 0.12), lift) } else { mix3(v3(0.7, 0.9, 1.0), v3(0.06, 0.55, 3.4), -lift) };
+            // Beads run along with the air.
+            let bead = fract(n as f32 * 0.125 - l.time * 2.2 + k as f32 * 0.37);
+            add(puffs, Puff { p: a, to: b, size: 0.020, kind: puff::TRACER, color: color * (0.9 + 3.2 * smooth(0.75, 1.0, bead)), alpha: 1.0, ..*blank }, a.len());
+        }
+    }
+    for s in &c.strips {
+        let a = m.point(s.at);
+        let b = a + c.b.dir(s.force) * 2.6e-5;
+        if ahead.dot(a) > 0.4 && ahead.dot(b) > 0.4 {
+            add(puffs, Puff { p: a, to: b, size: 0.035, kind: puff::TRACER, color: mix3(v3(0.8, 5.0, 1.4), v3(7.0, 0.7, 0.3), s.torn), alpha: 1.0, ..*blank }, a.len() - 1.0);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- what the page needs to know
+fn report(w: &mut World) {
+    let World { live: l, game: g, .. } = w;
+    let c = &g.me;
+    let low = c.p.y - g.floor;
+    let deg = 1.0 / DEG;
+    let head = [
+        c.speed, c.p.y, low, c.mach, c.load, c.alpha * deg, c.heading() * deg, c.throttle, c.burn, g.hp, g.missiles as f32, g.specials as f32, g.ammo as f32, g.flares as f32, g.weapon as f32,
+        g.rail[0], g.rail[1], g.rail2[0], g.rail2[1], g.rail2[2], g.rail2[3], g.locked as i32 as f32, g.lock, g.target as f32, g.warn, g.view as f32, g.mission as f32, g.phase as f32, g.total, g.war.score as f32, g.war.kills as f32, g.ended as f32, g.nsays as f32,
+    ];
+    let r = &mut g.report;
+    r[..33].copy_from_slice(&head);
+    for k in 0..16 {
+        r[33 + k] = g.says[k] as f32;
+    }
+    let more = [g.war.nevents as f32, l.gray, c.buffet, c.core, c.gear, c.brake, g.pace, c.v.y, g.halfway as i32 as f32, g.flow as i32 as f32, g.war.ground_kills as f32, g.after_result as f32, if g.follow >= 0 { g.war.shots[g.follow as usize].near } else { 0.0 }, if g.follow >= 0 { g.war.shots[g.follow as usize].v.len() } else { 0.0 }, g.alive as i32 as f32];
+    r[49..64].copy_from_slice(&more);
+    let v3s = [l.cam.x, l.cam.y, l.cam.z, v3(l.wide, l.tall, 0.0), c.b.x, c.b.y, c.b.z, c.v, g.off - (c.p - g.anchor), l.cam.t, c.p];
+    for (k, q) in v3s.iter().enumerate() {
+        (r[64 + k * 3], r[65 + k * 3], r[66 + k * 3]) = (q.x, q.y, q.z);
+    }
+    let s = [c.tail[0], c.tail[1], c.ail[0], c.ail[1], c.flap[0], c.flap[1], c.rud[0], c.slat, c.brake, c.beta, c.pull, c.bank, c.pedal];
+    for (k, q) in s.iter().enumerate() {
+        r[98 + k] = *q;
+    }
+    let (tp, tv, there) = g.war.about(g.target);
+    let d = tp - c.p;
+    let t = d.len() / 1060.0;
+    let aim = (d + (tv - c.v) * t + UP * (4.9 * t * t)).norm();
+    (r[111], r[112], r[113], r[114]) = (aim.x, aim.y, aim.z, (there && d.len() < 1500.0) as i32 as f32);
+    r[115] = (tv - c.v).dot(d) / max(d.len(), 1.0);
+    r[116] = g.saving;
+    let mut n = 0;
+    for k in 0..JETS as i32 + SITES as i32 {
+        let k = if k < JETS as i32 { k } else { 100 + k - JETS as i32 };
+        let (p, v, there) = g.war.about(k);
+        if !there || n >= 44 {
+            continue;
+        }
+        let q = (p - g.anchor) - g.off;
+        let (kind, side, hp, goal) = if k < 100 {
+            let j = &g.war.jets[k as usize];
+            (0.0, j.side as f32, j.hp / if j.ace > 0.5 { 180.0 } else { 100.0 }, j.goal)
+        } else {
+            let s = &g.war.sites[(k - 100) as usize];
+            (10.0 + s.kind as f32, 1.0, s.hp / s.full, s.goal)
+        };
+        let marks = (k == g.target) as i32 + 2 * g.multi.contains(&k) as i32 + 4 * goal as i32 + 8 * (k < 100 && g.war.jets[k as usize].ace > 0.5) as i32;
+        let row = [q.x, q.y, q.z, (p - c.p).len(), kind, side, hp, k as f32, marks as f32, atan2(v.x, -v.z)];
+        r[120 + n * 10..130 + n * 10].copy_from_slice(&row);
+        n += 1;
+    }
+    r[119] = n as f32;
+    let mut n = 0;
+    for s in &g.war.shots {
+        if s.on && n < 24 {
+            let q = s.p - c.p;
+            let row = [q.x, q.z, if s.by == PLAYER { 1.0 } else { 0.0 }, if s.target == PLAYER && !s.lost { 1.0 } else { 0.0 }, q.y];
+            r[600 + n * 5..605 + n * 5].copy_from_slice(&row);
+            n += 1;
+        }
+    }
+    r[599] = n as f32;
+    for k in 0..32 {
+        let e = &g.war.events[k];
+        let q = e.p - l.cam.t;
+        let row = [e.kind, q.len(), l.cam.x.dot(q.norm()), e.size, 0.0];
+        r[740 + k * 5..745 + k * 5].copy_from_slice(&row);
+    }
+    for k in 0..fly::STRIPS {
+        r[900 + k * 3] = c.strips[k].angle * deg;
+        r[901 + k * 3] = c.strips[k].lift;
+        r[902 + k * 3] = c.strips[k].torn;
+    }
+}
