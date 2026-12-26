@@ -693,13 +693,13 @@ impl War {
                     }
                 }
                 j.reload -= dt;
-                if ahead > 0.90 && far > 650.0 && far < 3600.0 && j.reload < 0.0 && (t != PLAYER || self.room()) {
+                if ahead > 0.90 && far > 650.0 && far < 3600.0 && j.reload < 0.0 && (t != PLAYER || self.room()) && town.clear(j.p, tp) {
                     j.reload = ((13.0 - 5.0 * skill) + 6.0 * self.rnd()) * if j.side == 0 { 2.4 } else { 1.0 };
                     let (p, b, v) = (j.p - j.b.y * 0.9, j.b, j.v);
                     self.launch(k as i32, p, &b, v, t, 0);
                 }
                 j.gun -= dt;
-                if ahead > 0.996 && far < 950.0 && j.gun < 0.0 {
+                if ahead > 0.996 && far < 950.0 && j.gun < 0.0 && town.clear(j.p, tp) {
                     j.gun = 0.07;
                     let aim = (to + tv * (far / 1040.0) - j.v * (far / 1040.0)).norm();
                     let p = j.p + nose * 8.0;
