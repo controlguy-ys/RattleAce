@@ -6,7 +6,7 @@ use crate::math::*;
 
 pub const MAX_TRIS: usize = 560_000;
 pub const MAX_NODES: usize = 230_000;
-pub const MAX_MESHES: usize = 128;
+pub const MAX_MESHES: usize = 176;
 pub const SOUP: usize = 200_000;
 pub const LEAF: u32 = 0x8000_0000;
 pub const NONE: u32 = 0xffff_ffff;
@@ -39,6 +39,8 @@ pub mod mat {
     pub const SIGN: u32 = 18;
     /// The ground between the houses of the city.
     pub const STREET: u32 = 19;
+    /// The lake in the mountains.
+    pub const WATER: u32 = 20;
 }
 
 #[derive(Clone, Copy)]

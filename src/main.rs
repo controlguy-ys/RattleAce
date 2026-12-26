@@ -23,6 +23,7 @@ mod props;
 mod pit;
 mod war;
 mod scene;
+mod spots;
 mod town;
 
 use kern::Pix;

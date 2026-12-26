@@ -130,6 +130,8 @@ pub struct Live {
     pub hot: f32,
     /// Where something blew up against the city, and how wide it burned.
     pub scars: [[f32; 4]; SCARS],
+    /// One when the eye is inside the mountain, where no sky lights anything.
+    pub indoors: f32,
 }
 
 /// The way back from the world into a thing.

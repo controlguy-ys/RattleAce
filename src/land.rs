@@ -28,6 +28,47 @@ pub struct Land {
     /// How much water has run through the four corners.
     pub flow: [u32; N * N],
     pub most: [u32; 1_400_000],
+    /// The tunnel: its axes, with `z` pointing back to its first mouth, where its floor begins, and how long it is.
+    pub tube: M34,
+    pub long: f32,
+}
+
+/// Where a ray is inside the rock that the tunnel leaves out: from when until when.
+#[inline(always)]
+fn hollow(land: &Land, o: V3, d: V3) -> (f32, f32) {
+    let t = &land.tube;
+    let (p, w) = (t.back(o - t.t), t.back(d));
+    let q = |x: f32| if abs(x) < 1e-6 { if x < 0.0 { -1e6 } else { 1e6 } } else { 1.0 / x };
+    let i = v3(q(w.x), q(w.y), q(w.z));
+    let slab = |half: f32, high: f32, z0: f32, z1: f32| {
+        let (ax, bx) = ((-half - p.x) * i.x, (half - p.x) * i.x);
+        let (ay, by) = ((-9.0 - p.y) * i.y, (high - p.y) * i.y);
+        let (az, bz) = ((z0 - p.z) * i.z, (z1 - p.z) * i.z);
+        (max(max(min(ax, bx), min(ay, by)), min(az, bz)), min(min(max(ax, bx), max(ay, by)), max(az, bz)))
+    };
+    let (a, b) = slab(TUBE_W + 9.0, TUBE_H + 9.0, -land.long - 20.0, 20.0);
+    let (c, e) = slab(HALL_W + 9.0, HALL_H + 9.0, -0.5 * land.long - HALL - 9.0, -0.5 * land.long + HALL + 9.0);
+    if b > a {
+        if e > c { (min(a, c), max(b, e)) } else { (a, b) }
+    } else if e > c {
+        (c, e)
+    } else {
+        (1e9, 1e9)
+    }
+}
+/// Whether a place is inside the tunnel: how far to the right, how high over its floor, and how far along.
+pub fn inside(land: &Land, p: V3) -> Option<V3> {
+    let q = land.tube.back(p - land.tube.t);
+    let (s, m) = (-q.z, 0.5 * land.long);
+    let hall = abs(s - m) < HALL && abs(q.x) < HALL_W && q.y < HALL_H;
+    if q.y > -4.0 && (hall || s > -10.0 && s < land.long + 10.0 && abs(q.x) < TUBE_W && q.y < TUBE_H) { Some(v3(q.x, q.y, s)) } else { None }
+}
+/// The ground under a place: the land, the sea, or the floor of the tunnel.
+pub fn under(land: &Land, p: V3) -> f32 {
+    match inside(land, p) {
+        Some(q) => p.y - q.y / land.tube.y.y,
+        None => max(height(land, p.x, p.z), 0.0),
+    }
 }
 
 #[inline(always)]
@@ -92,12 +133,19 @@ pub fn march(land: &Land, eye: V3, o: V3, d: V3, near: f32, far: f32, fine: f32,
         gpu_pair(q[0], q[1], u - i, v - j) * HIGH - LOW
     };
     let (sx, sz) = (if dx > 0.0 { 1.0 } else { 0.0 }, if dz > 0.0 { 1.0 } else { 0.0 });
+    let (gone, again) = hollow(land, eye + o, d);
     let mut level = 5u32;
     let mut steps = 0;
     let mut over = t;
     let mut out = far;
     while steps < 220 {
         steps += 1;
+        if t >= gone && t < again {
+            // Through the tunnel, where the land does not count.
+            t = again + 0.01;
+            over = t;
+            level = 2;
+        }
         if t >= end {
             break;
         }
@@ -109,6 +157,7 @@ pub fn march(land: &Land, eye: V3, o: V3, d: V3, near: f32, far: f32, fine: f32,
         let tz = ((cz + sz) * size - oz) * iz;
         let next = min(min(tx, tz) + 0.0006 * (1.0 + t * 1e-4) * CELL, end);
         let next = max(next, t + 0.01);
+        let next = if t < gone && next > gone { gone } else { next };
         let low = min(y(t), y(next));
         let base = clamp(cx, 0.0, 2047.0) as i32 as u32;
         let row = clamp(cz, 0.0, 2047.0) as i32 as u32;
@@ -161,6 +210,9 @@ impl Land {
     /// Takes in the picture of the land: three bytes for each corner.
     #[inline(never)]
     pub fn take(&mut self, px: &[u32]) {
+        let (a, b) = (v3(TUBE_A.0, TUBE_A.1, TUBE_A.2), v3(TUBE_B.0, TUBE_B.1, TUBE_B.2));
+        self.tube = M34 { t: a, ..M34::facing(b - a, UP) };
+        self.long = (b - a).len();
         let h = |i: usize, j: usize| {
             let q = px[j.min(N - 1) * N + i.min(N - 1)];
             (q & 255) << 8 | q >> 8 & 255

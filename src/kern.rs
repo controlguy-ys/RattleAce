@@ -415,7 +415,7 @@ fn trace(w: &World, p: &Pix, o: V3, d: V3, far: f32, skip: u32, ground: bool) ->
             break;
         }
         if hit.id == NONE {
-            out = around(p, d);
+            out = around(p, d) * if ground { 1.0 } else { 1.0 - 0.97 * l.indoors };
             if ground && d.y < 0.35 {
                 let water = land::sea_at(l.cam.t.y + o.y, d, 40000.0);
                 let t = land::march(&w.land, l.cam.t, o, d, 4.0, water, 0.02, false);

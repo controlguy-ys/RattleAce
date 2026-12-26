@@ -28,6 +28,7 @@ pub fn build(w: &mut World, step: u32) -> u32 {
         5..LAST => town.build(bench, shapes, land, step as usize - 5),
         _ => {
             props::build(bench, shapes);
+            town.out.build(bench, shapes, land);
             game::start(w, 9, 0);
             return 0;
         }
@@ -77,6 +78,12 @@ pub fn light(w: &mut World) {
         l.sky_low = l.sky_low + v3(0.120, 0.070, 0.115) * k;
         l.sky_side = l.sky_side + v3(0.060, 0.045, 0.080) * k;
     }
+    // Inside the mountain there is only what the lamps give.
+    let eye = l.cam.t;
+    let dark = land::inside(&w.land, eye).is_some();
+    l.indoors += (if dark { 1.0 } else { 0.0 } - l.indoors) * 0.5;
+    let k = 1.0 - 0.93 * l.indoors;
+    (l.sky_up, l.sky_low, l.sky_side) = (l.sky_up * k, l.sky_low * k, l.sky_side * k);
 }
 pub fn stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode: u32) {
     {
@@ -310,7 +317,7 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
     l.cam = l.cam.then(&M34::pitch(shake.x)).then(&M34::yaw(shake.y, ZERO)).then(&M34::roll(shake.z)).square();
     // Not into the ground.
     let e = g.anchor + g.off;
-    let floor = max(height(&w.land, e.x, e.z), 0.0) + 1.6;
+    let floor = land::under(&w.land, e) + 1.6;
     if e.y < floor {
         g.off.y += floor - e.y;
     }
@@ -571,7 +578,7 @@ pub fn place(w: &mut World) {
             continue;
         }
         let burnt = if q.down > 0.0 { flag::BURNT } else { 0 };
-        let sink = if q.kind == props::SHIP { min(q.down * 0.55, 13.0) } else { 0.0 };
+        let sink = if q.kind == props::SHIP { min(q.down * 0.55, 13.0) } else if q.kind == props::CORE { 46.0 } else { 0.0 };
         let p = q.p - UP * sink;
         let (mut m, mut o) = still(p, q.yaw);
         if q.kind == props::SHIP {
@@ -606,6 +613,7 @@ pub fn place(w: &mut World) {
             props::SHIP => props::FRIGATE,
             props::HELI => props::HELI_M,
             props::CRUISE => props::CRUISE_M,
+            props::CORE => spots::CORE,
             _ => props::TOWER_M,
         };
         s.put(mesh, &m, &o, burnt | flag::GROUND, 0, glow);
@@ -625,6 +633,61 @@ pub fn place(w: &mut World) {
         let at = town::ORIGIN - UP * ((d.x * d.x + d.z * d.z) * land::ROUND);
         let (a, b) = still(at, 0.0);
         s.put(town::MESH + k, &a, &b, flag::GROUND | flag::TOWN, 0, 0.0);
+    }
+    // Everything that stands or moves outside the city.
+    for k in 0..w.town.out.n {
+        let q = &w.town.out.list[k];
+        let d = q.m.t - eye;
+        let far = d.len();
+        if far > q.far {
+            continue;
+        }
+        let sink = if far > 2500.0 { UP * ((d.x * d.x + d.z * d.z) * land::ROUND) } else { ZERO };
+        let (mut m, mut o) = (M34 { t: rel(q.m.t) - sink, ..q.m }, M34 { t: old(q.m.t) - sink, ..q.m });
+        if q.kind == 1 {
+            let at = |t: f32| M34::roll(t * 1.15 + k as f32 * 1.7);
+            m = m.then(&at(time));
+            o = o.then(&at(time - s.live.dt));
+        } else if q.kind == 2 {
+            let at = |t: f32| UP * (6.0 * sin(t * 0.21 + k as f32)) + v3(sin(t * 0.09 + k as f32 * 2.0), 0.0, cos(t * 0.07 + k as f32)) * 9.0;
+            m.t = m.t + at(time);
+            o.t = o.t + at(time - s.live.dt);
+        } else if q.kind == 3 {
+            let a = 0.6 + time * 0.012;
+            let look = M34::facing(v3(cos(0.9) * sin(a), sin(0.9), -cos(0.9) * cos(a)), UP);
+            (m, o) = (M34 { t: m.t, ..look }, M34 { t: o.t, ..look });
+        }
+        s.put(q.mesh as usize, &m, &o, flag::GROUND, 0, 0.0);
+    }
+    let mut moves = |s: &mut Stage, mesh: usize, reach: f32, now: (V3, f32), was: (V3, f32)| {
+        if (now.0 - eye).len() < reach {
+            s.put(mesh, &M34::yaw(-now.1, rel(now.0)), &M34::yaw(-was.1, old(was.0)), flag::GROUND, 0, 0.0);
+        }
+    };
+    let last = time - s.live.dt;
+    for k in 0..5 {
+        moves(&mut s, spots::CARGO, 24_000.0, spots::freighter(k, time), spots::freighter(k, last));
+    }
+    for k in 0..3 {
+        moves(&mut s, spots::LINER, 30_000.0, spots::liner(k, time), spots::liner(k, last));
+    }
+    moves(&mut s, spots::BLIMP, 20_000.0, spots::blimp(time), spots::blimp(last));
+    // Aircraft that wait on the carrier's deck.
+    let m = spots::carrier();
+    if (m.t - eye).len() < 7000.0 {
+        for (x, z, a) in [(-27.0f32, 62.0f32, 0.9f32), (-28.0, 40.0, 0.9), (-28.0, 18.0, 0.9), (26.0, 66.0, -0.9), (25.0, -24.0, -0.9), (24.0, -46.0, -0.9)] {
+            let q = m.then(&M34::yaw(a, v3(x, spots::DECK.0 + 2.35, z)));
+            let rest = Pose { slat: 0.0, flap: [0.3; 2], ail: [0.0; 2], tail: [0.12; 2], rud: [0.0; 2], brake: 0.0, nozzle: 0.5, gear: 1.0, burn: 0.0 };
+            s.craft(&RATTLER, 0, &M34 { t: rel(q.t), ..q }, &M34 { t: old(q.t), ..q }, &rest, &rest, flag::GROUND, false);
+        }
+    }
+    // The next gates of a course.
+    for k in g.gate..(g.gate + 4).min(g.ngates) {
+        let (p, d) = (g.gates[k as usize], game::gate_way(g, k as usize));
+        let q = M34::facing(d, UP);
+        if land::inside(land, p).is_none() {
+            s.put(if k == g.gate { spots::RING } else { spots::RING_FAR }, &M34 { t: rel(p), ..q }, &M34 { t: old(p), ..q }, flag::GROUND, 0, 0.0);
+        }
     }
     for (k, q) in g.war.scars.iter().enumerate() {
         s.live.scars[k] = [q.0.x, q.0.y, q.0.z, q.1];
@@ -856,6 +919,26 @@ fn smoke(w: &mut World) {
             if on > 0.02 && ahead.dot(a) > 1.0 {
                 add(puffs, Puff { p: a, size: 2.2 + a.len() * 0.0016, kind: puff::GLOW, color: v3(9.0, 0.7, 0.3) * (l.night * on), alpha: 1.0, ..blank }, a.len() - 2.0);
             }
+        }
+    }
+    // Flames over the oil field, and the light on the cape.
+    for k in 0..w.town.out.n {
+        let q = &w.town.out.list[k];
+        let mesh = q.mesh as usize;
+        if mesh != spots::RIG && mesh != spots::LIGHT || (q.m.t - g.me.p).len() > 24_000.0 {
+            continue;
+        }
+        let a = rel(q.m.point(if mesh == spots::RIG { v3(-92.0, 76.0, -52.0) } else { v3(0.0, 47.0, 0.0) }));
+        if ahead.dot(a) < 1.0 {
+            continue;
+        }
+        if mesh == spots::RIG {
+            let f = 0.85 + 0.15 * sin(l.time * 13.0 + k as f32) * sin(l.time * 7.7);
+            add(puffs, Puff { p: a, to: a + v3(5.0, 15.0 * f, 2.0), size: 2.8, kind: puff::FLAME, color: v3(1.0, 0.42, 0.12), alpha: 1.0, heat: 2.6 * f, seed: 0.3 + 0.1 * k as f32, ..blank }, a.len());
+            add(puffs, Puff { p: a + UP * 7.0, size: 15.0 * f, kind: puff::GLOW, color: v3(4.0, 1.7, 0.5), alpha: 1.0, ..blank }, a.len() - 1.0);
+        } else {
+            let on = smooth(0.90, 1.0, sin(l.time * 1.1));
+            add(puffs, Puff { p: a, size: 6.0 + a.len() * 0.002, kind: puff::GLOW, color: v3(14.0, 12.0, 8.0) * on, alpha: 1.0, ..blank }, a.len() - 4.0);
         }
     }
     // Lamps of the flying cars, as far as one can tell them apart.
@@ -1099,6 +1182,21 @@ fn report(w: &mut World) {
     r[117] = if g.mission == 4 { max(most - g.war.through as f32, 0.0) } else { -1.0 };
     r[118] = most;
     r[960] = g.hidden as i32 as f32;
+    // The course, or the time that is left.
+    (r[961], r[962], r[963]) = (g.gate as f32, g.ngates as f32, if g.ngates > 0 { g.race } else { g.fuse });
+    r[964] = g.fine;
+    if g.gate < g.ngates {
+        let q = (g.gates[g.gate as usize] - g.anchor) - g.off;
+        (r[965], r[966], r[967]) = (q.x, q.y, q.z);
+    }
+    if g.gate + 1 < g.ngates {
+        let q = (g.gates[g.gate as usize + 1] - g.anchor) - g.off;
+        (r[969], r[970], r[971]) = (q.x, q.y, q.z);
+    }
+    r[968] = if g.ngates > 0 { 1.0 } else if g.fuse > 0.0 { 2.0 } else { 0.0 };
+    for (k, q) in spots::FAMOUS.iter().enumerate() {
+        (r[976 + k * 2], r[977 + k * 2]) = (q.0, q.1);
+    }
     let mut n = 0;
     for k in 0..JETS as i32 + SITES as i32 {
         let k = if k < JETS as i32 { k } else { 100 + k - JETS as i32 };

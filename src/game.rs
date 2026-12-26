@@ -7,10 +7,12 @@ use crate::land::height;
 use crate::math::*;
 use crate::places::*;
 use crate::props;
+use crate::land::{inside, under};
+use crate::spots;
 use crate::town;
 use crate::war::*;
 
-/// What the page writes: see `I` in web/v6/input.js for the order.
+/// What the page writes: see `I` in web/v7/input.js for the order.
 pub mod key {
     pub const PULL: usize = 0;
     pub const BANK: usize = 1;
@@ -54,6 +56,9 @@ pub mod view {
     }
 }
 pub const REPORT: usize = 1024;
+pub const MOST_GATES: usize = 26;
+/// Hostile places on the map: where they are, in kilometres.
+const HOSTILE: [(f32, f32); 3] = [(-3.4, -8.2), (-8.6, -12.2), (-12.0, -14.8)];
 
 #[repr(C)]
 pub struct Game {
@@ -131,6 +136,21 @@ pub struct Game {
     pub force: f32,
     /// Then the engines wait, whatever the lever says.
     pub slowed: bool,
+    /// The course: its gates, how many, which one is next, the time since the first, and what missed ones cost.
+    pub gates: [V3; MOST_GATES],
+    pub ngates: u32,
+    pub gate: u32,
+    pub race: f32,
+    pub fine: f32,
+    /// Places seen on this flight, and hostile ones that have woken up.
+    pub found: u32,
+    pub awake: u32,
+    /// Seconds until the tunnel falls in.
+    pub fuse: f32,
+    pub boom_t: f32,
+    pub steam_t: f32,
+    pub liners: [i32; 3],
+    pub indoors: f32,
     /// Whether the mission can go on from half way.
     pub halfway: bool,
 }
@@ -183,6 +203,7 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
     g.multi = [NOBODY; 4];
     g.trails = [-1, -1];
     g.contrails = [-1, -1];
+    g.liners = [-1; 3];
     g.reset = true;
     g.cam = IDENT;
     let l = &mut w.live;
@@ -220,6 +241,26 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
             l.night = 1.0;
             g.me.place(km(-9.2, 14.6, 950.0), 1.27, 245.0);
         }
+        6 => {
+            // Over the lake, down the gorge, and out to the sea.
+            sky(24.0, 62.0, -0.04);
+            g.me.place(km(1.0, -15.1, 930.0), 2.80, 220.0);
+        }
+        7 => {
+            sky(-2.5, 262.0, -0.03);
+            l.night = 1.0;
+            g.me.place(km(2.05, 18.6, 420.0), 0.0, 230.0);
+        }
+        8 => {
+            sky(13.0, 250.0, 0.0);
+            l.night = 0.25;
+            g.me.place(km(-13.2, -15.9, 520.0), 2.35, 230.0);
+        }
+        10 => {
+            sky(17.0, 236.0, 0.03);
+            l.night = 0.2;
+            g.me.place(km(-15.6, -15.4, 1250.0), 2.05, 240.0);
+        }
         5 => {
             // The city at night, with nobody to fight.
             sky(-2.5, 262.0, -0.03);
@@ -239,7 +280,7 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
     (g.war.me, g.war.me_v, g.war.me_b, g.war.me_on) = (g.me.p, g.me.v, g.me.b, true);
     let (h, p) = (g.me.heading(), g.me.p);
     let b = g.me.b;
-    if mission >= 1 && mission <= 4 {
+    if mission >= 1 && mission <= 4 || mission == 10 {
         g.war.spawn(JETS - 1, p + b.x * 52.0 + b.z * 40.0, h, 0, 0, 0.3, p, false);
         g.war.spawn(JETS - 2, p - b.x * 52.0 + b.z * 46.0, h, 0, 0, 0.3, p, false);
     }
@@ -261,6 +302,36 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
         for k in 0..4 {
             let q = on(&base, -420.0 + 190.0 * k as f32, 330.0);
             site(w, 10 + k, q, base.turn + 0.5 * PI, props::HANGAR, 100.0, ZERO, false);
+        }
+    } else if mission == 10 {
+        // Ships in the fjord and launchers in the valley guard both mouths. What matters lies in the middle.
+        site(w, 1, km(-10.4, -12.9, 0.0), 2.3, props::SHIP, 200.0, v3(sin(2.3), 0.0, -cos(2.3)) * 5.0, true);
+        site(w, 2, km(-9.3, -14.2, 0.0), 3.3, props::SHIP, 200.0, v3(sin(3.3), 0.0, -cos(3.3)) * 4.0, true);
+        site(w, 5, km(-4.3, -9.9, 0.0), 0.6, props::LAUNCHER, 60.0, ZERO, true);
+        site(w, 6, km(-3.6, -7.2, 0.0), 0.6, props::LAUNCHER, 60.0, ZERO, hard > 0);
+        let t = &w.land.tube;
+        let p = t.point(v3(0.0, 0.0, -0.5 * w.land.long));
+        site(w, 12, p, 0.0, props::CORE, 170.0, ZERO, false);
+        w.game.war.sites[12].p = p + UP * 46.0;
+        for k in 0..4 {
+            let q = on(&base, -420.0 + 190.0 * k as f32, 330.0);
+            site(w, 14 + k, q, base.turn + 0.5 * PI, props::HANGAR, 100.0, ZERO, false);
+        }
+    } else if mission >= 5 && mission <= 8 {
+        course(w, mission);
+    } else if mission == 0 {
+        // Not everybody on this island is a friend.
+        for k in 0..4 {
+            let q = on(&base, -420.0 + 190.0 * k as f32, 330.0);
+            site(w, 10 + k, q, base.turn + 0.5 * PI, props::HANGAR, 100.0, ZERO, false);
+        }
+        site(w, 5, km(-4.3, -9.9, 0.0), 0.6, props::LAUNCHER, 60.0, ZERO, false);
+        site(w, 6, km(-2.6, -6.9, 0.0), 0.6, props::LAUNCHER, 60.0, ZERO, false);
+        site(w, 1, km(-10.4, -12.9, 0.0), 2.3, props::SHIP, 200.0, v3(sin(2.3), 0.0, -cos(2.3)) * 5.0, false);
+        site(w, 7, km(-11.7, -14.4, 0.0), 0.6, props::LAUNCHER, 60.0, ZERO, false);
+        site(w, 8, km(-12.35, -14.6, 0.0), 0.4, props::RADAR, 100.0, ZERO, false);
+        for k in [1usize, 5, 6, 7] {
+            w.game.war.sites[k].reload = 1e9;
         }
     } else if mission == 4 {
         // Helicopters among the towers, and launchers that drive along the boulevards.
@@ -290,6 +361,159 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
         }
     }
     say(w, mission * 10 + 1);
+}
+/// Lays out the gates of a course.
+fn course(w: &mut World, mission: u32) {
+    let mut n = 0;
+    let gates = &mut w.game.gates;
+    let mut add = |x: f32, z: f32, y: f32| {
+        if n < MOST_GATES {
+            gates[n] = km(x, z, y);
+            n += 1;
+        }
+    };
+    if mission == 6 {
+        for (x, z, y) in [(1.72f32, -13.1f32, 760.0f32), (2.65, -11.95, 680.0), (4.05, -11.42, 648.0), (5.4, -11.68, 642.0)] {
+            add(x, z, y);
+        }
+        for k in 0..10 {
+            let t = 1.16 + 0.485 * k as f32;
+            let q = gorge(min(t, 5.9));
+            add(q.0, q.1, max(q.2, 0.0) + 80.0 + 122.0 * smooth(2.7, 1.0, t));
+        }
+        add(8.1, -18.2, 90.0);
+        add(8.0, -19.4, 130.0);
+    }
+    if mission == 7 {
+        // Up one boulevard, round behind the towers, down another, and along the river.
+        for (x, z, y) in [(2.048f32, 16.7f32, 330.0f32), (2.048, 15.2, 210.0), (2.048, 13.9, 190.0), (2.048, 12.4, 200.0), (2.048, 11.0, 220.0), (2.048, 9.5, 260.0), (1.9, 7.9, 380.0), (0.9, 6.7, 460.0), (-0.4, 6.7, 460.0), (-1.02, 7.9, 380.0), (-1.024, 9.4, 230.0), (-1.024, 10.9, 200.0), (-1.024, 12.4, 200.0), (-1.024, 14.0, 230.0), (-1.4, 15.9, 400.0), (-2.9, 16.7, 430.0), (-4.4, 15.3, 330.0), (-4.5, 13.3, 170.0)] {
+            add(x, z, y);
+        }
+        for x in [-2.6f32, -0.5, 1.55, 3.6, 5.65] {
+            add(x, town::stream(x * 1000.0).0 * 0.001, 96.0);
+        }
+        add(7.6, 11.4, 200.0);
+    }
+    if mission == 8 {
+        for (x, z, y) in [(-12.0f32, -14.5f32, 330.0f32), (-10.8, -13.7, 210.0), (-9.6, -12.94, 140.0)] {
+            add(x, z, y);
+        }
+        let (t, l) = (w.land.tube, w.land.long);
+        for s in [-420.0f32, -70.0, l + 90.0, l + 700.0] {
+            let p = t.point(v3(0.0, 40.0, -s));
+            add(p.x * 0.001, p.z * 0.001, p.y);
+        }
+        for (x, z, y) in [(-3.0f32, -7.9f32, 330.0f32), (-1.6, -6.7, 620.0), (0.4, -6.1, 900.0), (2.6, -5.6, 1050.0), (4.9, -4.9, 1290.0), (6.6, -3.4, 1150.0), (7.4, -1.2, 800.0)] {
+            add(x, z, y);
+        }
+    }
+    w.game.ngates = n as u32;
+}
+/// Which way a gate looks: from the one before to the one after.
+pub fn gate_way(g: &Game, k: usize) -> V3 {
+    let n = g.ngates as usize;
+    let (a, b) = (g.gates[k.max(1) - 1], g.gates[(k + 1).min(n - 1)]);
+    let near = |q: V3| (q - g.gates[k]).norm();
+    if k == 0 { near(b) } else if k + 1 >= n { -near(a) } else { (near(b) - near(a)).norm() }
+}
+fn fly_course(w: &mut World, dt: f32) {
+    let g = &mut w.game;
+    if g.gate >= g.ngates || !g.alive || g.ended != 0 {
+        return;
+    }
+    if g.gate > 0 {
+        g.race += dt;
+    }
+    let k = g.gate as usize;
+    let d = gate_way(g, k);
+    let (a, b) = ((g.was_p - g.gates[k]).dot(d), (g.me.p - g.gates[k]).dot(d));
+    if a < 0.0 && b >= 0.0 {
+        let q = g.was_p + (g.me.p - g.was_p) * (a / (a - b)) - g.gates[k];
+        let off = q.len();
+        if off < 900.0 {
+            let hit = off < 56.0;
+            if !hit {
+                g.fine += 3.0;
+            }
+            if hit || k > 0 {
+                g.gate += 1;
+                g.war.tell(if hit { event::GATE } else { event::PAST }, g.me.p, k as f32);
+            }
+        }
+    }
+    if g.gate >= g.ngates {
+        g.ended = 1;
+    }
+}
+/// Notes which of the island's places the player has seen from near by.
+fn explore(w: &mut World) {
+    let g = &mut w.game;
+    for (k, q) in spots::FAMOUS.iter().enumerate() {
+        let (x, z) = (g.me.p.x - q.0 * 1000.0, g.me.p.z - q.1 * 1000.0);
+        if g.found >> k & 1 == 0 && x * x + z * z < q.2 * q.2 * 1e6 && (k != 10 || inside(&w.land, g.me.p).is_some()) {
+            g.found |= 1 << k;
+            g.war.tell(event::FOUND, g.me.p, k as f32);
+        }
+    }
+    if g.mission != 0 {
+        return;
+    }
+    for (k, q) in HOSTILE.iter().enumerate() {
+        let (x, z) = (g.me.p.x - q.0 * 1000.0, g.me.p.z - q.1 * 1000.0);
+        if g.awake >> k & 1 == 0 && x * x + z * z < 5200.0 * 5200.0 {
+            if g.awake == 0 {
+                for s in [1usize, 5, 6, 7] {
+                    g.war.sites[s].reload = 9.0 + s as f32;
+                }
+            }
+            g.awake |= 1 << k;
+            let p = g.me.p;
+            for n in 0..2 {
+                let at = km(q.0 + 0.4 * n as f32, q.1, 0.0);
+                let y = max(height(&w.land, at.x, at.z), 0.0) + 900.0;
+                g.war.spawn(k * 2 + n, v3(at.x, y, at.z), atan2(p.x - at.x, at.z - p.z), 1, 1, 0.1 * k as f32, at, false);
+            }
+            say(w, 69);
+            return;
+        }
+    }
+}
+/// Steam, smoke and the trails of airliners: what goes on in the world without anybody's doing.
+fn world_goes_on(w: &mut World, dt: f32) {
+    let g = &mut w.game;
+    let eye = g.me.p;
+    g.steam_t -= dt;
+    if g.steam_t < 0.0 {
+        g.steam_t = 0.42;
+        let q = &PLACES[PLANT];
+        let m = M34::yaw(-q.turn, v3(q.x * 1000.0, q.high, q.z * 1000.0));
+        if (m.t - eye).len() < 13_000.0 {
+            for x in [-170.0f32, -50.0, 70.0, 190.0] {
+                let (a, b, c) = (g.war.rnd(), g.war.both(), g.war.both());
+                g.war.bit(Bit { p: m.point(v3(x + 9.0 * b, 128.0, -120.0 + 9.0 * c)), v: v3(5.0 + b, 9.0 + 3.0 * a, 2.5 + c), age: 0.0, life: 13.0 + 4.0 * a, s0: 27.0, s1: 88.0, kind: crate::film::puff::SMOKE, color: v3(0.80, 0.82, 0.84), alpha: 0.42, seed: a, heat: 0.0, spin: b * 0.6, drag: 0.02, sink: -0.2 });
+            }
+        }
+        for k in 0..w.town.out.n {
+            let s = &w.town.out.list[k];
+            if s.mesh as usize == spots::RIG && (s.m.t - eye).len() < 9000.0 {
+                let (a, b, c) = (g.war.rnd(), g.war.both(), g.war.both());
+                g.war.bit(Bit { p: s.m.point(v3(-93.0, 82.0, -52.0)), v: v3(6.0 + b, 9.0 + 4.0 * a, 3.0 + c), age: 0.0, life: 7.0, s0: 5.0, s1: 30.0, kind: crate::film::puff::SMOKE, color: v3(0.05, 0.05, 0.05), alpha: 0.35, seed: a, heat: 0.0, spin: b, drag: 0.05, sink: -0.8 });
+            }
+        }
+    }
+    for k in 0..3 {
+        let (p, yaw) = spots::liner(k, w.live.time);
+        if (p - eye).len() < 26_000.0 {
+            if g.liners[k] < 0 {
+                g.liners[k] = g.war.trail(3, 150.0, 34.0, 1.6, 0.9, v3(0.95, 0.96, 0.98), 0.7);
+            }
+            let t = g.liners[k];
+            g.war.feed(t, p - v3(sin(yaw), 0.0, -cos(yaw)) * 70.0, 1.0);
+        } else if g.liners[k] >= 0 {
+            g.war.trails[g.liners[k] as usize].fed = false;
+            g.liners[k] = -1;
+        }
+    }
 }
 pub fn say(w: &mut World, id: u32) {
     let g = &mut w.game;
@@ -358,6 +582,31 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
             g.reset = true;
         }
         12 => return back(w) as i32,
+        15 => {
+            // To one of the places, or on the deck of the carrier.
+            let k = a as usize;
+            if k < spots::FAMOUS.len() && w.game.alive && (w.game.mission == 0 || w.game.mission == 5) {
+                let (gate, ground) = (k == 10, k == 2);
+                let q = spots::FAMOUS[k];
+                let g = &mut w.game;
+                if ground {
+                    let m = spots::carrier();
+                    let p = m.point(v3(0.0, spots::DECK.0 + 2.33, 74.0));
+                    g.me.place(p, 0.35, 0.5);
+                    (g.me.gear, g.me.gear_down, g.me.throttle, g.me.core) = (1.0, true, 0.0, 0.1);
+                } else {
+                    let (at, h) = if gate { (w.land.tube.point(v3(0.0, 40.0, 2300.0)), atan2(-w.land.tube.z.x, w.land.tube.z.z)) } else { (km(q.0 - 2.4, q.1 + 1.5, 0.0), 1.01) };
+                    let low = max(height(&w.land, at.x, at.z), max(height(&w.land, q.0 * 1000.0, q.1 * 1000.0), 0.0));
+                    let y = if gate { at.y + 30.0 } else { low + if k == 3 { 1300.0 } else { 420.0 } };
+                    g.me.place(v3(at.x, y, at.z), h, 225.0);
+                    (g.me.throttle, g.me.core) = (0.6, 0.75);
+                }
+                (g.trails, g.contrails) = ([-1, -1], [-1, -1]);
+                (g.was_b, g.was_p) = (g.me.b, g.me.p);
+                (g.war.me, g.war.me_v, g.war.me_b) = (g.me.p, g.me.v, g.me.b);
+                (g.reset, g.saving, g.pass_t) = (true, 0.0, 0.0);
+            }
+        }
         14 => {
             // The target that a finger points at.
             let g = &mut w.game;
@@ -739,7 +988,70 @@ fn script(w: &mut World, dt: f32) {
                 talk = 46;
             }
         }
-        (4, 4) | (1, 4) | (2, 3) | (3, 4) => {
+        (10, 0) => {
+            if g.clock > 8.0 {
+                for k in 0..if hard < 0.25 { 1 } else { 2 } {
+                    g.war.spawn(k, km(-6.8 + 0.4 * k as f32, -12.6, 1700.0 + 120.0 * k as f32), -1.2, 1, 1, 0.0, p, false);
+                }
+                next(g);
+                talk = 102;
+            }
+        }
+        (10, 1) => {
+            if goals == 0 {
+                next(g);
+                g.war.sites[12].goal = true;
+                g.target = 112;
+                talk = 103;
+            }
+        }
+        (10, 2) => {
+            // In there only one thing matters.
+            if g.target != 112 && g.war.sites[12].on && inside(&w.land, p).is_some() {
+                g.target = 112;
+                g.lock = 0.0;
+            }
+            if !g.war.sites[12].on {
+                // The way out leads on through the other half.
+                next(g);
+                g.fuse = if hard < 0.25 { 26.0 } else if hard < 0.75 { 21.0 } else { 17.0 };
+                talk = 104;
+            }
+        }
+        (10, 3) => {
+            g.fuse -= dt;
+            g.boom_t -= dt;
+            let q = inside(&w.land, p);
+            if let (Some(q), true) = (q, g.boom_t < 0.0) {
+                // Fire comes after the player.
+                g.boom_t = 0.22;
+                let (a, b) = (g.war.both(), g.war.rnd());
+                let at = w.land.tube.point(v3(30.0 * a, 8.0 + 40.0 * b, -q.z)) - g.me.v.norm() * (130.0 + 90.0 * b);
+                g.war.boom(at, ZERO, 1.6, false);
+                g.shake = max(g.shake, 0.5);
+            }
+            if q.is_none() {
+                next(g);
+                g.fuse = 0.0;
+                let m = w.land.tube;
+                for z in [30.0, -w.land.long - 30.0] {
+                    g.war.boom(m.point(v3(0.0, 30.0, z)), -m.z * (if z > 0.0 { -60.0 } else { 60.0 }), 4.0, true);
+                }
+                for k in 0..if hard < 0.25 { 2 } else { 3 } {
+                    g.war.spawn(k, km(-1.2 + 0.4 * k as f32, -5.2, 1500.0 + 130.0 * k as f32), -2.4, 1, 1, if k == 0 { 0.7 + 0.4 * hard } else { 0.1 }, p, true);
+                }
+                talk = 105;
+            } else if g.fuse <= 0.0 {
+                g.war.hurt = 1000.0;
+            }
+        }
+        (10, 4) => {
+            if foes == 0 && g.clock > 2.0 {
+                next(g);
+                talk = 106;
+            }
+        }
+        (10, 5) | (4, 4) | (1, 4) | (2, 3) | (3, 4) => {
             if g.clock > 7.0 {
                 g.ended = 1;
             }
@@ -748,12 +1060,16 @@ fn script(w: &mut World, dt: f32) {
     }
     if talk != 0 {
         say(w, talk);
-        if talk == 13 || talk == 23 || talk == 33 || talk == 43 {
+        if talk == 13 || talk == 23 || talk == 33 || talk == 43 || talk == 103 {
             keep(w);
         }
     }
 }
 
+/// Half the length of the hall in the tunnel, and a little more.
+fn spots_hall() -> f32 {
+    HALL - 20.0
+}
 /// How hard it can pull, in metres a second squared.
 fn turn_g(press: f32) -> f32 {
     min(press * 0.0032, 52.0)
@@ -817,37 +1133,53 @@ pub fn step(w: &mut World, real: f32) {
                 c.bank = clamp((c.pedal * 0.16 - bank) * 0.55, -0.12, 0.12);
             }
         }
-        // The last moment in which it can still miss the ground: then the computer rolls upright and pulls.
-        if help && g.view != view::TITLE && g.alive && !c.ground && !c.gear_down && c.loose < 0.5 {
+        // The last moment in which it can still miss the ground, a house or a wall of rock: then the computer takes the
+        // best way out. As long as there is another one, it lets the pilot have his way.
+        // Down in the gorge there is no way out but the one ahead, so there it only keeps off the walls.
+        if help && g.mission != 6 && g.view != view::TITLE && g.alive && !c.ground && !c.gear_down && c.loose < 0.5 {
             let bank = atan2(-c.b.x.y, c.b.y.y);
-            let over = |p: V3| p.y - max(height(&w.land, p.x, p.z), 0.0);
-            let slack = min(over(c.p) * 0.55, 32.0);
-            let late = 0.35 + abs(bank) * 0.36;
-            let strong = turn_g(c.press);
-            let mut hit = false;
-            for k in 1..15 {
-                let s = 0.45 * k as f32;
-                let t = max(s - late, 0.0);
-                hit |= over(c.p + c.v * s) + 0.5 * strong * t * t < slack;
+            let land = &w.land;
+            let over = |p: V3| p.y - under(land, p);
+            let room = clamp(over(c.p) * 0.5, 1.0, 12.0);
+            // Whoever aims at a mouth of the tunnel wants to go in.
+            let tube = &land.tube;
+            let way = c.v.norm();
+            let mut enters = inside(land, c.p).is_some();
+            for (z, s) in [(0.0f32, 1.0f32), (-land.long, -1.0)] {
+                let to = tube.point(v3(0.0, 36.0, z)) - c.p;
+                let d = to.len();
+                enters |= d < 3000.0 && (tube.z * s).dot(to) < 0.0 && way.dot(to) > d * 0.985;
             }
-            // A house in the way of the path as it is flown now: then whichever way out stays free for longest.
+            // When the path as it is flown now runs into something.
             let up = c.b.y * (c.load * G) - UP * G;
-            // It takes over when the last way out is about to close, and lets go when there are others again.
+            let mut far = 1e9;
+            if !enters {
+                far = w.town.meets(c.p, c.v, up, 5.0, 8.0);
+                for k in 1..37 {
+                    let t = 0.15 * k as f32;
+                    if t < far && over(c.p + c.v * t + up * (0.5 * t * t)) < room {
+                        far = t;
+                    }
+                }
+            }
             let mut wall = false;
-            let far = if c.p.y < town::ROOF { w.town.meets(c.p, c.v, up, 5.0, 8.0) } else { 1e9 };
             if far < 1e8 {
-                let floor = max(height(&w.land, c.p.x, c.p.z), 0.0);
                 let strong = min(c.press * 0.0032, 62.0);
                 let keep = if g.saving > 0.0 { g.dodge } else { ZERO };
                 let t = if g.saving > 0.0 { 0.55 } else { 0.25 };
                 // It goes on rolling as it does now.
                 let roll = clamp(-c.w.z * t, -1.2, 1.2);
                 let lift = c.b.y * cos(roll) + c.b.x * sin(roll);
-                let later = w.town.way_out(c.p + c.v * t + up * (0.5 * t * t), c.v + up * t, lift, strong, floor, keep, 1.0).1;
-                if far < 1.0 || later < 1.0 {
-                    g.dodge = w.town.way_out(c.p, c.v, c.b.y, strong, floor, keep, 0.0).0;
-                    g.force = 1.0;
-                    wall = true;
+                let low = |q: V3| under(land, q) + room;
+                let later = w.town.way_out(c.p + c.v * t + up * (0.5 * t * t), c.v + up * t, lift, strong, low, keep, 1.0).1;
+                if far < 0.8 || later < 1.0 {
+                    // Where no way is safe, as deep in a gorge, the pilot's own may be the best.
+                    let q = w.town.way_out(c.p, c.v, c.b.y, strong, low, keep, 0.0);
+                    if q.2 > far + 0.3 {
+                        g.dodge = q.0;
+                        g.force = 1.0;
+                        wall = true;
+                    }
                 }
             }
             // Slower is tighter.
@@ -855,11 +1187,7 @@ pub fn step(w: &mut World, real: f32) {
             if g.slowed {
                 c.brake_on = true;
             }
-            if hit {
-                g.force = 1.0;
-                g.dodge = UP;
-            }
-            g.saving = if hit || wall { 0.55 } else { max(g.saving - dt, 0.0) };
+            g.saving = if wall { 0.55 } else { max(g.saving - dt, 0.0) };
             if g.saving > 0.0 {
                 let right = (-c.b.z).cross(UP).norm();
                 let off = turn(bank, atan2(g.dodge.dot(right), g.dodge.y));
@@ -878,7 +1206,7 @@ pub fn step(w: &mut World, real: f32) {
         let h = dt / n as f32;
         for _ in 0..n {
             let p = g.me.p;
-            let floor = max(height(&w.land, p.x, p.z), 0.0);
+            let floor = w.town.stand(&w.land, p);
             g.floor = floor;
             // Gusts, stronger near the ground and in clouds.
             let t = g.me.time;
@@ -893,13 +1221,75 @@ pub fn step(w: &mut World, real: f32) {
             g.me.step(h, wind, floor, true);
             g.me.throttle = lever;
         }
+        // The carrier's wires catch what comes down, and its catapult throws what wants to leave.
+        if g.me.ground && spots::deck(g.me.p).is_some() {
+            let go = -spots::carrier().z;
+            let (v, along) = (g.me.v.len(), -g.me.b.z.dot(go));
+            if g.me.throttle > 0.9 && along > 0.94 {
+                g.me.v = g.me.v + go * (34.0 * dt);
+            } else if g.me.throttle < 0.85 && v > 0.5 && along > 0.5 {
+                g.me.v = g.me.v * (1.0 - min(34.0 * dt / v, 1.0));
+            }
+        }
+        if help && g.mission == 6 && !g.me.ground {
+            let right = (-g.me.b.z).cross(UP).norm();
+            let mut push = ZERO;
+            for t in [0.45f32, 0.95] {
+                let p = g.me.p + g.me.v * t;
+                for side in [-1.0f32, 1.0] {
+                    for d in [26.0f32, 60.0] {
+                        let q = p + right * (side * d);
+                        let rise = under(&w.land, q) + 6.0 - q.y;
+                        push = push - right * (side * clamp(rise * 0.5, 0.0, 22.0));
+                    }
+                }
+                let low = p.y - under(&w.land, p);
+                push = push + UP * clamp((30.0 - low) * 1.4, 0.0, 34.0);
+            }
+            let l = push.len();
+            let speed = g.me.v.len();
+            if l > 0.1 {
+                let push = push * (min(l, 52.0) / l);
+                g.me.v = (g.me.v + push * dt).norm() * speed;
+            }
+        }
+        // In the tunnel the help keeps off the walls, and finds the way past what stands there.
+        if let (true, Some(q)) = (help, inside(&w.land, g.me.p + g.me.v * 0.5)) {
+            let (s, l) = (q.z, w.land.long);
+            // The way out of the hall is no wider than the way in, so it lines up in time.
+            let hall = abs(s - 0.5 * l) < spots_hall() && s < 0.5 * l + 30.0;
+            let near = |t: f32| s > l * t - 420.0 && s < l * t + 60.0 || s < l * t + 420.0 && s > l * t - 60.0;
+            let (mut x0, mut x1, mut y0, mut y1) = if hall { (-60.0, 60.0, 14.0, 100.0) } else { (-24.0, 24.0, 14.0, 50.0) };
+            if near(0.17) {
+                (x0, x1) = (-9.0, 9.0);
+            }
+            if near(0.30) {
+                y0 = 35.0;
+            }
+            if near(0.70) {
+                y1 = 28.0;
+            }
+            if near(0.83) {
+                (x0, x1) = if q.x < 0.0 { (-27.0, -16.0) } else { (16.0, 27.0) };
+            }
+            // Around what burns in the middle.
+            if hall && g.war.sites[12].on && abs(s - 0.5 * l) < 200.0 {
+                (x0, x1) = if q.x < 0.0 { (-60.0, -34.0) } else { (34.0, 60.0) };
+            }
+            let t = &w.land.tube;
+            let v = t.back(g.me.v);
+            let pull = |x: f32, a: f32, b: f32, v: f32| clamp((clamp(x, a, b) - x) * 7.0 - if x < a || x > b { v * 1.6 } else { 0.0 }, -62.0, 62.0);
+            let a = t.x * pull(q.x, x0, x1, v.x) + t.y * pull(q.y, y0, y1, v.y);
+            let speed = g.me.v.len();
+            g.me.v = (g.me.v + a * dt).norm() * speed;
+        }
         let low = g.me.p.y - g.floor;
         let c = &g.me;
         // Wings, nose or belly in the ground.
         let mut touch = low < 1.0;
         for q in [v3(6.7, -0.2, 4.0), v3(-6.7, -0.2, 4.0), v3(0.0, -0.4, -9.5), v3(0.0, -0.8, 7.0)] {
             let e = c.p + c.b.dir(q - CG);
-            touch |= e.y < max(height(&w.land, e.x, e.z), 0.0) - 0.4;
+            touch |= e.y < w.town.stand(&w.land, e) - 0.4;
         }
         // A house, a bridge or a mast.
         let mut wall = false;
@@ -992,7 +1382,15 @@ pub fn step(w: &mut World, real: f32) {
         }
     }
     g.warn = near;
+    world_goes_on(w, dt);
+    let g = &mut w.game;
     if g.view != view::TITLE {
+        if g.ngates > 0 {
+            fly_course(w, dt);
+        }
+        if (w.game.mission == 0 || w.game.mission == 5) && w.game.alive {
+            explore(w);
+        }
         script(w, dt);
     }
     crate::scene::cameras(w, real, dt);

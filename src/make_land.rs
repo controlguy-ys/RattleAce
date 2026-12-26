@@ -95,6 +95,56 @@ fn bed(h: f32, x: f32, z: f32) -> f32 {
     mix(-11.0, h, smooth(0.0, 0.034, d))
 }
 
+/// How far a place is from a line in the plane, and how far along it.
+fn beside(x: f32, z: f32, a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
+    let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+    let t = clamp(((x - a.0) * dx + (z - a.1) * dz) / (dx * dx + dz * dz), 0.0, 1.0);
+    let (ex, ez) = (x - a.0 - dx * t, z - a.1 - dz * t);
+    ((ex * ex + ez * ez).sqrt(), t)
+}
+/// What is dug out: the gorge, the mine, and the ways to both mouths of the tunnel. `soft` leaves the walls to the rain.
+fn dig(h: f32, x: f32, z: f32, soft: bool) -> f32 {
+    let mut h = h;
+    let mut near = (1e9, 0.0);
+    for k in 0..48 {
+        if x < 4.0 || x > 10.5 || z < -19.0 || z > -10.0 {
+            break;
+        }
+        let (a, b) = (gorge(k as f32 / 8.0), gorge((k + 1) as f32 / 8.0));
+        let (d, t) = beside(x, z, (a.0, a.1), (b.0, b.1));
+        if d < near.0 {
+            near = (d, mix(a.2, b.2, t));
+        }
+    }
+    if near.0 < 1.4 {
+        let rough = (noise2(x * 5.0 + 3.0, z * 5.0) - 0.5) * 0.05 + (noise2(x * 13.0, z * 13.0 + 7.0) - 0.5) * 0.02;
+        let out = max(near.0 + rough - if soft { 0.075 } else { 0.060 }, 0.0) * 1000.0;
+        // Steep above the bed, less so higher up.
+        h = min(h, near.1 + min(out * 2.1, 170.0 + out * 0.9));
+    }
+    // The basin is deep enough for a lake.
+    let basin = smooth(0.1, 0.6, x) * smooth(6.32, 6.0, x) * smooth(-15.4, -14.8, z) * smooth(-10.3, -10.8, z);
+    h -= if soft { 0.0 } else { 52.0 * basin * smooth(650.0, 575.0, h) };
+    let (mx, mz, wide, deep) = MINE;
+    let r = ((x - mx) * (x - mx) + (z - mz) * (z - mz) * 1.35).sqrt();
+    if r < wide {
+        let steps = 7.0;
+        let t = (1.0 - r / wide) * steps;
+        let t = (t.floor() + smooth(0.55, 1.0, t - t.floor())) / steps;
+        h = min(h, 520.0 - deep * min(t * 1.35, 1.0));
+    }
+    let (a, b) = (TUBE_A, TUBE_B);
+    let l = ((b.0 - a.0) * (b.0 - a.0) + (b.2 - a.2) * (b.2 - a.2)).sqrt();
+    let (ux, uz) = ((b.0 - a.0) / l, (b.2 - a.2) / l);
+    for (q, s) in [(a, -1.0f32), (b, 1.0)] {
+        // Outwards from each mouth, and a little way in, so that the mouth stands free.
+        let (px, pz) = (q.0 * 0.001, q.2 * 0.001);
+        let (d, _) = beside(x, z, (px - ux * s * 0.03, pz - uz * s * 0.03), (px + ux * s * 0.75, pz + uz * s * 0.75));
+        h = min(h, q.1 - 5.0 + max(d - 0.075, 0.0) * 1000.0 * 1.6);
+    }
+    h
+}
+
 struct Land {
     h: Vec<f32>,
     flow: Vec<f32>,
@@ -210,7 +260,7 @@ fn main() {
             for q in &PLACES {
                 h = level(h, x, z, q);
             }
-            h = bed(h, x, z);
+            h = dig(bed(h, x, z), x, z, true);
             // Heights in cells, so that slopes are slopes.
             land.h[j * N + i] = h / CELL;
         }
@@ -227,7 +277,7 @@ fn main() {
             for q in &PLACES {
                 h = level(h, x, z, &Place { wide: q.wide * 0.9, long: q.long * 0.97, soft: q.soft * 0.35, ..*q });
             }
-            h = bed(h, x, z);
+            h = dig(bed(h, x, z), x, z, false);
             (lo, hi) = (min(lo, h), max(hi, h));
             let v = clamp((h + LOW) / HIGH * 65535.0, 0.0, 65535.0) as u32;
             let f = clamp(gpu::gpu_log2(1.0 + land.flow[j * N + i]) * 26.0, 0.0, 255.0) as u32;

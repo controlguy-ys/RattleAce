@@ -1,6 +1,6 @@
 #!/bin/bash
 # Rattle source -> IR -> WebAssembly for the processor and WGSL for the graphics card
-cd "$(dirname "$0")"; V=web/v6
+cd "$(dirname "$0")"; V=web/v7
 bash run.sh rb.sh ace src/main.rs ${1:-60} || exit 1
 node backend/ir2wasm.mjs out/ace.ir out/ace.wasm --lean > out/wasm.log 2>&1 & a=$!
 node backend/ir2wgsl.mjs out/ace.ir out/kernels.json > out/wgsl.log 2>&1 & b=$!

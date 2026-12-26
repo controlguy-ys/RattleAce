@@ -11,6 +11,8 @@ pub const SHIP: u32 = 4;
 pub const TOWER: u32 = 5;
 pub const HELI: u32 = 6;
 pub const CRUISE: u32 = 7;
+/// What feeds the enemy's tunnel.
+pub const CORE: u32 = 8;
 
 pub const MISSILE: usize = 40;
 pub const TRUCK: usize = 41;

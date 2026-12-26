@@ -197,6 +197,16 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
         s.glow = 1.3 * k;
         s.rough = 0.5;
     }
+    if m == mat::WATER {
+        // Small waves that run with the wind.
+        let t = w.live.time;
+        let (_, a) = noise(w, p.x * 0.013 + t * 0.02, 0.4, p.z * 0.013);
+        let (_, b) = noise(w, p.x * 0.09, 0.2 + t * 0.05, p.z * 0.09 + t * 0.06);
+        let near = smooth(3.0, 0.3, size);
+        s.n = v3((a - 0.5) * 0.05 + (b - 0.5) * 0.10 * near, 1.0, (b - 0.5) * 0.04 + (a - 0.5) * 0.09 * near).norm();
+        s.color = v3(0.010, 0.040, 0.046);
+        s.rough = 0.03 + 0.05 * (1.0 - near);
+    }
     if m == mat::STREET {
         let (x, z) = (p.x + 1600.0, p.z + 12000.0);
         let (a4, _) = noise(w, x * (1.0 / 23.0), 0.5, z * (1.0 / 23.0));
@@ -321,6 +331,10 @@ fn within(q: &Place, x: f32, z: f32) -> (f32, f32) {
     let (s, c) = (gpu_sin(q.turn), gpu_cos(q.turn));
     let (dx, dz) = (x - q.x * 1000.0, z - q.z * 1000.0);
     (dx * s - dz * c, dx * c + dz * s)
+}
+#[inline(always)]
+fn e_of(size: f32) -> f32 {
+    max(size * 0.6, 0.15)
 }
 /// One where `|x|` is below `a`, with an edge as soft as a point of the picture.
 #[inline(always)]
@@ -575,6 +589,39 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
     c = mix3(c, h(0xc9b88e) * (0.8 + 0.3 * a4), sand);
     c = mix3(c, h(0x6b6350), smooth(1.6, 0.2, y) * 0.7);
     rough = mix(rough, 0.35, smooth(1.4, 0.2, y));
+
+    // Roads through the country.
+    if y > 2.0 && y < 460.0 && z > -5000.0 && size < 9.0 {
+        // They bend a little, as the ground wants it.
+        let (kx, kz) = ((x + (a1 - 0.5) * 420.0) * 0.001, (z + (b1 - 0.5) * 420.0) * 0.001);
+        let mut near = 1e9;
+        let mut k = 0;
+        while k < ROADS.len() as u32 {
+            let q = ROADS[k as usize];
+            let (dx, dz) = (q.2 - q.0, q.3 - q.1);
+            let t = clamp(((kx - q.0) * dx + (kz - q.1) * dz) / (dx * dx + dz * dz), 0.0, 1.0);
+            let (ex, ez) = (kx - q.0 - dx * t, kz - q.1 - dz * t);
+            near = min(near, ex * ex + ez * ez);
+            k += 1;
+        }
+        let d = near.sqrt() * 1000.0;
+        let e = max(size * 0.6, 0.25);
+        let dry = smooth(0.30, 0.18, steep);
+        c = mix3(c, h(0x8a8064) * (0.8 + 0.3 * a4), band(d, 8.5, e + 1.5) * 0.7 * dry);
+        c = mix3(c, h(0x4a4b4c) * (0.85 + 0.25 * a4), band(d, 5.0, e) * dry);
+        c = mix3(c, h(0xd0cfc4), band(d, 0.14, e) * smooth(0.7, 0.15, size) * dry * 0.8);
+    }
+    // Gravel and concrete under what has been built.
+    let mut k = 5;
+    while k < 8 {
+        let q = &PLACES[k as usize];
+        let (a, b) = within(q, x, z);
+        let on = smooth(40.0, -30.0, max(abs(a) - q.long * 900.0, abs(b) - q.wide * 900.0) + (a3 - 0.5) * 90.0);
+        let grid = max(band(fract(a * (1.0 / 130.0)) - 0.5, 0.030, e_of(size) * 0.008), band(fract(b * (1.0 / 130.0)) - 0.5, 0.030, e_of(size) * 0.008));
+        let gravel = mix3(h(0x8f8a7c), h(0x6f7058), b3) * (0.75 + 0.35 * a4);
+        c = mix3(c, mix3(gravel, h(0x5a5b5c), grid), on * if k == 7 { 0.45 } else { 0.85 });
+        k += 1;
+    }
 
     // Where people live and fly.
     let q = &PLACES[CITY];

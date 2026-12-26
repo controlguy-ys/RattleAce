@@ -5,6 +5,7 @@ use crate::land::{Land, height};
 use crate::math::*;
 use crate::mesh::*;
 use crate::places::*;
+use crate::spots::{self, Spots};
 
 /// The first street to the west and to the north, and how many blocks there are.
 pub const WEST: i32 = -21;
@@ -45,6 +46,8 @@ pub struct Town {
     /// Tips of the highest towers, for their lights.
     pub tips: [V3; 96],
     pub ntips: usize,
+    /// Everything that stands elsewhere.
+    pub out: Spots,
 }
 
 /// How far from the middle of street `k` houses begin, and how wide its road is to each side.
@@ -105,6 +108,9 @@ impl Town {
     }
     /// Whether something stands within `r` of `p`.
     pub fn hits(&self, p: V3, r: f32) -> bool {
+        if self.out.hits(p, r) {
+            return true;
+        }
         if p.y > ROOF {
             return false;
         }
@@ -151,17 +157,18 @@ impl Town {
         }
         1e9
     }
-    /// The best way out of the houses, and how much of it is free: one when it ends in the open sky. Every way is a turn
+    /// The best way out of the houses, how good it is, at least one when it ends in the open sky, and for how many
+    /// seconds it is free. Every way is a turn
     /// to some side that lasts a while, and then a climb, so that none of them ends before another wall. `now` is where
-    /// the lift points, `strong` how hard one can turn, `floor` the height of the ground, and `keep` the way already taken. With `care` it
+    /// the lift points, `strong` how hard one can turn, `low` tells the height under a place that one may not go below, and `keep` the way already taken. With `care` it
     /// reckons with a slow roll, a weak pull and wide walls.
-    pub fn way_out(&self, p: V3, v: V3, now: V3, strong: f32, floor: f32, keep: V3, care: f32) -> (V3, f32) {
+    pub fn way_out(&self, p: V3, v: V3, now: V3, strong: f32, low: impl Fn(V3) -> f32, keep: V3, care: f32) -> (V3, f32, f32) {
         let (strong, room) = (strong * (1.0 - 0.24 * care), 8.0 + 5.0 * care);
         let speed = max(v.len(), 80.0);
         let right = v.cross(UP).norm();
         let side = |k: f32, u: f32| (right * k + UP * u).norm();
         let step = 24.0 / speed;
-        let mut best = (-1.0, UP);
+        let mut best = (-1.0, UP, 0.0);
         for (n, d) in [UP, side(1.0, 0.15), side(-1.0, 0.15), side(1.0, 0.9), side(-1.0, 0.9)].iter().enumerate() {
             let lag = 0.18 + 0.26 * care + 0.30 * atan2(now.cross(*d).len(), now.dot(*d));
             for hold in [0.3f32, 0.8, 1.5, 2.5] {
@@ -179,10 +186,10 @@ impl Town {
                         w = (w + to * (strong * step / (speed * l))).norm();
                     }
                     q = q + w * (speed * step);
-                    if q.y > ROOF {
+                    if q.y > 3000.0 {
                         break;
                     }
-                    if q.y < floor + 12.0 || self.hits(q, room) {
+                    if q.y < low(q) + 7.0 * care || self.hits(q, room) {
                         safe = false;
                         break;
                     }
@@ -190,14 +197,14 @@ impl Town {
                 // Straight up is the surest; a way already taken is better than another that is as good.
                 let free = if !safe { 0.95 * t / long } else if n == 0 { 2.0 } else { 1.5 - 0.1 * hold } + 0.15 * d.dot(keep);
                 if free > best.0 {
-                    best = (free, *d);
+                    best = (free, *d, if safe { 1e9 } else { t });
                 }
                 if n == 0 {
                     break;
                 }
             }
         }
-        (best.1, best.0)
+        (best.1, best.0, best.2)
     }
     /// Whether one can see from `a` to `b`.
     pub fn clear(&self, a: V3, b: V3) -> bool {
@@ -209,6 +216,12 @@ impl Town {
             }
         }
         true
+    }
+
+    /// What wheels stand on: the land, the tunnel's floor, or the deck of the carrier.
+    pub fn stand(&self, land: &Land, p: V3) -> f32 {
+        let y = crate::land::under(land, p);
+        if spots::deck(p).is_some() { max(y, spots::DECK.0) } else { y }
     }
 
     // ------------------------------------------------------------ building
@@ -679,7 +692,7 @@ fn cx_shift(w: &mut f32, r: &mut Rng) {
     *w *= if r.f() < 0.25 { r.range(0.55, 0.7) } else { r.range(0.76, 0.96) };
 }
 /// Four walls and a roof, without a floor.
-fn walls(b: &mut Bench, lo: V3, hi: V3) {
+pub fn walls(b: &mut Bench, lo: V3, hi: V3) {
     let q = |x: f32, y: f32, z: f32| v3(x, y, z);
     b.flat(q(lo.x, lo.y, hi.z), q(hi.x, lo.y, hi.z), q(hi.x, hi.y, hi.z), q(lo.x, hi.y, hi.z));
     b.flat(q(hi.x, lo.y, lo.z), q(lo.x, lo.y, lo.z), q(lo.x, hi.y, lo.z), q(hi.x, hi.y, lo.z));
@@ -688,7 +701,7 @@ fn walls(b: &mut Bench, lo: V3, hi: V3) {
     b.flat(q(lo.x, hi.y, hi.z), q(hi.x, hi.y, hi.z), q(hi.x, hi.y, lo.z), q(lo.x, hi.y, lo.z));
 }
 /// The same with a floor, for what hangs in the air.
-fn slab(b: &mut Bench, lo: V3, hi: V3) {
+pub fn slab(b: &mut Bench, lo: V3, hi: V3) {
     walls(b, lo, hi);
     b.flat(v3(lo.x, lo.y, lo.z), v3(hi.x, lo.y, lo.z), v3(hi.x, lo.y, hi.z), v3(lo.x, lo.y, hi.z));
 }

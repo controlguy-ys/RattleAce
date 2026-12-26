@@ -41,10 +41,51 @@ pub const CITY: usize = 1;
 pub const BASE: usize = 2;
 pub const RADAR: usize = 3;
 pub const PORT: usize = 4;
-pub static PLACES: [Place; 5] = [
+/// The power station on the east coast, the field of mirrors, and the dishes that listen on the plateau.
+pub const PLANT: usize = 5;
+pub const SOLAR: usize = 6;
+pub const ARRAY: usize = 7;
+pub static PLACES: [Place; 8] = [
     Place { x: 9.5, z: 11.5, turn: 0.30, long: 1.9, wide: 0.75, soft: 1.3, high: 26.0 },
     Place { x: 1.6, z: 12.0, turn: 0.0, long: 3.6, wide: 4.2, soft: 0.9, high: 14.0 },
     Place { x: -3.4, z: -8.2, turn: -0.55, long: 1.7, wide: 0.70, soft: 1.5, high: 190.0 },
     Place { x: 5.6, z: -4.6, turn: 0.4, long: 0.28, wide: 0.28, soft: 0.9, high: 1130.0 },
     Place { x: -3.35, z: 10.9, turn: 0.10, long: 0.70, wide: 0.36, soft: 0.45, high: 4.0 },
+    Place { x: 17.4, z: 4.2, turn: 0.35, long: 0.42, wide: 0.36, soft: 0.7, high: 34.0 },
+    Place { x: 14.3, z: 6.6, turn: 0.0, long: 0.55, wide: 0.60, soft: 0.7, high: 52.0 },
+    Place { x: 11.2, z: -13.4, turn: 0.2, long: 0.75, wide: 0.75, soft: 1.0, high: 930.0 },
 ];
+
+/// The lake in the northern basin, how high it stands, and the dam that holds it.
+pub const LAKE: f32 = 556.0;
+/// The gorge from the lake down to the sea: its middle in kilometres, and the height of its bed.
+pub static GORGE: [(f32, f32, f32); 7] = [(5.7, -11.8, 462.0), (6.65, -12.16, 455.0), (7.25, -12.98, 335.0), (7.17, -14.2, 220.0), (7.75, -15.3, 120.0), (8.4, -16.2, 30.0), (8.25, -17.4, -14.0)];
+/// Roads from village to village, as stretches from one place to the next, in kilometres.
+pub static ROADS: [(f32, f32, f32, f32); 24] = [
+    (5.7, 9.2, 8.4, 6.2), (8.4, 6.2, 11.6, 3.6), (11.6, 3.6, 13.4, 5.4), (13.4, 5.4, 16.6, 4.4), (15.1, 5.0, 15.8, 8.2), (15.8, 8.2, 13.2, 11.6),
+    (13.2, 11.6, 10.2, 15.2), (10.2, 15.2, 7.4, 17.0), (7.4, 17.0, 3.6, 17.6), (3.6, 17.6, 2.05, 15.6), (3.6, 17.6, -0.8, 18.0), (2.05, 8.4, 0.4, 6.0),
+    (0.4, 6.0, 5.2, 5.4), (5.2, 5.4, 8.4, 6.2), (-2.4, 9.0, -4.6, 7.0), (-4.6, 7.0, -9.8, 8.0), (-9.8, 8.0, -14.2, 10.0), (11.6, 3.6, 12.0, 0.8),
+    (12.0, 0.8, 14.0, -1.9), (12.0, 0.8, 15.6, -1.2), (15.6, -1.2, 17.2, -2.6), (17.2, -2.6, 18.6, 0.6), (18.6, 0.6, 17.6, 3.6), (0.4, 6.0, -4.6, 7.0),
+];
+/// The way of the gorge at `t` from 0 to 6, bent smoothly through its points.
+pub fn gorge(t: f32) -> (f32, f32, f32) {
+    let k = if t < 0.0 { 0 } else if t > 5.999 { 5 } else { t as usize };
+    let u = t - k as f32;
+    let g = |i: i32| GORGE[i.max(0).min(6) as usize];
+    let (a, b, c, d) = (g(k as i32 - 1), g(k as i32), g(k as i32 + 1), g(k as i32 + 2));
+    let f = |a: f32, b: f32, c: f32, d: f32| b + 0.5 * u * (c - a + u * (2.0 * a - 5.0 * b + 4.0 * c - d + u * (3.0 * (b - c) + d - a)));
+    (f(a.0, b.0, c.0, d.0), f(a.1, b.1, c.1, d.1), b.2 + (c.2 - b.2) * u)
+}
+/// The open mine in the eastern hills: its middle, how wide and how deep.
+pub const MINE: (f32, f32, f32, f32) = (14.6, -3.2, 0.78, 250.0);
+
+/// The tunnel through the mountains, from the fjord to the enemy's valley: the middle of its floor at both ends, in
+/// metres. Inside it there is no ground but its own.
+pub const TUBE_A: (f32, f32, f32) = (-7771.0, 76.0, -11609.0);
+pub const TUBE_B: (f32, f32, f32) = (-4816.0, 193.0, -9464.0);
+/// Half its width and its height, and the same for the hall in its middle, which is `HALL` metres long to each side.
+pub const TUBE_W: f32 = 42.0;
+pub const TUBE_H: f32 = 66.0;
+pub const HALL_W: f32 = 105.0;
+pub const HALL_H: f32 = 120.0;
+pub const HALL: f32 = 230.0;

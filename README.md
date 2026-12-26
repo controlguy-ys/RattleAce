@@ -9,10 +9,12 @@
 | ![해 질 녘의 도시](docs/city.jpg) | ![빌딩 사이](docs/canyon.jpg) |
 | ![밤의 강](docs/neon.jpg) | ![조종석](docs/cockpit.jpg) |
 | ![미사일 시점](docs/missile.jpg) | ![격추](docs/kill.jpg) |
+| ![산맥 관통 터널](docs/tunnel.jpg) | ![터널 입구](docs/fjord.jpg) |
+| ![고원 호수](docs/lake.jpg) | ![항공모함](docs/carrier.jpg) |
 
 ## 실행
 
-빌드한 파일이 `web/v6`에 들어 있어 Node.js만 있으면 된다.
+빌드한 파일이 `web/v7`에 들어 있어 Node.js만 있으면 된다.
 
 ```
 node tools/serve.mjs
@@ -20,13 +22,26 @@ node tools/serve.mjs
 
 http://localhost:8795 를 연다.
 
-## 임무
+## 할 거리
 
 | 임무 | 내용 |
 |---|---|
 | 새벽 초계 / 분지의 불 / 맨티스 | 공중전 / 함대와 기지 공격 / 적 에이스 편대 |
 | 유리 협곡 | 초고층 도심에서 헬기와 방공차량을 잡고, 강을 따라 오는 순항 미사일로부터 중앙 타워를 지킨다 |
-| 네온 비행 / 자유 비행 | 밤의 도시 / 활주로 이륙 |
+| 강철 목구멍 | 산맥을 뚫은 터널로 들어가 동력로를 파괴하고, 무너지기 전에 반대쪽으로 빠져나온다 |
+
+| 코스 | 링을 차례로 지나며 시간을 잰다. 놓치면 3초가 더해지고, 시간에 따라 메달을 받는다 |
+|---|---|
+| 협곡 질주 | 호수에서 댐을 넘어 바다까지 |
+| 네온 서킷 | 밤의 도시, 대로와 강 |
+| 산맥 관통 | 협만에서 터널을 지나 레이더 산까지 |
+
+| 비행 | 내용 |
+|---|---|
+| 탐험 | 섬에 흩어진 장소 16곳을 찾는다. 찾은 곳은 지도(M)에서 골라 바로 갈 수 있다. 적 영공에 들어가면 요격기가 뜬다 |
+| 네온 비행 | 밤의 도시를 자유롭게 |
+
+장소는 해상 풍력 단지, 유전, 항공모함, 중앙 타워, 발전소, 태양광 들판, 전파망원경, 호수와 댐, 대협곡, 노천 광산, 산맥 관통 터널, 산성, 천문대, 버려진 연구소, 유빙 해역, 열기구 들판이다. 항공모함에서는 추력을 끝까지 올리면 사출되고, 바퀴를 내리고 갑판에 내리면 줄에 걸려 멈춘다.
 
 도시는 약 8 × 7km이고 탑은 1km에 이른다. 건물, 다리, 구름다리는 모두 부딪히며 미사일과 총알도 막는다. 건물에 가린 표적은 잠기지 않고, 건물 뒤로 숨으면 적도 쏘지 못한다. 비행 보조를 켜면 부딪히기 직전에 빠져나갈 길을 찾아 스스로 피한다.
 
@@ -73,6 +88,7 @@ src/*.rs ─ Rattle 컴파일러(WSL) ─ IR ─┬─ backend/ir2wasm.mjs ─ W
 | `jet.rs`, `pit.rs`, `props.rs`, `mesh.rs` | 기체, 조종석, 소품, 도형과 상자 나무 |
 | `kern.rs`, `film.rs` | 1차 광선 → 그림자 → 간접광 → 반사 → 누적·잡음 제거 → 구름 → 합성 → 업스케일 → 블룸 → 현상 |
 | `air.rs`, `cloud.rs`, `sea.rs`, `land.rs`, `shade.rs` | 대기 산란, 볼류메트릭 구름, FFT 파도, 지형 광선, 재질 |
+| `spots.rs` | 도시 밖의 장소: 모델, 배치, 충돌용 상자, 배와 여객기의 길 |
 | `town.rs` | 도시: 거리, 탑, 간판, 다리와 충돌용 상자, 건물 사이에서 빠져나갈 길 찾기 |
 | `make_land.rs`, `places.rs` | 빌드할 때 한 번 지형을 만든다(물방울 침식 310만 개) / 장소 |
 
@@ -89,20 +105,21 @@ bash build.sh                                # 나머지
 
 `--unproved` 빌드이므로 Rattle의 안전성 증명은 적용되지 않는다.
 
-웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v6` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
+웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v7` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
 
 ## 시험
 
-앞의 다섯 가지는 빌드 환경과 결과(`out/`)가 있어야 하고, 나머지는 `serve.mjs`를 켠 상태에서 Chrome으로 돌린다.
+앞의 여섯 가지는 빌드 환경과 결과(`out/`)가 있어야 하고, 나머지는 `serve.mjs`를 켠 상태에서 Chrome으로 돌린다.
 
 | 시험 | 하는 일 |
 |---|---|
 | `bash run.sh fly.sh` | 화면 없이 기동하며 수치 확인 |
 | `node tools/bot.mjs 임무 난이도 [초] [-v]` | 자동 조종사가 임무를 끝까지 플레이 |
 | `bash tools/odds.sh [횟수]` | 임무·난이도별 자동 조종사 승률 (12회 기준 약 30초) |
-| `node tools/streets.mjs [횟수]` | 도심 저공을 난폭하게 날며 비행 보조가 충돌을 막는지 확인 |
+| `node tools/streets.mjs [횟수]` | 도심과 산악 저공을 난폭하게 날며 비행 보조가 충돌을 막는지 확인 |
+| `node tools/course.mjs [-v]` | 코스 완주, 항모 이착함, 터널 임무를 자동 비행으로 확인 |
 | `node tools/ground.mjs` | 활주로에서 속도별 러더 조향과 기울기 확인 |
-| `bash tools/check.sh [win half mouse pad rudder touch thumbs city]` | 실제 페이지에서 승리, 중간 지점 재개, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`) 확인 |
+| `bash tools/check.sh [win half mouse pad rudder touch thumbs city world]` | 실제 페이지에서 승리, 중간 지점 재개, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`) 확인 |
 | `node tools/view.mjs 포트 JSON`, `node tools/fight.mjs 포트 W H 출력` | 장면 촬영, 미사일 격추 촬영 |
 | `node tools/cost.mjs 포트 W H 배율 임무:시점` | 패스별 GPU 시간(다른 것과 함께 돌리지 말 것) |
 | `node tools/ear.mjs 포트` | 소리 크기와 깨짐 |
@@ -110,4 +127,4 @@ bash build.sh                                # 나머지
 
 ## 다른 저작물
 
-`web/v6/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.
+`web/v7/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.

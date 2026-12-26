@@ -4,7 +4,7 @@
 use crate::film::puff;
 use crate::fly::{G, air};
 use crate::gpu::*;
-use crate::land::{Land, height};
+use crate::land::{Land, height, under};
 use crate::math::*;
 use crate::props;
 use crate::town::{self, Town};
@@ -76,7 +76,7 @@ pub struct Site {
 impl Site {
     /// Whether it is in the air, so that nothing of it is left on the ground.
     pub fn flies(&self) -> bool {
-        self.kind == props::HELI || self.kind == props::CRUISE
+        self.kind == props::HELI || self.kind == props::CRUISE || self.kind == props::CORE
     }
 }
 #[derive(Clone, Copy)]
@@ -182,6 +182,10 @@ pub mod event {
     pub const UNDER: f32 = 8.0;
     /// Something reached the tower that the player should guard.
     pub const TOWER: f32 = 9.0;
+    /// A place found, by its number; a gate flown through, and one missed.
+    pub const FOUND: f32 = 10.0;
+    pub const GATE: f32 = 11.0;
+    pub const PAST: f32 = 12.0;
 }
 
 #[repr(C)]
@@ -368,7 +372,8 @@ impl War {
             self.tell(event::HIT_ME, p, much);
         } else if k >= 100 {
             let s = &mut self.sites[(k - 100) as usize];
-            if !s.on {
+            // The heart of the tunnel is shut away until the way to it is open.
+            if !s.on || s.kind == props::CORE && !s.goal {
                 return;
             }
             s.hp -= much;
@@ -377,7 +382,7 @@ impl War {
                 let (p, kind, v, goal, up) = (s.p, s.kind, s.v, s.goal, s.flies());
                 s.down = if up { 0.0 } else { 0.01 };
                 let b = M34::yaw(-s.yaw, ZERO);
-                let big = if kind == props::SHIP { 3.4 } else if up { 1.5 } else { 2.3 };
+                let big = if kind == props::SHIP { 3.4 } else if kind == props::CORE { 4.5 } else if up { 1.5 } else { 2.3 };
                 self.boom(if up { p } else { p + UP * 5.0 }, v, big, !up);
                 if kind == props::HELI {
                     // It falls, turning, and the rotor goes its own way.
@@ -480,7 +485,7 @@ impl War {
                 let rel = s.v - tv;
                 let t = clamp(r.dot(rel) / max(rel.dot(rel), 1.0), 0.0, dt * 1.5);
                 let miss = (r - rel * t).len();
-                let reach = if s.target >= 100 && s.target < 1000 { if self.sites[(s.target - 100) as usize].kind == props::SHIP { 30.0 } else { 16.0 } } else { 11.0 };
+                let reach = if s.target >= 100 && s.target < 1000 { if self.sites[(s.target - 100) as usize].kind == props::SHIP { 30.0 } else if self.sites[(s.target - 100) as usize].kind == props::CORE { 24.0 } else { 16.0 } } else { 11.0 };
                 if miss < reach {
                     s.on = false;
                     let much = if s.target == PLAYER { 13.0 + 4.0 * self.hard + 14.0 * self.hard * self.hard } else { 100.0 };
@@ -515,7 +520,7 @@ impl War {
                     self.feed(s.trail, s.p + s.b.z * 1.9, much);
                 }
             }
-            let floor = max(height(land, s.p.x, s.p.z), 0.0);
+            let floor = under(land, s.p);
             if s.on && s.p.y < floor + 1.0 {
                 s.on = false;
                 self.boom(v3(s.p.x, floor + 1.0, s.p.z), ZERO, 0.9, true);
@@ -590,7 +595,7 @@ impl War {
             }
             r.p = r.p + step;
             r.v.y -= G * dt;
-            let floor = max(height(land, r.p.x, r.p.z), 0.0);
+            let floor = under(land, r.p);
             let wall = hit == NOBODY && town.hits(r.p, 0.0);
             if hit != NOBODY || wall || r.p.y < floor {
                 r.on = false;
@@ -737,7 +742,7 @@ impl War {
             }
             // And the houses before that.
             if j.p.y < town::ROOF && town.meets(j.p, j.v, j.b.y * (j.load * G) - UP * G, 2.6, 13.0) < 1e8 {
-                let (out, _) = town.way_out(j.p, j.v, j.b.y, 62.0, max(height(land, j.p.x, j.p.z), 0.0), j.b.y, 0.0);
+                let (out, _, _) = town.way_out(j.p, j.v, j.b.y, 62.0, |q: V3| max(height(land, q.x, q.z), 0.0) + 12.0, j.b.y, 0.0);
                 want = (nose * 0.30 + out).norm();
                 pull = 9.0;
                 fast = 230.0;
@@ -945,7 +950,7 @@ impl War {
                 }
                 c.fire -= dt * 0.11;
             }
-            let floor = max(height(land, c.p.x, c.p.z), 0.0);
+            let floor = under(land, c.p);
             if c.p.y < floor || c.age > 16.0 {
                 c.on = false;
                 if c.trail >= 0 {
