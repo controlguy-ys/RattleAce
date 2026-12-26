@@ -9,7 +9,7 @@ use crate::places::*;
 use crate::props;
 use crate::war::*;
 
-/// What the page writes: see `input` in web/v3/input.js for the order.
+/// What the page writes: see `I` in web/v5/input.js for the order.
 pub mod key {
     pub const PULL: usize = 0;
     pub const BANK: usize = 1;
@@ -27,6 +27,8 @@ pub mod key {
     pub const SHOTCAM: usize = 13;
     pub const LOOKING: usize = 14;
     pub const FAR: usize = 15;
+    pub const ZOOM: usize = 16;
+    pub const EASY: usize = 17;
 }
 pub mod view {
     pub const CHASE: u32 = 0;
@@ -37,6 +39,18 @@ pub mod view {
     pub const AFTER: u32 = 5;
     pub const TITLE: u32 = 6;
     pub const LOST: u32 = 7;
+    pub const AWAY: u32 = 8;
+    pub const WING: u32 = 9;
+    pub const FIN: u32 = 10;
+    pub const FRONT: u32 = 11;
+    pub const FOE: u32 = 12;
+    pub const ORBIT: u32 = 13;
+    /// Those that the player goes through, one after the other.
+    pub const OWN: [u32; 10] = [CHASE, AWAY, PIT, NOSE, FIN, WING, FRONT, FOE, PASS, ORBIT];
+    /// Whether the player chose it, so not that of a missile or of the end.
+    pub fn own(v: u32) -> bool {
+        v < 4 || v >= 8
+    }
 }
 pub const REPORT: usize = 1024;
 
@@ -232,14 +246,20 @@ pub fn say(w: &mut World, id: u32) {
 }
 
 /// Things that happen once: 1 next target, 2 next camera, 3 gear, 4 weapon, 5 pause, 6 show the flow, 7 drones,
-/// 8 set the camera, 9 end the slow view.
+/// 8 set the camera, 9 end the slow view, 12 go on from half way, 14 take a target by its number.
 pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
     match what {
         1 => next_target(w, a != 0),
         2 => {
             let g = &mut w.game;
-            if g.view < 4 {
-                g.base_view = (g.base_view + 1) % 4;
+            if view::own(g.view) {
+                let mut at = 0;
+                for k in 0..view::OWN.len() {
+                    if view::OWN[k] == g.base_view {
+                        at = k + 1;
+                    }
+                }
+                g.base_view = view::OWN[at % view::OWN.len()];
                 g.view = g.base_view;
                 g.pass_t = 0.0;
                 g.reset = true;
@@ -268,6 +288,7 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
             let g = &mut w.game;
             g.base_view = a as u32;
             g.view = a as u32;
+            g.pass_t = 0.0;
             g.reset = true;
         }
         10 => {
@@ -285,6 +306,14 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
             g.reset = true;
         }
         12 => return back(w) as i32,
+        14 => {
+            // The target that a finger points at.
+            let g = &mut w.game;
+            if a != g.target && cost(g, a) < 1e9 {
+                g.target = a;
+                g.lock = 0.0;
+            }
+        }
         13 => {
             // For tests: everything hostile is gone.
             for k in 0..JETS as i32 + SITES as i32 {
@@ -647,6 +676,25 @@ pub fn step(w: &mut World, real: f32) {
             let ahead = c.p + c.v * 7.0;
             let low = min(c.p.y, ahead.y) - max(height(&w.land, ahead.x, ahead.z), height(&w.land, c.p.x, c.p.z));
             c.pull += clamp((750.0 - low) * 0.0012, -0.05, 0.4);
+        } else if i[key::EASY] > 0.5 && !c.ground {
+            // The stick says how far to bank instead of how fast to roll. The turn holds its height, and wings
+            // come level when the stick is let go. A loop, or a nose far up or down, is left alone.
+            let bank = atan2(-c.b.x.y, c.b.y.y);
+            let side = c.bank;
+            let looping = smooth(0.40, 0.75, abs(c.pull)) * smooth(0.40, 0.15, abs(side));
+            let k = (1.0 - looping) * smooth(0.94, 0.80, abs(c.b.z.y));
+            let mut miss = side * (1.95 - 0.59 * abs(side)) + c.pedal * 0.16 - bank;
+            if miss > PI {
+                miss -= TAU;
+            } else if miss < -PI {
+                miss += TAU;
+            }
+            c.bank = mix(side, clamp(miss * 0.85, -0.85, 0.85), k);
+            let up = cos(bank);
+            if up > 0.10 {
+                let more = (1.0 / max(up, 0.21) - up) / 8.0;
+                c.pull = clamp(c.pull + more * k * smooth(-0.45, 0.0, c.pull), -1.0, 1.0);
+            }
         } else if help && !c.ground && abs(c.bank) < 0.02 && c.pull.abs() < 0.05 {
             // Wings that are nearly level come level by themselves.
             let bank = atan2(-c.b.x.y, c.b.y.y);

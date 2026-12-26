@@ -127,7 +127,7 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
             g.war.ended = (-1, 9);
         } else if !s.on {
             g.follow = -1;
-        } else if want && s.age > 0.30 && g.alive && g.view < 4 {
+        } else if want && s.age > 0.30 && g.alive && view::own(g.view) {
             g.view = view::SHOT;
             g.cam = s.b;
             g.reset = true;
@@ -156,7 +156,9 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
     g.look = (ease(g.look.0, i[key::LOOK_X], ease_look, real), ease(g.look.1, i[key::LOOK_Y], ease_look, real));
     let turn = M34::yaw(-g.look.0, ZERO).then(&M34::pitch(g.look.1));
     let (tp, _, there) = g.war.about(g.target);
-    let watch = i[key::WATCH] > 0.5 && there;
+    let watch = (i[key::WATCH] > 0.5 || g.view == view::FOE) && there;
+    // Nearer or further away, where there is a distance.
+    let zoom = if i[key::ZOOM] > 0.0 { clamp(i[key::ZOOM], 0.6, 3.0) } else { 1.0 };
     g.anchor = c.p;
     g.fov = 0.46;
     match g.view {
@@ -184,6 +186,38 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
             w.live.cam = c.b.then(&turn);
             g.off = c.b.dir(v3(0.0, 0.25, -10.6) - CG);
             g.fov = 0.50;
+        }
+        view::FIN => {
+            // Between the tips of the fins, over the back of the aircraft.
+            w.live.cam = c.b.then(&turn).then(&M34::pitch(-0.10));
+            g.off = c.b.dir(v3(0.0, 2.75, 6.6) - CG);
+            g.fov = 0.60;
+        }
+        view::WING => {
+            // Beside the right wing, looking along the body.
+            let at = v3(8.9, 1.55, 5.4);
+            w.live.cam = c.b.then(&M34::facing(v3(-0.4, 0.55, -8.0) - at, UP)).then(&turn);
+            g.off = c.b.dir(at - CG);
+            g.fov = 0.52;
+        }
+        view::FRONT => {
+            // Ahead of the nose, looking back.
+            let to = c.b.then(&M34::facing(v3(0.34, -0.10, 1.0), UP));
+            g.cam = if g.reset { to } else { lean(&g.cam, &to, 6.5, real) };
+            let m = g.cam.then(&turn);
+            w.live.cam = m;
+            g.off = m.dir(v3(-1.6, 0.4, 19.5 * zoom));
+            g.fov = 0.42;
+        }
+        view::ORBIT => {
+            // Around the aircraft and level, as far round as the player turned it.
+            let flat = v3(c.v.x, 0.0, c.v.z);
+            let to = if flat.len() > 25.0 { M34::facing(flat, UP) } else { M34::facing(v3(-g.cam.z.x, 0.0, -g.cam.z.z), UP) };
+            g.cam = if g.reset { to } else { lean(&g.cam, &to, 1.6, real) };
+            let m = g.cam.then(&M34::yaw(-g.look.0, ZERO)).then(&M34::pitch(g.look.1));
+            w.live.cam = m;
+            g.off = m.dir(v3(0.0, 0.6, 21.0 * zoom));
+            g.fov = 0.42;
         }
         view::PASS => {
             g.pass_t -= real;
@@ -255,8 +289,9 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
             let to = if watch { M34::facing((tp - c.p).norm(), mix3(UP, c.b.y, 0.35)) } else { c.b };
             g.cam = if g.reset { to } else { lean(&g.cam, &to, if watch { 7.0 } else { 5.5 }, real) };
             let m = g.cam.then(&turn);
-            let far = 15.6 + 1.7 * c.burn + clamp((c.thrust - c.drag) * 6e-6, -1.0, 1.6);
-            g.off = m.dir(v3(0.0, 3.35, far)) + if watch { ZERO } else { c.b.dir(v3(0.0, 0.0, 1.4)) };
+            let back = zoom * if g.view == view::AWAY { 2.1 } else { 1.0 };
+            let far = 15.6 * back + 1.7 * c.burn + clamp((c.thrust - c.drag) * 6e-6, -1.0, 1.6);
+            g.off = m.dir(v3(0.0, 3.35 * mix(1.0, back, 0.8), far)) + if watch { ZERO } else { c.b.dir(v3(0.0, 0.0, 1.4)) };
             w.live.cam = m;
             g.fov = 0.445 + 0.035 * c.burn + 0.03 * smooth(250.0, 420.0, c.speed);
         }
@@ -272,7 +307,7 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
     // Blood leaves the head under load, and gathers there when pushed the other way.
     let g1 = smooth(6.6, 9.6, load) * 0.62;
     g.gray = if g1 > g.gray { g.gray + (g1 - g.gray) * min(dt * 0.55, 1.0) } else { g.gray + (g1 - g.gray) * min(dt * 1.6, 1.0) };
-    let inside = g.view == view::PIT || g.view == view::CHASE || g.view == view::NOSE;
+    let inside = view::own(g.view) && g.view != view::PASS && g.view != view::ORBIT && g.view != view::FRONT;
     l.gray = if inside && g.alive { g.gray } else { 0.0 };
     l.red = ease(l.red, if inside { smooth(-1.6, -3.4, load) * 0.6 } else { 0.0 }, 2.5, real);
     l.fade = 0.0;

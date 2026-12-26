@@ -11,7 +11,7 @@
 
 ## 실행
 
-빌드한 파일이 `web/v4`에 들어 있어 Node.js만 있으면 된다.
+빌드한 파일이 `web/v5`에 들어 있어 Node.js만 있으면 된다.
 
 ```
 node tools/serve.mjs
@@ -30,9 +30,22 @@ http://localhost:8795 를 연다.
 | Enter · 우클릭 | 미사일 (누르고 있으면 미사일 시점) |
 | Space · 좌클릭 | 기총 |
 | Tab / R / F | 표적 전환 / 무장 전환 / 플레어 |
-| V / C | 시점 전환 / 표적 주시 |
+| V · 1 ~ 0 / C | 시점 전환 · 고르기 / 표적 주시 |
 
-게임패드와 터치도 된다. 나머지 키는 게임의 "조작"에 있다.
+시점은 추적, 멀리, 조종석, 기수, 꼬리, 날개, 정면, 표적 주시, 지나가기, 자유의 열 가지다. 게임패드도 되고, 나머지 키는 게임의 "조작"에 있다.
+
+### 휴대폰
+
+![휴대폰 화면](docs/phone.jpg)
+
+| 손가락 | 동작 |
+|---|---|
+| 왼쪽 화면 아무 데나 | 스틱. 기울인 만큼 기체가 기울고 놓으면 수평 (설정에서 끌 수 있다) |
+| 추력 레버 | 놓은 자리에 머문다. 끝까지 내리고 있으면 브레이크 |
+| 러더 막대, 또는 기총을 누른 채 옆으로 | 러더 |
+| 적기 두드리기 | 표적으로 잡기 |
+| 빈 곳 끌기 / 두 손가락 | 둘러보기 / 시점 거리 |
+| 눈 그림 | 버튼 숨기기. 숨겨도 같은 자리에서 눌린다 |
 
 ## 구조
 
@@ -64,7 +77,7 @@ bash build.sh                                # 나머지
 
 `--unproved` 빌드이므로 Rattle의 안전성 증명은 적용되지 않는다.
 
-웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v4` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
+웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v5` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
 
 ## 시험
 
@@ -76,7 +89,7 @@ bash build.sh                                # 나머지
 | `node tools/bot.mjs 임무 난이도 [초] [-v]` | 자동 조종사가 임무를 끝까지 플레이 |
 | `bash tools/odds.sh [횟수]` | 임무·난이도별 자동 조종사 승률 (12회 기준 약 30초) |
 | `node tools/ground.mjs` | 활주로에서 속도별 러더 조향과 기울기 확인 |
-| `bash tools/check.sh [win half mouse pad rudder touch]` | 실제 페이지에서 승리, 중간 지점 재개, 잠금 없는 마우스, 게임패드(가짜 장치), 러더(키보드, 터치) 확인 |
+| `bash tools/check.sh [win half mouse pad rudder touch thumbs]` | 실제 페이지에서 승리, 중간 지점 재개, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`) 확인 |
 | `node tools/view.mjs 포트 JSON`, `node tools/fight.mjs 포트 W H 출력` | 장면 촬영, 미사일 격추 촬영 |
 | `node tools/cost.mjs 포트 W H 배율 임무:시점` | 패스별 GPU 시간(다른 것과 함께 돌리지 말 것) |
 | `node tools/ear.mjs 포트` | 소리 크기와 깨짐 |
@@ -84,4 +97,4 @@ bash build.sh                                # 나머지
 
 ## 다른 저작물
 
-`web/v4/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.
+`web/v5/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.

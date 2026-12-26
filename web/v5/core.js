@@ -1,5 +1,5 @@
 // Loads the Rattle module and its land, and gives the page a way to call it.
-export async function load({ dir = 'v4/', progress = () => {} } = {}) {
+export async function load({ dir = 'v5/', progress = () => {} } = {}) {
   const get = async (f, kind) => { const r = await fetch(dir + f); if (!r.ok) throw new Error('missing ' + f); return r[kind](); };
   const [bytes, kernels, land] = await Promise.all([get('ace.wasm', 'arrayBuffer'), get('kernels.json', 'json'), get('land.png', 'blob').then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }))]);
   progress('files');
