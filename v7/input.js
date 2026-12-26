@@ -1,7 +1,7 @@
 // Keys, mouse, gamepads and touch, all turned into the few numbers that Rattle reads (see `key` in src/game.rs).
 import { VIEWS } from './text.js';
 export const I = { PULL: 0, BANK: 1, PEDAL: 2, POWER: 3, FIRE: 4, GUN: 5, FLARE: 6, BRAKE: 7, LOOK_X: 8, LOOK_Y: 9, LOOSE: 10, WATCH: 11, HELP: 12, SHOTCAM: 13, LOOKING: 14, FAR: 15, ZOOM: 16, EASY: 17 };
-export function makeInput({ input, report, set, command, pause, playing, root, touch }) {
+export function makeInput({ input, report, set, command, pause, playing, root, touch, chart }) {
   const down = new Set(), stick = { x: 0, y: 0, p: 0 }, mouse = { x: 0, y: 0, l: false, r: false, look: false, lx: 0, ly: 0, free: false, held: false }, round = { x: 2.5, y: -.22 }, pad = { was: [], mute: false };
   // The mouse is a stick. Where a page may not hold on to it, the place of the pointer counts instead.
   const own2 = () => document.pointerLockElement === root, reach = () => Math.min(root.clientWidth, root.clientHeight) * .36, refused = () => { if (!mouse.held) mouse.free = true; };
@@ -10,7 +10,7 @@ export function makeInput({ input, report, set, command, pause, playing, root, t
   const own = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Enter', 'Tab', 'ShiftLeft', 'ShiftRight', 'KeyZ', 'KeyX', 'KeyQ', 'KeyE', 'KeyC', 'KeyF']);
   addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return; if (!playing()) return; if (own.has(e.code)) e.preventDefault(); if (e.repeat) return; down.add(e.code); if (/^Digit\d$/.test(e.code)) command(8, VIEWS[(+e.code[5] + 9) % 10][0]);
-    switch (e.code) { case 'Tab': case 'KeyT': command(1); break; case 'KeyV': command(2); break; case 'KeyG': command(3); break; case 'KeyR': command(4); break; case 'KeyN': command(6); break; case 'KeyB': command(7); break; case 'Escape': case 'KeyP': pause(); break; }
+    switch (e.code) { case 'Tab': case 'KeyT': command(1); break; case 'KeyV': command(2); break; case 'KeyG': command(3); break; case 'KeyR': command(4); break; case 'KeyN': command(6); break; case 'KeyB': command(7); break; case 'KeyM': chart(); break; case 'Escape': case 'KeyP': pause(); break; }
   });
   addEventListener('keyup', e => down.delete(e.code)); addEventListener('blur', () => { down.clear(); mouse.l = mouse.r = false; });
   root.addEventListener('wheel', e => { if (playing()) touch.zoom = Math.max(.6, Math.min(3, touch.zoom * Math.exp(e.deltaY * .0012))); }, { passive: true });

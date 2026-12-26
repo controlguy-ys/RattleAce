@@ -60,7 +60,7 @@ export function makeTouch({ root, set, command, pause, playing, report, pick }) 
     });
     // Whoever fires the gun can push it to the side: that is the rudder, to bring the last bit of aim.
     if (k === 'gun') b.addEventListener('pointermove', e => { if (e.pointerId !== gid) return; const d = e.clientX - gx, w = b.offsetWidth; slide = Math.abs(d) < w * .16 ? 0 : lim(Math.sign(d) * (Math.abs(d) - w * .16) / (w * .6)); t.p = lim(bar + slide); b.style.setProperty('--slide', slide.toFixed(2)); });
-    for (const n of ['pointerup', 'pointercancel']) b.addEventListener(n, e => { hit(b, false); if (act[k]) t[k] = false; if (k === 'gun') { gid = null; slide = 0; t.p = bar; b.style.setProperty('--slide', 0); } if (n === 'pointercancel') return; if (k === 'pause') pause(); else if (k === 'views') { views.hidden = !views.hidden; mark(); } else if (k === 'eye') { set.pads = set.pads === 'off' ? shown : 'off'; looks(true); } });
+    for (const n of ['pointerup', 'pointercancel']) b.addEventListener(n, e => { hit(b, false); if (act[k]) t[k] = false; if (k === 'gun') { gid = null; slide = 0; t.p = bar; b.style.setProperty('--slide', 0); } if (n === 'pointercancel') return; if (k === 'pause') pause(); else if (k === 'map') t.chart?.(); else if (k === 'views') { views.hidden = !views.hidden; mark(); } else if (k === 'eye') { set.pads = set.pads === 'off' ? shown : 'off'; looks(true); } });
   }
 
   // ---------------------------------------------------------------- how it looks

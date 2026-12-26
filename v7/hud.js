@@ -65,9 +65,15 @@ export function makeHud(canvas) {
     if (chosen && !chosen.inside && !fast) { const a = Math.atan2(-chosen.p.sy, chosen.p.sx), R0 = Math.min(W, H) * .30, x = (pit ? W / 2 : W / 2) + Math.cos(a) * R0, y = H / 2 + Math.sin(a) * R0; c.save(); c.translate(x, y); c.rotate(a); line([[14 * S, 0], [-6 * S, 9 * S], [-1 * S, 0], [-6 * S, -9 * S]], WHT, 2, true); c.restore(); text((chosen.t.dist / 1000).toFixed(1), x - Math.cos(a) * 24 * S, y - Math.sin(a) * 24 * S + 5 * S, 14, WHT, 'center'); }
     // Where the mouse holds the stick.
     if (opt.stick && !fast) { const m = Math.min(W, H) * .36, x = W / 2 + opt.stick[0] * m, y = H / 2 + opt.stick[1] * m; c.strokeStyle = WHT; c.lineWidth = 1.5 * S; c.globalAlpha = .75; c.beginPath(); c.arc(x, y, 5 * S, 0, 7); c.stroke(); c.globalAlpha = 1; }
+    if (r[968] > 0) course(r, q, on, fast, opt);
     if (r[117] >= 0) guard(r, opt, compact, on);
     if (fast) seeker(r, q, on, opt); else { warnings(r, q, on, X, Y); corner(r, q, compact, on, opt); }
     drawFlashes(dt); c.shadowBlur = 0; return q;
+  }
+  // The next gate of a course, or the seconds until the tunnel falls in.
+  function course(r, q, on, fast, opt) {
+    const left = r[968] === 2, t = left ? Math.max(0, r[963]) : r[963] + r[964], y = (opt.touch ? 118 : 104) * S; text(left ? t.toFixed(1) : `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`, W / 2, y, left ? 40 : 30, left && on ? R : WHT, 'center', 700); if (left) return; text(`${r[961]} / ${r[962]}`, W / 2, y + 20 * S, 16, '#7fe8ff', 'center'); if (fast || r[961] >= r[962]) return;
+    const p = q.at([r[965], r[966], r[967]]), far = Math.hypot(r[965], r[966], r[967]), C = '#5fe6ff'; if (p.front && p.x > 0 && p.x < W && p.y > 0 && p.y < H) { const s = Math.max(9 * S, Math.min(60 * S, 46 / far / r[73] * W / 2)); c.strokeStyle = C; c.lineWidth = 1.8 * S; c.beginPath(); c.arc(p.x, p.y, s, 0, 7); c.stroke(); text(far > 950 ? (far / 1000).toFixed(1) : String(Math.round(far / 10) * 10), p.x, p.y + s + 17 * S, 15, C, 'center'); } else { const a = Math.atan2(-p.sy, p.sx), R0 = Math.min(W, H) * .30, x = W / 2 + Math.cos(a) * R0, z = H / 2 + Math.sin(a) * R0; c.save(); c.translate(x, z); c.rotate(a); line([[16 * S, 0], [-6 * S, 10 * S], [-1 * S, 0], [-6 * S, -10 * S]], C, 2.4, true); c.restore(); }
   }
   // How much is left of what the player guards.
   function guard(r, opt, compact, on) {
