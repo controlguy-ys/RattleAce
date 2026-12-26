@@ -54,6 +54,7 @@ label.thumb { display: none; } .touching label.thumb { display: flex; } .touchin
 @media (min-height: 481px) { .touching #radio, .touching.pit #radio { top: calc(max(8px, env(safe-area-inset-top)) + 104px); font-size: 16px; } }
 #root:has(#views:not([hidden])) #radio { opacity: 0; }
 @media (orientation: portrait) { #touch { --up: 66px; } #stick { top: calc(100% - var(--b) + var(--up) - 74px); } #views button { padding: 4px 2px; font-size: 13px; } #rudder { right: var(--r); bottom: calc(var(--b) - var(--up)); width: calc(200 * var(--u)); } .touching #radio, .touching.pit #radio { top: 146px; width: 86vw; } }
+@media (max-height: 860px) and (min-height: 481px) and (min-width: 701px) { h1 { font-size: clamp(54px, 8vw, 104px); } #missions button { padding-top: 7px; padding-bottom: 7px; } #missions b { font-size: 21px; } }
 @media (max-width: 700px), (max-height: 480px) { h1 { font-size: 54px; } #missions b { font-size: 19px; } #missions button { padding: 9px 4px; } #missions em { display: none; } #radio { width: 80vw; bottom: 178px; font-size: 15px; } #title { background: linear-gradient(0deg, rgba(6, 11, 16, .82) 30%, rgba(6, 11, 16, .1)); } }
-@media (max-height: 480px) { #radio { bottom: 8px; width: 40vw; } }
+@media (max-height: 480px) { #radio { bottom: 8px; width: 40vw; } #missions { grid-template-columns: 1fr 1fr; column-gap: 26px; width: min(660px, 100%); } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

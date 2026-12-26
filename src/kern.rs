@@ -433,7 +433,9 @@ fn trace(w: &World, p: &Pix, o: V3, d: V3, far: f32, skip: u32, ground: bool) ->
         dist = hit.t;
         // What a mirror shows of metal is mostly what lies around it.
         let sky = mix3(l.sky_low, l.sky_up, s.n.y * 0.5 + 0.5) * if l.mode & 4 != 0 && hit.t < 3.0 { 0.35 } else { 0.8 };
-        out = s.color * (sky + v3(s.glow, s.glow, s.glow));
+        // Signs shine on the walls around them more than they dazzle the eye.
+        let lamp = s.glow * if ground { 1.0 } else { 1.0 + 5.0 * l.night };
+        out = s.color * (sky + v3(lamp, lamp, lamp));
         if s.n.dot(l.sun) <= 0.0 {
             break;
         }

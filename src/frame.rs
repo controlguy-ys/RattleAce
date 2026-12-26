@@ -6,6 +6,7 @@ use crate::mesh::*;
 
 pub const MAX_THINGS: usize = 1024;
 pub const MAX_PUFFS: usize = 6144;
+pub const SCARS: usize = 12;
 
 /// Something with a mesh. `rx`, `ry` and `rz` take a point into its own space, and `was` to where it was,
 /// as the camera of the last picture saw it.
@@ -34,6 +35,8 @@ pub mod flag {
     pub const BURNT: u32 = 16;
     /// The outside of the player's aircraft, which light inside the cockpit need not ask about.
     pub const SHELL: u32 = 32;
+    /// Part of the city, which keeps the marks of what hit it.
+    pub const TOWN: u32 = 64;
 }
 
 /// A ball of smoke, a spark, a flame or a beam.
@@ -125,6 +128,8 @@ pub struct Live {
     pub hot_at: [V3; 2],
     pub hot_to: V3,
     pub hot: f32,
+    /// Where something blew up against the city, and how wide it burned.
+    pub scars: [[f32; 4]; SCARS],
 }
 
 /// The way back from the world into a thing.

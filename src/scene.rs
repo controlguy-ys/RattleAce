@@ -14,7 +14,8 @@ use crate::war::*;
 use crate::*;
 
 pub fn build(w: &mut World, step: u32) -> u32 {
-    let World { bench, shapes, land, picture, tables, swell, sea, .. } = w;
+    let World { bench, shapes, land, picture, tables, swell, sea, town, .. } = w;
+    const LAST: u32 = 5 + town::PARTS as u32;
     match step {
         0 => {
             tables.fill(1.0);
@@ -24,8 +25,9 @@ pub fn build(w: &mut World, step: u32) -> u32 {
         2 => jet::build(bench, shapes, &MANTIS, part::COUNT),
         3 => land.take(&picture[..]),
         4 => pit::build(bench, shapes),
+        5..LAST => town.build(bench, shapes, land, step as usize - 5),
         _ => {
-            props::build(bench, shapes, land);
+            props::build(bench, shapes);
             game::start(w, 9, 0);
             return 0;
         }
@@ -67,6 +69,14 @@ pub fn light(w: &mut World) {
     let earth = v3(0.075, 0.080, 0.050) * (l.sunny * (max(s.y, 0.0) / PI) + l.sky_up);
     l.sky_low = earth + side * (0.10 / ns);
     l.sky_side = side * (1.0 / ns);
+    // A city at night lights whatever flies over it.
+    let far = (l.cam.t - town::ORIGIN).len();
+    let k = l.night * smooth(8000.0, 3800.0, far) * if l.sun.y < 0.0 { 2.2 } else { 1.0 };
+    if k > 0.0 {
+        l.sky_up = l.sky_up + v3(0.045, 0.030, 0.070) * k;
+        l.sky_low = l.sky_low + v3(0.120, 0.070, 0.115) * k;
+        l.sky_side = l.sky_side + v3(0.060, 0.045, 0.080) * k;
+    }
 }
 pub fn stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode: u32) {
     {
@@ -273,7 +283,7 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
             g.off = ZERO;
         }
         view::TITLE => {
-            let a = g.title * 0.055 + 2.35;
+            let a = g.title * 0.055 + 5.1;
             let far = 24.0 + 4.0 * sin(g.title * 0.11);
             let d = v3(sin(a), 0.13 + 0.17 * sin(g.title * 0.083 + 0.6), cos(a)).norm();
             let flat = M34 { x: v3(0.0, 0.0, 0.0), ..M34::facing(-c.b.z, UP) };
@@ -569,6 +579,23 @@ pub fn place(w: &mut World) {
             m = m.then(&sway);
             o = M34 { t: old(q.drawn_p), ..m };
         }
+        if q.flies() || q.kind == props::LAUNCHER {
+            o = M34::yaw(-q.drawn_yaw, old(q.drawn_p));
+        }
+        if q.kind == props::HELI {
+            // The nose goes down when it hurries.
+            let lean = M34::pitch(-0.10 - 0.05 * sin(time * 0.7 + q.reload)).then(&M34::roll(0.05 * sin(time * 0.9)));
+            m = m.then(&lean);
+            o = o.then(&lean);
+            for (mesh, hub, turn, side) in [(props::ROTOR, v3(0.0, 2.85, 0.0), 31.0f32, false), (props::TAIL_ROTOR, v3(0.32, 2.5, 10.2), 90.0, true)] {
+                let at = |t: f32| {
+                    let r = M34::yaw(t * turn, ZERO);
+                    M34 { t: hub, ..if side { M34::roll(0.5 * PI).then(&r) } else { r } }
+                };
+                s.put(mesh, &m.then(&at(time)), &o.then(&at(time - s.live.dt)), flag::GROUND, 0, 0.0);
+            }
+        }
+        q.drawn_yaw = q.yaw;
         q.drawn_p = p;
         let glow = max(1.0 - q.down * 0.02, 0.2);
         let mesh = match q.kind {
@@ -577,6 +604,8 @@ pub fn place(w: &mut World) {
             props::HANGAR => props::SHED,
             props::DEPOT => props::TANKS,
             props::SHIP => props::FRIGATE,
+            props::HELI => props::HELI_M,
+            props::CRUISE => props::CRUISE_M,
             _ => props::TOWER_M,
         };
         s.put(mesh, &m, &o, burnt | flag::GROUND, 0, glow);
@@ -589,9 +618,18 @@ pub fn place(w: &mut World) {
             s.put(props::DISH, &m.then(&r(time)), &o.then(&r(time - s.live.dt)), flag::GROUND, 0, 0.0);
         }
     }
-    let c = &PLACES[CITY];
-    let (a, b) = still(v3(c.x * 1000.0, c.high, c.z * 1000.0), 0.0);
-    s.put(props::CITY_M, &a, &b, flag::GROUND, 0, 0.0);
+    for k in 0..town::PARTS {
+        // The earth is round, and each part of the city sinks as much as the ground under it.
+        let mid = town::ORIGIN + v3((k % 4) as f32 * 2176.0 - 3200.0, 0.0, (k / 4) as f32 * 3712.0 - 1824.0);
+        let d = mid - eye;
+        let at = town::ORIGIN - UP * ((d.x * d.x + d.z * d.z) * land::ROUND);
+        let (a, b) = still(at, 0.0);
+        s.put(town::MESH + k, &a, &b, flag::GROUND | flag::TOWN, 0, 0.0);
+    }
+    for (k, q) in g.war.scars.iter().enumerate() {
+        s.live.scars[k] = [q.0.x, q.0.y, q.0.z, q.1];
+    }
+    traffic(&mut s, eye, time, land);
     let c = &PLACES[PORT];
     let (a, b) = still(v3(c.x * 1000.0, c.high, c.z * 1000.0), c.turn);
     s.put(props::PORT_M, &a, &b, flag::GROUND, 0, 0.0);
@@ -619,6 +657,126 @@ pub fn place(w: &mut World) {
     s.live.close(s.bench);
     smoke(w);
     report(w);
+}
+
+/// Calls `f` for every flying car within `reach`, with its place, its way and a number of its own.
+fn flyers(eye: V3, time: f32, reach: f32, mut f: impl FnMut(V3, f32, u32)) {
+    let c = town::ORIGIN;
+    for along in 0..2 {
+        let (across, down, mid, wide) = if along == 0 { (eye.x, eye.z, c.x, 3600.0) } else { (eye.z, eye.x, c.z, 3300.0) };
+        let step = 8.0 * BLOCK;
+        for k in ((across - reach) / step).ceil() as i32..=((across + reach) / step).floor() as i32 {
+            let middle = k as f32 * step;
+            if abs(middle - mid) > wide {
+                continue;
+            }
+            for (n, y) in town::LANES.iter().enumerate() {
+                for way in [-1.0f32, 1.0] {
+                    let side = middle + way * (33.0 + 3.0 * (n & 1) as f32) * if along == 0 { -1.0 } else { 1.0 };
+                    // Where they cross, one direction flies above the other.
+                    let y = town::LEVEL + y + along as f32 * 26.0;
+                    let run = time * way * (30.0 + 9.0 * n as f32);
+                    let gap = 38.0;
+                    for i in ((down - reach - run) / gap).ceil() as i32..=((down + reach - run) / gap).floor() as i32 {
+                        let h = hash2(i * 17 + n as i32 * 101, k * 13 + along * 7000 + way as i32);
+                        if h & 255 > 150 {
+                            continue;
+                        }
+                        let go = i as f32 * gap + run + (h >> 8 & 15) as f32;
+                        let (x, z) = if along == 0 { (side, go) } else { (go, side) };
+                        if abs(x - c.x) > 3900.0 || abs(z - c.z) > 3500.0 {
+                            continue;
+                        }
+                        let p = v3(x + (h >> 12 & 7) as f32 * 0.4, y + (h >> 16 & 15) as f32 * 0.5, z);
+                        f(p, if along == 0 { if way > 0.0 { PI } else { 0.0 } } else if way > 0.0 { 0.5 * PI } else { -0.5 * PI }, h >> 20);
+                    }
+                }
+            }
+        }
+    }
+}
+/// Cars on the streets around the eye. Each lane is a row of places that moves along; some places hold a car.
+fn traffic(s: &mut Stage, eye: V3, time: f32, land: &land::Land) {
+    let reach = 620.0;
+    if eye.y > 700.0 || town::shore(eye.x, eye.z) > 4500.0 {
+        return;
+    }
+    let most = if s.live.mode & 2 != 0 { 46 } else { 150 };
+    let mut n = 0;
+    let (anchor, off, old) = (s.live.anchor, s.live.off, s.live.step);
+    let mut found: [(f32, V3, f32, f32, u32); 400] = [(0.0, ZERO, 0.0, 0.0, 0); 400];
+    for along in 0..2 {
+        // Streets that run north to south, then those that run west to east.
+        let (across, down) = if along == 0 { (eye.x, eye.z) } else { (eye.z, eye.x) };
+        let (a, b) = (((across - reach) / BLOCK).ceil() as i32, ((across + reach) / BLOCK).floor() as i32);
+        for k in a..=b {
+            let road = town::road(k);
+            let lanes = if road > 20.0 { 5 } else if road > 10.0 { 3 } else { 1 };
+            let middle = k as f32 * BLOCK;
+            let half = (reach * reach - (across - middle) * (across - middle)).sqrt();
+            for lane in 0..lanes * 2 {
+                let way = if lane % 2 == 0 { 1.0 } else { -1.0 };
+                let (place, gap) = (((lane / 2) as f32 + 0.5) * 3.5 + if road > 20.0 { 3.0 } else { 0.0 }, 34.0);
+                // They drive on the right.
+                let side = middle + place * way * if along == 0 { -1.0 } else { 1.0 };
+                let run = time * way * (11.0 + 2.0 * (lane / 2) as f32);
+                let (i0, i1) = (((down - half - run) / gap).ceil() as i32, ((down + half - run) / gap).floor() as i32);
+                for i in i0..=i1 {
+                    let h = hash2(i * 31 + lane, k * 7 + along * 5000);
+                    if h & 255 > if lanes > 1 { 105 } else { 60 } || n >= 400 {
+                        continue;
+                    }
+                    let go = i as f32 * gap + run + (h >> 8 & 15) as f32;
+                    let (x, z) = if along == 0 { (side, go) } else { (go, side) };
+                    let bridge = along == 0 && town::bridge(k) && k & 7 == 0;
+                    let shore = town::shore(x, z);
+                    if shore < 44.0 && !bridge {
+                        continue;
+                    }
+                    let y = if bridge { max(town::deck(x, z), town::LEVEL) } else { height(land, x, z) };
+                    if !bridge && abs(y - town::LEVEL) > 1.0 {
+                        continue;
+                    }
+                    let p = v3(x, y + 0.02, z);
+                    let yaw = if along == 0 { if way > 0.0 { PI } else { 0.0 } } else if way > 0.0 { 0.5 * PI } else { -0.5 * PI };
+                    // On a ramp it leans with the road.
+                    let tip = if bridge { atan2(town::deck(x, z + way * 3.0) - town::deck(x, z - way * 3.0), 6.0) } else { 0.0 };
+                    let mesh = if h >> 16 & 15 == 0 { props::BUS } else { props::CAR + if h >> 20 & 15 < 7 { 0 } else if h >> 20 & 15 < 13 { 1 } else if h >> 20 & 1 == 0 { 2 } else { 3 } };
+                    found[n] = ((p - eye).len(), p, yaw, tip, mesh as u32);
+                    n += 1;
+                }
+            }
+        }
+    }
+    // Those that fly keep to lanes along the boulevards, near the houses, so that the middle is free.
+    if eye.y < 1300.0 {
+        let reach = if s.live.mode & 2 != 0 { 300.0 } else { 460.0 };
+        flyers(eye, time, reach, |p, yaw, h| {
+            if n < 400 {
+                let far = (p - eye).len();
+                if far < reach {
+                    found[n] = (far, p, yaw, 0.0, (props::CAR + (h % 4) as usize) as u32);
+                    n += 1;
+                }
+            }
+        });
+    }
+    // The nearest ones, when there are too many.
+    let mut far = reach;
+    while n > most && far > 60.0 {
+        far *= 0.93;
+        if found[..n].iter().filter(|q| q.0 < far).count() <= most {
+            break;
+        }
+    }
+    for q in &found[..n] {
+        if q.0 > far {
+            continue;
+        }
+        let m = M34 { t: (q.1 - anchor) - off, ..M34::yaw(-q.2, ZERO).then(&M34::pitch(q.3)) };
+        let speed = -m.z * (13.0 * s.live.dt);
+        s.put(q.4 as usize, &m, &M34 { t: m.t + old - speed, ..m }, flag::GROUND, 0, 0.0);
+    }
 }
 
 // ---------------------------------------------------------------- smoke and flames
@@ -689,6 +847,39 @@ fn smoke(w: &mut World) {
                 add(puffs, Puff { p: a, size: 2.6, kind: puff::GLOW, color: v3(16.0, 9.0, 4.2), alpha: 1.0, ..blank }, a.len() - 0.1);
             }
         }
+    }
+    // Red lights on the highest roofs, one after the other.
+    if l.night > 0.1 && (town::ORIGIN - g.me.p).len() < 14000.0 {
+        for (k, q) in w.town.tips[..w.town.ntips].iter().enumerate() {
+            let a = rel(*q);
+            let on = smooth(0.55, 0.75, sin(l.time * 2.6 + k as f32 * 1.7));
+            if on > 0.02 && ahead.dot(a) > 1.0 {
+                add(puffs, Puff { p: a, size: 2.2 + a.len() * 0.0016, kind: puff::GLOW, color: v3(9.0, 0.7, 0.3) * (l.night * on), alpha: 1.0, ..blank }, a.len() - 2.0);
+            }
+        }
+    }
+    // Lamps of the flying cars, as far as one can tell them apart.
+    let eye = l.cam.t;
+    if l.night > 0.1 && eye.y < 2600.0 {
+        let time = l.time;
+        flyers(eye, time, if l.mode & 2 != 0 { 1300.0 } else { 2300.0 }, |p, yaw, h| {
+            let a = rel(p);
+            let far = a.len();
+            if ahead.dot(a) < 2.0 || far < 5.0 {
+                return;
+            }
+            let go = v3(sin(yaw), 0.0, -cos(yaw));
+            let size = 0.55 + far * 0.0011;
+            let on = l.night * smooth(2300.0, 1500.0, far);
+            // From ahead one sees white, from behind red.
+            let to = go.dot(a) / far;
+            let c = if to < 0.0 { v3(3.2, 3.0, 2.6) } else { v3(3.4, 0.25, 0.12) };
+            add(puffs, Puff { p: a + go * if to < 0.0 { 2.4 } else { -2.4 }, size, kind: puff::GLOW, color: c * (on * (0.35 + 0.65 * abs(to))), alpha: 1.0, ..blank }, far - 2.5);
+            if h & 3 == 0 {
+                let c = [v3(0.1, 1.6, 2.2), v3(2.2, 0.2, 1.0)][(h >> 2 & 1) as usize];
+                add(puffs, Puff { p: a - UP * 0.4, size: size * 1.5, kind: puff::GLOW, color: c * (on * 0.5), alpha: 1.0, ..blank }, far - 2.0);
+            }
+        });
     }
     // Mist over the wings where the air is thin and cold: under load, and around the speed of sound.
     if g.alive {
@@ -903,6 +1094,11 @@ fn report(w: &mut World) {
     (r[111], r[112], r[113], r[114]) = (aim.x, aim.y, aim.z, (there && d.len() < 1500.0) as i32 as f32);
     r[115] = (tv - c.v).dot(d) / max(d.len(), 1.0);
     r[116] = g.saving;
+    // How much the tower still stands, when it has to be guarded.
+    let most = if g.hard == 0 { 3.0 } else { 2.0 };
+    r[117] = if g.mission == 4 { max(most - g.war.through as f32, 0.0) } else { -1.0 };
+    r[118] = most;
+    r[960] = g.hidden as i32 as f32;
     let mut n = 0;
     for k in 0..JETS as i32 + SITES as i32 {
         let k = if k < JETS as i32 { k } else { 100 + k - JETS as i32 };

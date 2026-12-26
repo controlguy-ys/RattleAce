@@ -4,7 +4,7 @@
 use crate::gpu::*;
 use crate::math::*;
 
-pub const MAX_TRIS: usize = 420_000;
+pub const MAX_TRIS: usize = 560_000;
 pub const MAX_NODES: usize = 230_000;
 pub const MAX_MESHES: usize = 128;
 pub const SOUP: usize = 200_000;
@@ -33,6 +33,12 @@ pub mod mat {
     /// The glass that the head-up display shines on.
     pub const HUD: u32 = 15;
     pub const SKIN2: u32 = 16;
+    /// Walls all of glass.
+    pub const TOWER: u32 = 17;
+    /// Signs and screens that shine.
+    pub const SIGN: u32 = 18;
+    /// The ground between the houses of the city.
+    pub const STREET: u32 = 19;
 }
 
 #[derive(Clone, Copy)]

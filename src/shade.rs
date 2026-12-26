@@ -180,24 +180,125 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
         s.rough = 0.85;
         s.color = s.color * (0.75 + 0.30 * e + 0.15 * b);
     }
+    if m == mat::ROAD {
+        // A bridge: lanes along it, counted from the middle of its street.
+        let u = p.x + 1600.0 - ((p.x + 1600.0) * (1.0 / BLOCK) + 0.5).floor() * BLOCK;
+        let (_, b) = noise(w, p.x * 0.4, p.y * 0.4, p.z * 0.4);
+        s.rough = 0.88;
+        s.color = mix3(s.color * (0.8 + 0.3 * b), h(0xd8d8d0), lines(u, 15.0, p.z, max(size * 0.6, 0.12)) * smooth(1.2, 0.2, size));
+        s.glow = w.live.night * 0.5;
+    }
+    // How long and how high the wall is, and where on it this is.
+    let (long, high) = ((t.e.x * t.e.x + t.e.z * t.e.z).sqrt(), max(abs(t.f.y), abs(t.e.y)));
+    if m == mat::SIGN {
+        let c = shown(w, f.color, pu * long, pv * high, long, high, size);
+        let k = 0.16 + 0.84 * w.live.night;
+        s.color = c + v3(0.004, 0.004, 0.005);
+        s.glow = 1.3 * k;
+        s.rough = 0.5;
+    }
+    if m == mat::STREET {
+        let (x, z) = (p.x + 1600.0, p.z + 12000.0);
+        let (a4, _) = noise(w, x * (1.0 / 23.0), 0.5, z * (1.0 / 23.0));
+        let (_, b2) = noise(w, x * (1.0 / 310.0), 0.5, z * (1.0 / 310.0));
+        let (_, b3) = noise(w, x * (1.0 / 95.0), 0.5, z * (1.0 / 95.0));
+        let (c, r, g) = pavement(w, x, z, size, a4, b2, b3);
+        (s.color, s.rough) = (c, r);
+        // The lamps are warm.
+        s.color = mix3(s.color, s.color * v3(1.5, 1.0, 0.55), min(g, 1.0));
+        s.glow = g * 2.2;
+    }
+    if m == mat::TOWER {
+        let across = if abs(ln.x) > abs(ln.z) { p.z } else { p.x };
+        let (u, v) = (across * (1.0 / 1.8), p.y * (1.0 / 4.2));
+        let (fu, fv) = (fract(u), fract(v));
+        let near = smooth(0.9, 0.2, size);
+        let r = hash2(u.floor() as i32, v.floor() as i32 * 7 + f.color as i32);
+        // Each pane hangs a little askew, so that what they mirror is broken.
+        let (e1, e2) = ((r & 255) as i32 as f32 * 0.0039 - 0.5, (r >> 8 & 255) as i32 as f32 * 0.0039 - 0.5);
+        s.n = (s.n + v3(e1, e2 * 0.7, e2 - e1 * 0.4) * (0.012 * near)).norm();
+        s.metal = 0.62;
+        s.rough = mix(0.10, 0.03, near);
+        s.color = s.color * 3.4 * (0.86 + 0.28 * ((r >> 16 & 255) as i32 as f32 * 0.0039));
+        let frame = max(smooth(0.06, 0.03, min(fu, 1.0 - fu)), smooth(0.20, 0.17, fv)) * near;
+        s.color = mix3(s.color, v3(0.05, 0.053, 0.058), frame);
+        s.rough = mix(s.rough, 0.45, frame);
+        s.metal = mix(s.metal, 0.2, frame);
+        // At night some floors work late, each office with its own light.
+        let late = hash2(v.floor() as i32, (across * 0.11).floor() as i32 + f.color as i32);
+        if w.live.night > 0.0 && late % 9 < 2 {
+            let k = (1.0 - frame) * w.live.night * (0.25 + 0.75 * ((late >> 8 & 255) as i32 as f32 * 0.0039));
+            let warm = if late >> 16 & 7 < 5 { v3(1.0, 0.70, 0.40) } else if late >> 16 & 7 == 5 { v3(0.45, 0.80, 1.0) } else { v3(1.0, 0.35, 0.65) };
+            s.color = mix3(s.color, warm * 0.55, 0.75 * k);
+            s.glow = k * 0.9;
+            s.metal = s.metal * (1.0 - 0.6 * k);
+        }
+    }
     if m == mat::HOUSE {
-        // Floors of 3.4 metres with a window every 2.6. The corner's color picks one of the faces.
+        // Floors and windows, for each house its own. The corner's color picks one of the faces.
+        let own = f.color ^ f.color >> 9;
         let across = if abs(ln.x) > 0.5 { p.z } else { p.x };
-        let (fx, fy) = (fract(across * (1.0 / 2.6)), fract(p.y * (1.0 / 3.4)));
+        let (wide, tall) = (2.3 + (own & 3) as i32 as f32 * 0.55, 3.1 + (own >> 2 & 3) as i32 as f32 * 0.25);
+        let (fx, fy) = (fract(across / wide), fract(p.y / tall));
         if abs(ln.y) < 0.5 {
             let fade = smooth(1.6, 0.4, size);
-            let glass = smooth(0.12, 0.16, fx) * smooth(0.88, 0.84, fx) * smooth(0.24, 0.28, fy) * smooth(0.86, 0.82, fy);
+            let rim = 0.06 + (own >> 4 & 3) as i32 as f32 * 0.05;
+            let glass = smooth(rim, rim + 0.04, fx) * smooth(1.0 - rim, 0.96 - rim, fx) * smooth(0.24, 0.28, fy) * smooth(0.86, 0.82, fy);
             let glass = mix(0.45, glass, fade);
             s.color = mix3(s.color, v3(0.018, 0.026, 0.032), glass * 0.92);
             s.rough = mix(0.8, 0.12, glass);
-            let r = hash2((across * (1.0 / 2.6)).floor() as i32, (p.y * (1.0 / 3.4)).floor() as i32 + f.color as i32);
-            if w.live.night > 0.0 && r & 7 < 3 {
-                s.glow = glass * w.live.night * 3.0;
-                s.color = mix3(s.color, v3(1.0, 0.62, 0.28), glass * w.live.night);
+            let r = hash2((across / wide).floor() as i32, (p.y / tall).floor() as i32 + f.color as i32);
+            let floor = hash2((p.y / tall).floor() as i32, f.color as i32) >> 5 & 7;
+            if w.live.night > 0.0 && r & 15 < if floor == 0 { 13 } else { 3 } {
+                let k = glass * w.live.night * (0.25 + 0.75 * ((r >> 8 & 255) as i32 as f32 * 0.0039));
+                let warm = if r >> 16 & 15 < 11 { v3(1.0, 0.60, 0.27) } else if r >> 16 & 15 < 14 { v3(0.60, 0.85, 1.0) } else { neon(r >> 20) };
+                s.glow = k * 0.95;
+                s.color = mix3(s.color, warm * 0.6, 0.8 * k);
             }
         } else {
             s.rough = 0.9;
             s.color = s.color * 0.55;
+        }
+    }
+    if q.flags & flag::TOWN != 0 && (m == mat::HOUSE || m == mat::TOWER) && abs(ln.y) < 0.5 && long > 7.0 && w.live.night > 0.0 {
+        // Tubes of light along the corners and the upper edges of some, and bright shops at the foot.
+        let own = hash2(f.color as i32, (high * 8.0) as i32);
+        let half = max(0.30, size * 0.55);
+        let (du, dv) = (min(pu, 1.0 - pu) * long, (1.0 - pv) * high);
+        let tube = max(if own & 7 < 3 { smooth(half * 1.6, half * 0.6, du) } else { 0.0 }, if own >> 3 & 7 < 4 { smooth(half * 1.6, half * 0.6, dv) } else { 0.0 }) * min(1.0, 0.30 / half + 0.10);
+        let shop = smooth(20.5, 20.0, p.y) * smooth(15.0, 15.4, p.y);
+        let cell = hash2((pu * long * 0.14).floor() as i32, own as i32);
+        let c = neon(own >> 6);
+        let k = max(tube, 0.0) * w.live.night;
+        s.color = mix3(s.color, c, k);
+        s.glow = max(s.glow * (1.0 - k), k * 1.6);
+        s.metal = s.metal * (1.0 - k);
+        if shop > 0.0 && cell & 3 != 0 {
+            let k = shop * w.live.night * smooth(0.03, 0.06, min(fract(pu * long * 0.14), 1.0 - fract(pu * long * 0.14)));
+            s.color = mix3(s.color, mix3(neon(cell >> 3), v3(1.0, 0.8, 0.55), (cell >> 9 & 3) as i32 as f32 * 0.3), k * 0.9);
+            s.glow = max(s.glow, k * 1.1);
+        }
+    }
+    if q.flags & flag::TOWN != 0 {
+        // Soot and embers where something hit.
+        let at = p + v3(1600.0, 0.0, 12000.0);
+        let mut k = 0;
+        while k < SCARS as u32 {
+            let e = w.live.scars[k as usize];
+            if e[3] > 0.0 {
+                let d = (at - v3(e[0], e[1], e[2])).len() / e[3];
+                if d < 1.3 {
+                    let (a, b) = noise(w, at.x * 0.09, at.y * 0.09, at.z * 0.09);
+                    let soot = smooth(1.0, 0.45, d + (a - 0.5) * 0.7);
+                    s.color = mix3(s.color, v3(0.014, 0.013, 0.012), soot * 0.95);
+                    s.rough = mix(s.rough, 0.9, soot);
+                    s.metal = s.metal * (1.0 - soot);
+                    let hot = smooth(0.55, 0.15, d + (b - 0.5) * 0.6);
+                    s.color = mix3(s.color, v3(1.0, 0.32, 0.06), hot * 0.8);
+                    s.glow = max(s.glow * (1.0 - soot), hot * 5.0);
+                }
+            }
+            k += 1;
         }
     }
     if q.flags & flag::BURNT != 0 {
@@ -225,6 +326,105 @@ fn within(q: &Place, x: f32, z: f32) -> (f32, f32) {
 #[inline(always)]
 fn band(x: f32, a: f32, soft: f32) -> f32 {
     smooth(a + soft, a - soft, abs(x))
+}
+
+/// White lines of a road that is `half` wide to each side: `u` across it and `v` along it.
+#[inline(always)]
+fn lines(u: f32, half: f32, v: f32, e: f32) -> f32 {
+    let gap = smooth(0.62, 0.58, fract(v * (1.0 / 9.0)));
+    let a = abs(u);
+    let edge = band(a - half + 0.5, 0.10, e);
+    if half < 8.0 {
+        return max(band(a, 0.10, e) * gap, 0.0);
+    }
+    let k = a * (1.0 / 3.5);
+    max(edge, band((k - (k + 0.5).floor()) * 3.5, 0.09, e) * gap * smooth(half - 1.5, half - 2.0, a))
+}
+/// Across a street at `x`: how far from the middle of the nearest one, and how wide its road is to each side.
+#[inline(always)]
+fn street(x: f32) -> (f32, f32) {
+    let i = (x * (1.0 / BLOCK) + 0.5).floor();
+    let k = i as i32 as u32;
+    (x - i * BLOCK, if k & 7 == 0 { 24.0 } else if k & 3 == 0 { 15.0 } else { 5.5 })
+}
+
+/// The ground of the city: its color, how dull it is, and the light of its lamps.
+#[inline(always)]
+fn pavement(w: &World, x: f32, z: f32, size: f32, a4: f32, b2: f32, b3: f32) -> (V3, f32, f32) {
+    let ((u, hu), (v, hv)) = (street(x), street(z));
+    let e = max(size * 0.6, 0.12);
+    let (ru, rv) = (band(u, hu, e), band(v, hv, e));
+    let road = max(ru, rv);
+    let walk = max(band(u, hu + 4.5, e), band(v, hv + 4.5, e));
+    let lots = mix3(mix3(h(0x6a6864), h(0x55604a), smooth(0.40, 0.55, b3)), h(0x46484a), smooth(0.5, 0.55, b2));
+    let fine = smooth(1.2, 0.2, size);
+    let mut t = mix3(lots, h(0x7d7b76), walk);
+    t = mix3(t, h(0x2c2e31), road);
+    // Paint, but not where two roads meet; there people cross.
+    let paint = max(lines(u, hu, z, e) * ru * (1.0 - band(v, hv + 7.0, e)), lines(v, hv, x, e) * rv * (1.0 - band(u, hu + 7.0, e)));
+    let bars = max(ru * band(abs(v) - hv - 4.0, 1.7, e) * smooth(0.30, 0.20, abs(fract(x) - 0.5)), rv * band(abs(u) - hu - 4.0, 1.7, e) * smooth(0.30, 0.20, abs(fract(z) - 0.5)));
+    t = mix3(t, h(0xd8d8d0), max(paint, bars * smooth(0.5, 0.2, size)) * fine * 0.8);
+    // Grass along the middle of the boulevards.
+    let green = max(band(u, 2.4, e) * smooth(20.0, 21.0, hu) * (1.0 - band(v, hv + 7.0, e)), band(v, 2.4, e) * smooth(20.0, 21.0, hv) * (1.0 - band(u, hu + 7.0, e)));
+    t = mix3(t, h(0x3d5528), green);
+    // Street lamps every 32 metres.
+    let lamp = max(ru * smooth(17.0, 1.0, abs(fract(z * (1.0 / 32.0)) - 0.5) * 32.0), rv * smooth(17.0, 1.0, abs(fract(x * (1.0 / 32.0)) - 0.5) * 32.0));
+    // At night it has rained: the roads shine, most of all where water stands.
+    let pool = smooth(0.42, 0.62, b2 * 0.6 + b3 * 0.4 + (a4 - 0.5) * 0.25);
+    let wet = w.live.night * max(road, walk * 0.7) * (1.0 - green);
+    (t * (0.75 + 0.35 * a4) * (1.0 - 0.45 * wet), mix(0.86, mix(0.34, 0.05, pool), wet), max(lamp, walk * 0.25) * w.live.night * 0.55)
+}
+/// The colors of neon.
+#[inline(always)]
+fn neon(k: u32) -> V3 {
+    let k = k % 7;
+    if k == 0 { v3(0.04, 0.72, 1.0) } else if k == 1 { v3(1.0, 0.05, 0.42) } else if k == 2 { v3(0.40, 0.10, 1.0) } else if k == 3 { v3(1.0, 0.40, 0.04) } else if k == 4 { v3(0.06, 1.0, 0.55) } else if k == 5 { v3(1.0, 0.07, 0.05) } else { v3(0.50, 0.80, 1.0) }
+}
+/// Something like a letter: strokes in a field of five by five. `x` and `y` run from 0 to 1.
+#[inline(always)]
+fn letter(q: u32, x: f32, y: f32) -> f32 {
+    let (a, b) = ((clamp(x, 0.0, 0.999) * 5.0) as i32 as u32, (clamp(y, 0.0, 0.999) * 5.0) as i32 as u32);
+    let row = b & 1 == 0 && (q >> (b * 2 + a / 3)) & 1 == 1;
+    let col = a & 1 == 0 && (q >> (12 + a * 2 + b / 3)) & 1 == 1;
+    if (row || col) && x > 0.0 && x < 1.0 && y > 0.0 && y < 1.0 { 1.0 } else { 0.0 }
+}
+/// A sign or a screen, `u` along and `v` up in metres of `long` and `high`: its light.
+#[inline(always)]
+fn shown(w: &World, id: u32, u: f32, v: f32, long: f32, high: f32, size: f32) -> V3 {
+    let time = w.live.time;
+    let own = hash2(id as i32, 77);
+    let (a, b) = (neon(own), neon(own >> 5));
+    if min(long, high) < 2.7 {
+        return a;
+    }
+    let edge = min(min(u, long - u), min(v, high - v));
+    let rim = smooth(0.42 + size, 0.22, edge);
+    if high > long * 1.9 {
+        // Letters below each other.
+        let cell = long;
+        let k = ((high - v) / cell).floor();
+        let (x, y) = ((u / long - 0.5) * 1.35 + 0.5, (1.0 - fract((high - v) / cell) - 0.5) * 1.35 + 0.5);
+        let ink = mix(letter(hash2(k as i32, own as i32), x, y), 0.42, smooth(0.25, 1.2, size));
+        // One in many flickers.
+        let dim = if own >> 12 & 7 == 0 && hash2((time * 11.0) as i32, own as i32) & 3 == 0 { 0.25 } else { 1.0 };
+        return (a * (ink * 1.1) + b * rim + a * 0.05) * dim;
+    }
+    // A screen: waves of two colors, with words that change every few seconds.
+    let turn = (time * 0.23 + (own >> 8 & 15) as i32 as f32 * 0.37).floor();
+    let q = hash2(turn as i32, own as i32);
+    let (a, b) = (neon(q), neon(q >> 4));
+    let wave = 0.5 + 0.5 * gpu_sin(u * 0.16 + v * (0.10 + (q >> 9 & 3) as i32 as f32 * 0.12) + time * 1.7 + gpu_sin(v * 0.21 - time * 0.9) * 1.4);
+    let mut c = mix3(a, b, wave) * (0.20 + 0.45 * wave);
+    let cell = high * (0.26 + (q >> 12 & 3) as i32 as f32 * 0.07);
+    let at = (v - high * (0.22 + 0.3 * ((q >> 16 & 255) as i32 as f32 * 0.0039))) / cell;
+    if at > 0.0 && at < 1.0 {
+        let k = (u / cell).floor();
+        let ink = mix(letter(hash2(k as i32 + turn as i32 * 9, own as i32), (fract(u / cell) - 0.5) * 1.3 + 0.5, at), 0.42, smooth(0.25, 1.2, size));
+        c = mix3(c, v3(1.0, 1.0, 1.0), ink * 0.9);
+    }
+    // Rows of lamps, where the eye is near.
+    let near = smooth(0.12, 0.03, size);
+    c * (1.0 - 0.35 * near * smooth(0.2, 0.5, abs(fract(v * 4.0) - 0.5))) + b * (rim * 0.8)
 }
 
 /// An airfield's concrete and paint: how much of it there is, its color.
@@ -378,17 +578,13 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
 
     // Where people live and fly.
     let q = &PLACES[CITY];
-    let (cx, cz) = (x - q.x * 1000.0, z - q.z * 1000.0);
-    let town = smooth(2500.0, 1900.0, (cx * cx + cz * cz).sqrt() + (a2 - 0.5) * 900.0) * smooth(1.0, 6.0, y);
+    let (cx, cz) = (abs(x - q.x * 1000.0) - q.wide * 1000.0, abs(z - q.z * 1000.0) - q.long * 1000.0);
+    let town = smooth(60.0, -340.0, max(cx, cz) + (a2 - 0.5) * 900.0) * smooth(5.0, 9.0, y);
     if town > 0.0 {
-        let (u, v) = (fract(x * (1.0 / 110.0)), fract(z * (1.0 / 80.0)));
-        let e = max(size * 0.6, 0.15);
-        let road = max(smooth(6.0 + e, 6.0 - e, min(u, 1.0 - u) * 110.0), smooth(6.0 + e, 6.0 - e, min(v, 1.0 - v) * 80.0));
-        let lots = mix3(mix3(h(0x8d8a84), h(0x76806a), smooth(0.4, 0.6, b3)), h(0x4c4d50), smooth(0.5, 0.55, b2));
-        c = mix3(c, mix3(lots, h(0x3c3e41), road) * (0.75 + 0.35 * a4), town);
-        let dash = smooth(0.25 + e, 0.25 - e, min(u, 1.0 - u) * 110.0) * smooth(1.2, 0.2, size);
-        c = mix3(c, h(0xd8d8d0), dash * town * road * 0.6);
-        glow = town * road * w.live.night * 0.5;
+        let (t, _, lamp) = pavement(w, x, z, size, a4, b2, b3);
+        c = mix3(c, t, town);
+        rough = mix(rough, 0.86, town);
+        glow = town * lamp;
         n = mix3(n, UP, town).norm();
     }
     let mut k = 0;

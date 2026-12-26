@@ -433,6 +433,10 @@ pub fn compose(w: &World, p: &mut Pix, x: u32, y: u32) {
     let k = 1.0 / sum;
     left *= k;
     c = c * left + e * k;
+    if l.night > 0.0 {
+        let (a, clear) = smog(w, s.d, t);
+        c = c * clear + a;
+    }
     if left < 0.55 && far < t && t > 300.0 {
         // What moves here is the cloud, not what lies behind it.
         let (px, py) = before(l, s.d * far + l.step);
@@ -446,12 +450,44 @@ pub fn compose(w: &World, p: &mut Pix, x: u32, y: u32) {
         let f0 = if l.mode & 4 != 0 { 0.035 } else { 0.10 };
         let f = f0 + (1.0 - f0) * k * k * k * k * k;
         let tint = if l.mode & 4 != 0 { v3(0.965, 0.975, 0.970) } else { v3(0.66, 0.68, 0.64) };
-        c = c * tint * (1.0 - f) + shine * f;
+        // At night the lamps of the panel would fill the canopy, so its glass is coated.
+        c = c * tint * (1.0 - f) + shine * (f * if l.mode & 4 != 0 { 1.0 - 0.85 * l.night } else { 1.0 });
         let hv = (v + l.sun).norm();
         let nh = sat(abs(n.dot(hv)));
         c = c + l.sunny * (gpu_pow(nh, 2600.0) * 26.0 * if l.mode & 4 != 0 { 0.12 } else { 1.0 });
     }
     p.color[i] = put(max3(c, ZERO), far);
+}
+/// The breath of the city at night: mist between its towers that takes on the colors of the signs. Gives its light
+/// and what it lets through, along `d` for `far` metres.
+#[inline(always)]
+fn smog(w: &World, d: V3, far: f32) -> (V3, f32) {
+    let l = &w.live;
+    let o = l.cam.t - v3(1600.0, 0.0, 12000.0);
+    let a = max(d.x * d.x + d.z * d.z, 1e-6);
+    let b = o.x * d.x + o.z * d.z;
+    let q = b * b - a * (o.x * o.x + o.z * o.z - 5000.0 * 5000.0);
+    if q <= 0.0 {
+        return (ZERO, 1.0);
+    }
+    let q = q.sqrt();
+    let (t0, t1) = (max((-b - q) / a, 0.0), min((-b + q) / a, far));
+    if t1 <= t0 {
+        return (ZERO, 1.0);
+    }
+    const H: f32 = 260.0;
+    let (y0, y1) = (max(o.y + d.y * t0, 0.0), max(o.y + d.y * t1, 0.0));
+    let (e0, e1) = (gpu_exp(-y0 / H), gpu_exp(-y1 / H));
+    let long = if abs(y1 - y0) < 2.0 { e0 * (t1 - t0) } else { (e0 - e1) * H * (t1 - t0) / (y1 - y0) };
+    let clear = gpu_exp(-long * (1.0 / 3400.0) * l.night);
+    // Where most of it is: near the lower end.
+    let m = if y0 < y1 { t0 + (t1 - t0) * 0.25 } else { t0 + (t1 - t0) * 0.75 };
+    let m = min(m, t0 + 2200.0);
+    let p = l.cam.t + d * m;
+    let (n1, n2) = cloud::noise(w, p.x * (1.0 / 5200.0), 0.3, p.z * (1.0 / 5200.0));
+    let hue = smooth(0.36, 0.64, n1 * 0.6 + n2 * 0.4);
+    let c = mix3(v3(0.030, 0.085, 0.125), v3(0.130, 0.035, 0.115), hue);
+    (c * ((1.0 - clear) * l.night), clear)
 }
 #[inline(always)]
 fn unfold2(q: u32) -> V3 {

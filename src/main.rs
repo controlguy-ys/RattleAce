@@ -23,6 +23,7 @@ mod props;
 mod pit;
 mod war;
 mod scene;
+mod town;
 
 use kern::Pix;
 use math::*;
@@ -44,6 +45,7 @@ pub struct World {
     // Stays with the processor.
     pub bench: mesh::Bench,
     pub swell: sea::Swell,
+    pub town: town::Town,
     pub game: game::Game,
     /// How things stood half way through the mission.
     pub half: game::Game,

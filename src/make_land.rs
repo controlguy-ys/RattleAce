@@ -83,6 +83,18 @@ fn level(h: f32, x: f32, z: f32, q: &Place) -> f32 {
     mix(q.high, h, smooth(0.0, q.soft, d))
 }
 
+/// The bed of the river through the city.
+fn bed(h: f32, x: f32, z: f32) -> f32 {
+    if x < MOUTH || x > SPRING {
+        return h;
+    }
+    let (a, b) = bends(x);
+    let (mid, slope) = river(sin(a), sin(b), cos(a), cos(b));
+    let half = RIVER * 0.001 * smooth(SPRING, SPRING - 1.6, x);
+    let d = abs(z - mid) / (1.0 + slope * slope).sqrt() - half;
+    mix(-11.0, h, smooth(0.0, 0.034, d))
+}
+
 struct Land {
     h: Vec<f32>,
     flow: Vec<f32>,
@@ -198,6 +210,7 @@ fn main() {
             for q in &PLACES {
                 h = level(h, x, z, q);
             }
+            h = bed(h, x, z);
             // Heights in cells, so that slopes are slopes.
             land.h[j * N + i] = h / CELL;
         }
@@ -214,6 +227,7 @@ fn main() {
             for q in &PLACES {
                 h = level(h, x, z, &Place { wide: q.wide * 0.9, long: q.long * 0.97, soft: q.soft * 0.35, ..*q });
             }
+            h = bed(h, x, z);
             (lo, hi) = (min(lo, h), max(hi, h));
             let v = clamp((h + LOW) / HIGH * 65535.0, 0.0, 65535.0) as u32;
             let f = clamp(gpu::gpu_log2(1.0 + land.flow[j * N + i]) * 26.0, 0.0, 255.0) as u32;

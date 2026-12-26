@@ -1,9 +1,7 @@
 //! What stands on the ground and swims on the sea, and what hangs under the wings.
 
-use crate::land::{Land, height};
 use crate::math::*;
 use crate::mesh::*;
-use crate::places::*;
 
 pub const LAUNCHER: u32 = 0;
 pub const RADAR: u32 = 1;
@@ -11,6 +9,8 @@ pub const HANGAR: u32 = 2;
 pub const DEPOT: u32 = 3;
 pub const SHIP: u32 = 4;
 pub const TOWER: u32 = 5;
+pub const HELI: u32 = 6;
+pub const CRUISE: u32 = 7;
 
 pub const MISSILE: usize = 40;
 pub const TRUCK: usize = 41;
@@ -21,9 +21,15 @@ pub const SHED: usize = 45;
 pub const TANKS: usize = 46;
 pub const FRIGATE: usize = 47;
 pub const TOWER_M: usize = 48;
-pub const CITY_M: usize = 49;
 pub const PORT_M: usize = 50;
 pub const LONG_MISSILE: usize = 51;
+pub const HELI_M: usize = 90;
+pub const ROTOR: usize = 91;
+pub const TAIL_ROTOR: usize = 92;
+pub const CRUISE_M: usize = 93;
+/// Cars of four colors, and a bus.
+pub const CAR: usize = 94;
+pub const BUS: usize = 98;
 
 /// Walls and a roof, without a floor.
 fn house(b: &mut Bench, x: f32, z: f32, w: f32, d: f32, y0: f32, y1: f32) {
@@ -116,49 +122,6 @@ fn ship(b: &mut Bench) {
         }
     }
 }
-fn city(b: &mut Bench, land: &Land) {
-    let c = &PLACES[CITY];
-    let (ox, oz) = (c.x * 1000.0, c.z * 1000.0);
-    let mut r = Rng::new(9);
-    const WALLS: [u32; 8] = [0xb9b2a6, 0xa49a8c, 0xc9c4ba, 0x8f8a86, 0xb0a08c, 0x9da4a8, 0xd4cfc4, 0x857a70];
-    for j in -24..24 {
-        for i in -18..18 {
-            let (x, z) = ((i as f32 + 0.5) * 110.0, (j as f32 + 0.5) * 80.0);
-            let d = (x * x + z * z).sqrt() + (noise2(i as f32 * 0.35 + 9.0, j as f32 * 0.35) - 0.5) * 700.0;
-            let y = height(land, ox + x, oz + z);
-            if d > 1900.0 || y < 4.0 || y > 60.0 || r.f() < 0.07 {
-                continue;
-            }
-            let tall = exp_neg(max(d - 140.0, 0.0) / 330.0);
-            let base = y - c.high - 5.0;
-            let (nx, nz) = if tall > 0.45 { (2, 1) } else if d < 1100.0 { (3, 2) } else { (5, 3) };
-            for a in 0..nx {
-                for e in 0..nz {
-                    if r.f() < 0.12 {
-                        continue;
-                    }
-                    let (w, l) = (94.0 / nx as f32, 64.0 / nz as f32);
-                    let px = x - 47.0 + w * (a as f32 + 0.5) + r.range(-1.5, 1.5);
-                    let pz = z - 32.0 + l * (e as f32 + 0.5) + r.range(-1.5, 1.5);
-                    let hw = w * r.range(0.30, 0.44);
-                    let hl = l * r.range(0.30, 0.44);
-                    let h = 6.0 + 9.0 * r.f() + tall * 118.0 * r.f() * r.f() + if d < 1100.0 { 14.0 * r.f() } else { 0.0 };
-                    let ink = WALLS[(r.next() & 7) as usize];
-                    b.ink(mat::HOUSE, ink);
-                    let top = base + 5.0 + h;
-                    house(b, px, pz, hw, hl, base, top);
-                    if h > 45.0 {
-                        house(b, px, pz, hw * 0.7, hl * 0.7, top, top + h * 0.22);
-                    }
-                    if h > 16.0 {
-                        b.ink(mat::STONE, 0x8a8c8c);
-                        house(b, px + hw * r.range(-0.4, 0.4), pz + hl * r.range(-0.4, 0.4), 2.2, 1.7, top, top + 2.6);
-                    }
-                }
-            }
-        }
-    }
-}
 fn port(b: &mut Bench) {
     let mut r = Rng::new(31);
     const BOX: [u32; 6] = [0xa03a24, 0x2c5a86, 0x3d7a4a, 0xc08a2a, 0x8d9296, 0x7a2f3a];
@@ -194,7 +157,98 @@ fn port(b: &mut Bench) {
     }
 }
 
-pub fn build(b: &mut Bench, s: &mut Shapes, land: &Land) {
+/// An attack helicopter: two seats behind each other, stub wings with pods, and a gun under the chin.
+fn heli(b: &mut Bench) {
+    b.ink(mat::HULL, 0x4b5142);
+    b.tube(&[(v3(0.0, -0.35, -6.4), 0.18), (v3(0.0, -0.25, -5.6), 0.75), (v3(0.0, 0.0, -4.0), 1.12), (v3(0.0, 0.15, -1.5), 1.30), (v3(0.0, 0.25, 1.0), 1.20), (v3(0.0, 0.45, 3.2), 0.72), (v3(0.0, 0.75, 7.5), 0.38), (v3(0.0, 0.95, 9.6), 0.26)], 12);
+    b.ink(mat::METAL, 0x1c2630);
+    b.ball(v3(0.0, 0.72, -4.1), v3(0.66, 0.72, 1.35), 7);
+    b.ball(v3(0.0, 1.15, -2.0), v3(0.72, 0.78, 1.45), 7);
+    b.ink(mat::HULL, 0x434939);
+    b.block(v3(0.0, 1.55, 0.6), v3(0.80, 0.52, 1.9), 0.2);
+    for x in [-1.15f32, 1.15] {
+        b.rod(v3(x, 1.25, -0.8), v3(x, 1.25, 2.2), 0.42, 0.34, 10);
+        b.block(v3(x * 1.75, 0.05, 0.1), v3(1.05, 0.07, 0.45), 0.03);
+        b.rod(v3(x * 2.2, -0.35, -1.0), v3(x * 2.2, -0.35, 1.1), 0.27, 0.27, 9);
+        b.rod(v3(x * 1.5, -0.32, -0.9), v3(x * 1.5, -0.32, 0.9), 0.20, 0.20, 8);
+    }
+    b.plate(v3(0.0, 1.0, 9.0), v3(0.0, 0.0, 1.0), UP, &[(-0.9, 0.0), (0.9, 1.9), (1.5, 1.9), (0.8, 0.0)], 0.07, 0.02);
+    b.block(v3(0.0, 0.9, 8.4), v3(1.6, 0.05, 0.38), 0.02);
+    b.ink(mat::METAL, 0x24282a);
+    b.rod(v3(0.0, -1.1, -4.6), v3(0.0, -1.2, -6.7), 0.07, 0.05, 6);
+    b.ball(v3(0.0, -1.0, -4.5), v3(0.34, 0.34, 0.34), 6);
+    b.rod(v3(0.0, 2.0, 0.0), v3(0.0, 2.75, 0.0), 0.16, 0.14, 8);
+    for x in [-0.95f32, 0.95] {
+        b.rod(v3(x * 0.7, -0.8, -2.8), v3(x * 1.3, -1.75, -2.6), 0.08, 0.08, 6);
+        b.ball(v3(x * 1.3, -1.8, -2.6), v3(0.12, 0.36, 0.36), 6);
+    }
+}
+fn blades(b: &mut Bench, n: i32, long: f32, wide: f32) {
+    b.ink(mat::METAL, 0x202324);
+    b.rod(v3(0.0, -0.12, 0.0), v3(0.0, 0.18, 0.0), 0.30, 0.22, 8);
+    for k in 0..n {
+        b.at(M34::yaw(TAU * k as f32 / n as f32, ZERO).then(&M34::roll(0.05)));
+        b.block(v3(long * 0.52, 0.0, 0.0), v3(long * 0.48, 0.025, wide), 0.01);
+    }
+    b.at(IDENT);
+}
+fn cruise(b: &mut Bench) {
+    b.ink(mat::PLASTIC, 0xc4c8c4);
+    b.lathe(&[(0.0, -3.4), (0.16, -3.25), (0.29, -2.8), (0.32, -2.2), (0.32, 2.5), (0.22, 3.1), (0.0, 3.12)], 16, false);
+    b.ink(mat::METAL, 0x8c9094);
+    b.block(v3(0.0, 0.0, 0.2), v3(1.55, 0.03, 0.26), 0.01);
+    b.block(v3(0.0, -0.42, 1.2), v3(0.17, 0.15, 0.6), 0.04);
+    for k in 0..4 {
+        b.at(M34::about(v3(0.0, 0.0, 1.0), 0.25 * PI + 0.5 * PI * k as f32));
+        b.block(v3(0.0, 0.55, 2.75), v3(0.02, 0.32, 0.20), 0.008);
+    }
+    b.at(IDENT);
+}
+/// A car from boxes: seen from above and at great speed that is enough.
+fn car(b: &mut Bench, color: u32, bus: bool) {
+    b.ink(mat::PLASTIC, color);
+    if bus {
+        house(b, 0.0, 0.0, 1.25, 5.6, 0.45, 3.1);
+        b.ink(mat::METAL, 0x1a2126);
+        house(b, 0.0, 0.0, 1.27, 5.3, 1.45, 2.45);
+    } else {
+        house(b, 0.0, 0.0, 0.92, 2.25, 0.35, 0.95);
+        b.ink(mat::METAL, 0x1a2126);
+        house(b, 0.0, 0.25, 0.80, 1.15, 0.95, 1.38);
+        b.ink(mat::PLASTIC, color);
+        house(b, 0.0, 0.25, 0.70, 0.95, 1.38, 1.45);
+    }
+    let (z, y) = if bus { (5.63, 0.8) } else { (2.28, 0.68) };
+    let w = if bus { 0.95 } else { 0.66 };
+    for x in [-w, w] {
+        b.ink(mat::LAMP, 0xfff2d8);
+        b.flat(v3(x + 0.18, y - 0.1, -z), v3(x - 0.18, y - 0.1, -z), v3(x - 0.18, y + 0.1, -z), v3(x + 0.18, y + 0.1, -z));
+        b.ink(mat::LAMP, 0xff2a12);
+        b.flat(v3(x - 0.18, y - 0.1, z), v3(x + 0.18, y - 0.1, z), v3(x + 0.18, y + 0.1, z), v3(x - 0.18, y + 0.1, z));
+    }
+}
+
+pub fn build(b: &mut Bench, s: &mut Shapes) {
+    b.begin();
+    heli(b);
+    b.finish(s, HELI_M);
+    b.begin();
+    blades(b, 4, 7.2, 0.26);
+    b.finish(s, ROTOR);
+    b.begin();
+    blades(b, 4, 1.35, 0.11);
+    b.finish(s, TAIL_ROTOR);
+    b.begin();
+    cruise(b);
+    b.finish(s, CRUISE_M);
+    for (k, c) in [0xd8dadb, 0x24272a, 0xc79a1e, 0x7a1f1a].iter().enumerate() {
+        b.begin();
+        car(b, *c, false);
+        b.finish(s, CAR + k);
+    }
+    b.begin();
+    car(b, 0x2f6f9c, true);
+    b.finish(s, BUS);
     b.begin();
     missile(b, 0.076, 3.05, 0xd7dadb);
     b.finish(s, MISSILE);
@@ -303,9 +357,6 @@ pub fn build(b: &mut Bench, s: &mut Shapes, land: &Land) {
     b.rod(v3(0.0, 29.0, 0.0), v3(0.0, 38.0, 0.0), 0.2, 0.08, 6);
     b.finish(s, TOWER_M);
 
-    b.begin();
-    city(b, land);
-    b.finish(s, CITY_M);
     b.begin();
     port(b);
     b.finish(s, PORT_M);

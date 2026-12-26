@@ -6,6 +6,8 @@ use crate::fly::{G, air};
 use crate::gpu::*;
 use crate::land::{Land, height};
 use crate::math::*;
+use crate::props;
+use crate::town::{self, Town};
 
 pub const JETS: usize = 12;
 pub const SITES: usize = 40;
@@ -47,6 +49,8 @@ pub struct Jet {
     pub seed: u32,
     pub gun: f32,
     pub goal: bool,
+    /// How close to roofs and ground this pilot dares to go.
+    pub low: f32,
     pub drawn_p: V3,
     pub drawn_b: M34,
 }
@@ -64,7 +68,16 @@ pub struct Site {
     pub goal: bool,
     pub down: f32,
     pub aim: f32,
+    /// Those that go to and fro do so between these two places.
+    pub ends: [V3; 2],
     pub drawn_p: V3,
+    pub drawn_yaw: f32,
+}
+impl Site {
+    /// Whether it is in the air, so that nothing of it is left on the ground.
+    pub fn flies(&self) -> bool {
+        self.kind == props::HELI || self.kind == props::CRUISE
+    }
 }
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -165,6 +178,10 @@ pub mod event {
     pub const FLARE: f32 = 5.0;
     pub const MISS: f32 = 6.0;
     pub const GUN_HIT: f32 = 7.0;
+    /// Flown under a bridge.
+    pub const UNDER: f32 = 8.0;
+    /// Something reached the tower that the player should guard.
+    pub const TOWER: f32 = 9.0;
 }
 
 #[repr(C)]
@@ -200,9 +217,26 @@ pub struct War {
     pub score: u32,
     pub hard: f32,
     pub wind: V3,
+    /// Where the city was hit, how wide, and how long ago.
+    pub scars: [(V3, f32, f32); crate::frame::SCARS],
+    pub nextscar: usize,
+    /// How many of them came through to the tower.
+    pub through: u32,
 }
 
 impl War {
+    /// Something blew up against a house.
+    pub fn strike(&mut self, p: V3, size: f32) {
+        self.scars[self.nextscar] = (p, 7.0 * size, 0.01);
+        self.nextscar = (self.nextscar + 1) % self.scars.len();
+        for _ in 0..(22.0 * size) as i32 {
+            // Dust, and glass that rains down and glitters.
+            let (d, a, b, c) = (self.any(), self.rnd(), self.rnd(), self.both());
+            self.bit(Bit { p: p + d * (4.0 * size), v: d * (14.0 * size), age: -0.05 * a, life: 2.5 + 3.0 * b, s0: 2.5 * size, s1: (10.0 + 6.0 * a) * size, kind: puff::SMOKE, color: v3(0.36, 0.34, 0.31), alpha: 0.6, seed: a, heat: 0.0, spin: c * 2.0, drag: 1.6, sink: 1.0 });
+            let e = self.any();
+            self.bit(Bit { p, v: e * (30.0 * size) + UP * 8.0, age: 0.0, life: 1.6 + 1.6 * a, s0: 0.12, s1: 0.08, kind: puff::SPARK, color: v3(3.0, 3.4, 3.8), alpha: 0.9, seed: b, heat: 0.2, spin: 0.0, drag: 0.5, sink: 9.8 });
+        }
+    }
     pub fn rnd(&mut self) -> f32 {
         self.seed ^= self.seed << 13;
         self.seed ^= self.seed >> 17;
@@ -310,7 +344,7 @@ impl War {
             (self.me, self.me_v, self.me_on)
         } else if k >= 100 && ((k - 100) as usize) < SITES {
             let s = &self.sites[(k - 100) as usize];
-            (s.p + UP * 6.0, s.v, s.on)
+            (if s.flies() { s.p } else { s.p + UP * 6.0 }, s.v, s.on)
         } else if k >= 0 && (k as usize) < JETS {
             let j = &self.jets[k as usize];
             (j.p, j.v, j.on && j.dying <= 0.0)
@@ -340,10 +374,17 @@ impl War {
             s.hp -= much;
             if s.hp <= 0.0 {
                 s.on = false;
-                s.down = 0.01;
-                let (p, kind, v, goal) = (s.p, s.kind, s.v, s.goal);
-                let big = if kind == crate::props::SHIP { 3.4 } else { 2.3 };
-                self.boom(p + UP * 5.0, v, big, true);
+                let (p, kind, v, goal, up) = (s.p, s.kind, s.v, s.goal, s.flies());
+                s.down = if up { 0.0 } else { 0.01 };
+                let b = M34::yaw(-s.yaw, ZERO);
+                let big = if kind == props::SHIP { 3.4 } else if up { 1.5 } else { 2.3 };
+                self.boom(if up { p } else { p + UP * 5.0 }, v, big, !up);
+                if kind == props::HELI {
+                    // It falls, turning, and the rotor goes its own way.
+                    let (a, c) = (self.rnd(), self.any());
+                    self.chunk(props::HELI_M as u32, &b, p, v * 0.8 + c * 6.0, 2.0 + 3.0 * a, 1.0, ZERO);
+                    self.chunk(props::ROTOR as u32, &b, p + UP * 2.4, v + c * 22.0 + UP * 14.0, 9.0, 0.0, ZERO);
+                }
                 self.tell(event::KILL, p, big);
                 if mine {
                     self.ground_kills += 1;
@@ -401,7 +442,7 @@ impl War {
         }
         -1
     }
-    fn missiles(&mut self, dt: f32, land: &Land) {
+    fn missiles(&mut self, dt: f32, land: &Land, town: &Town) {
         for k in 0..SHOTS {
             let mut s = self.shots[k];
             if !s.on {
@@ -439,7 +480,7 @@ impl War {
                 let rel = s.v - tv;
                 let t = clamp(r.dot(rel) / max(rel.dot(rel), 1.0), 0.0, dt * 1.5);
                 let miss = (r - rel * t).len();
-                let reach = if s.target >= 100 && s.target < 1000 { if self.sites[(s.target - 100) as usize].kind == crate::props::SHIP { 30.0 } else { 16.0 } } else { 11.0 };
+                let reach = if s.target >= 100 && s.target < 1000 { if self.sites[(s.target - 100) as usize].kind == props::SHIP { 30.0 } else { 16.0 } } else { 11.0 };
                 if miss < reach {
                     s.on = false;
                     let much = if s.target == PLAYER { 13.0 + 4.0 * self.hard + 14.0 * self.hard * self.hard } else { 100.0 };
@@ -482,6 +523,20 @@ impl War {
                     self.ended = (k as i32, 0);
                 }
             }
+            // A house stops it, whoever it was meant for.
+            if s.on && town.hits(s.p, 1.0) {
+                s.on = false;
+                let p = s.p - way * 4.0;
+                self.boom(p, ZERO, 1.0, false);
+                self.strike(p, 1.4);
+                // Close enough counts.
+                if mine && there && s.target >= 100 && (tp - p).len() < 42.0 {
+                    self.harm(s.target, 100.0, true);
+                    self.ended = (k as i32, if self.about(s.target).2 { 1 } else { 2 });
+                } else if mine {
+                    self.ended = (k as i32, 0);
+                }
+            }
             if s.on && s.age > if s.lost { 6.0 } else { 11.0 } {
                 s.on = false;
                 if mine {
@@ -503,7 +558,7 @@ impl War {
         self.rounds[k] = Round { on: true, p, v: v + (d + e * spread).norm() * 1040.0, age: 0.0, mine, bright: k % 3 == 0 };
         self.nextround = (k + 1) % ROUNDS;
     }
-    fn bullets(&mut self, dt: f32, land: &Land) {
+    fn bullets(&mut self, dt: f32, land: &Land, town: &Town) {
         for k in 0..ROUNDS {
             let mut r = self.rounds[k];
             if !r.on {
@@ -526,7 +581,7 @@ impl War {
                 }
                 for j in 0..SITES {
                     let t = &self.sites[j];
-                    if t.on && near(t.p + UP * 5.0, t.v, if t.kind == crate::props::SHIP { 24.0 } else { 11.0 }) {
+                    if t.on && near(if t.flies() { t.p } else { t.p + UP * 5.0 }, t.v, if t.kind == props::SHIP { 24.0 } else { 11.0 }) {
                         hit = 100 + j as i32;
                     }
                 }
@@ -536,11 +591,12 @@ impl War {
             r.p = r.p + step;
             r.v.y -= G * dt;
             let floor = max(height(land, r.p.x, r.p.z), 0.0);
-            if hit != NOBODY || r.p.y < floor {
+            let wall = hit == NOBODY && town.hits(r.p, 0.0);
+            if hit != NOBODY || wall || r.p.y < floor {
                 r.on = false;
-                let p = if hit != NOBODY { r.p } else { v3(r.p.x, floor + 0.5, r.p.z) };
+                let p = if wall { r.p - step * 0.6 } else if hit != NOBODY { r.p } else { v3(r.p.x, floor + 0.5, r.p.z) };
                 let (a, b) = (self.rnd(), self.any());
-                self.bit(Bit { p, v: b * 6.0 + UP * 3.0, age: 0.0, life: 0.5 + 0.5 * a, s0: 0.5, s1: 3.0, kind: puff::SMOKE, color: if hit != NOBODY { v3(0.3, 0.3, 0.3) } else if floor <= 0.0 { v3(0.8, 0.85, 0.9) } else { v3(0.30, 0.25, 0.19) }, alpha: 0.6, seed: a, heat: 0.0, spin: a * 6.0, drag: 2.0, sink: 0.0 });
+                self.bit(Bit { p, v: b * 6.0 + UP * 3.0, age: 0.0, life: 0.5 + 0.5 * a, s0: 0.5, s1: 3.0, kind: puff::SMOKE, color: if hit != NOBODY { v3(0.3, 0.3, 0.3) } else if wall { v3(0.42, 0.40, 0.37) } else if floor <= 0.0 { v3(0.8, 0.85, 0.9) } else { v3(0.30, 0.25, 0.19) }, alpha: 0.6, seed: a, heat: 0.0, spin: a * 6.0, drag: 2.0, sink: 0.0 });
                 if hit != NOBODY {
                     self.bit(Bit { p, v: b * 30.0, age: 0.0, life: 0.18, s0: 1.2, s1: 0.4, kind: puff::GLOW, color: v3(30.0, 18.0, 8.0), alpha: 1.0, seed: 0.0, heat: 1.0, spin: 0.0, drag: 1.0, sink: 0.0 });
                     if r.mine {
@@ -560,9 +616,9 @@ impl War {
     pub fn spawn(&mut self, k: usize, p: V3, heading: f32, side: u32, kind: u32, ace: f32, home: V3, goal: bool) {
         let b = M34::yaw(-heading, ZERO);
         let seed = 77 + k as u32 * 31;
-        self.jets[k] = Jet { on: true, p, v: -b.z * 230.0, b, was: M34 { t: p, ..b }, hp: if ace > 0.5 { 180.0 } else { 100.0 }, side, kind, ace, mode: 0, clock: 0.0, target: NOBODY, home, roll: 0.0, load: 1.0, burn: 0.0, reload: 6.0 + k as f32 * 1.7, flares: 3 + (ace * 4.0) as u32, threat: 0.0, dying: 0.0, trail: [-1, -1], seed, gun: 0.0, goal, drawn_p: p, drawn_b: b };
+        self.jets[k] = Jet { on: true, p, v: -b.z * 230.0, b, was: M34 { t: p, ..b }, hp: if ace > 0.5 { 180.0 } else { 100.0 }, side, kind, ace, mode: 0, clock: 0.0, target: NOBODY, home, roll: 0.0, load: 1.0, burn: 0.0, reload: 6.0 + k as f32 * 1.7, flares: 3 + (ace * 4.0) as u32, threat: 0.0, dying: 0.0, trail: [-1, -1], seed, gun: 0.0, goal, low: 420.0, drawn_p: p, drawn_b: b };
     }
-    fn pilots(&mut self, dt: f32, land: &Land) {
+    fn pilots(&mut self, dt: f32, land: &Land, town: &Town) {
         for k in 0..JETS {
             let mut j = self.jets[k];
             if !j.on {
@@ -672,12 +728,19 @@ impl War {
             let (jp, jv) = (j.p, j.v);
             let ahead = |s: f32| {
                 let q = jp + jv * s;
-                q.y - max(height(land, q.x, q.z), 0.0)
+                q.y - max(max(height(land, q.x, q.z), 0.0), town.below(q))
             };
             let low = min(ahead(0.0), min(ahead(1.6), min(ahead(3.2), ahead(5.0) + 80.0)));
-            if low < 420.0 {
-                want = mix3(want, v3(nose.x, 0.0, nose.z).norm() + UP * 0.9, smooth(420.0, 190.0, low)).norm();
+            if low < j.low {
+                want = mix3(want, v3(nose.x, 0.0, nose.z).norm() + UP * 0.9, smooth(j.low, j.low * 0.45, low)).norm();
                 pull = max(pull, 7.5);
+            }
+            // And the houses before that.
+            if j.p.y < town::ROOF && town.meets(j.p, j.v, j.b.y * (j.load * G) - UP * G, 2.6, 13.0) < 1e8 {
+                let (out, _) = town.way_out(j.p, j.v, j.b.y, 62.0, max(height(land, j.p.x, j.p.z), 0.0), j.b.y, 0.0);
+                want = (nose * 0.30 + out).norm();
+                pull = 9.0;
+                fast = 230.0;
             }
             if j.p.y > 7600.0 {
                 want.y = min(want.y, -0.1);
@@ -728,7 +791,11 @@ impl War {
                 let (a, b) = (self.rnd(), self.both());
                 self.bit(Bit { p: j.p + j.b.z * 6.0, v: j.v * 0.3, age: 0.0, life: 1.8, s0: 0.8, s1: 5.0, kind: puff::SMOKE, color: v3(0.10, 0.10, 0.10), alpha: 0.6, seed: a, heat: 0.0, spin: b * 3.0, drag: 1.2, sink: -1.0 });
             }
-            if low < 2.0 && ahead(0.0) < 2.0 {
+            if j.p.y < max(height(land, j.p.x, j.p.z), 0.0) + 2.0 || town.hits(j.p, 3.0) {
+                if town.hits(j.p, 3.0) {
+                    let p = j.p;
+                    self.strike(p, 2.2);
+                }
                 j.hp = 0.0;
                 self.jets[k] = j;
                 self.harm(k as i32, 1.0, false);
@@ -747,7 +814,20 @@ impl War {
     }
 
     // ------------------------------------------------------------ on the ground
-    fn posts(&mut self, dt: f32) {
+    fn posts(&mut self, dt: f32, land: &Land, town: &Town) {
+        // What was hit in the city burns for a while.
+        for k in 0..self.scars.len() {
+            let (p, size, age) = self.scars[k];
+            if size <= 0.0 {
+                continue;
+            }
+            self.scars[k].2 += dt;
+            if age < 45.0 && self.rnd() < dt * 7.0 {
+                let (a, b, c) = (self.rnd(), self.both(), self.any());
+                let fire = a > 0.62 && age < 25.0;
+                self.bit(Bit { p: p + c * (size * 0.35), v: v3(3.0 + b, 6.0 + 5.0 * a, 1.0), age: 0.0, life: if fire { 1.2 } else { 7.0 }, s0: size * 0.30, s1: if fire { size * 0.45 } else { size * 1.7 }, kind: if fire { puff::FIRE } else { puff::SMOKE }, color: v3(0.05, 0.047, 0.045), alpha: 0.75, seed: a, heat: 1.0, spin: b * 3.0, drag: 0.15, sink: -0.6 });
+            }
+        }
         for k in 0..SITES {
             let mut s = self.sites[k];
             if s.down > 0.0 {
@@ -755,24 +835,30 @@ impl War {
                 // What burned goes on smoking.
                 if s.down < 60.0 && self.rnd() < dt * 9.0 {
                     let (a, b, c) = (self.rnd(), self.both(), self.any());
-                    let big = if s.kind == crate::props::SHIP { 1.8 } else { 1.0 };
+                    let big = if s.kind == props::SHIP { 1.8 } else { 1.0 };
                     let fire = a > 0.6;
                     self.bit(Bit { p: s.p + v3(c.x * 8.0 * big, 4.0, c.z * 8.0 * big), v: v3(3.0 + b, 9.0 + 5.0 * a, 1.0), age: 0.0, life: if fire { 1.6 } else { 9.0 }, s0: 4.0 * big, s1: if fire { 6.0 * big } else { 24.0 * big }, kind: if fire { puff::FIRE } else { puff::SMOKE }, color: v3(0.045, 0.042, 0.04), alpha: 0.85, seed: a, heat: 1.0, spin: b * 3.0, drag: 0.15, sink: -0.6 });
                 }
             }
             if s.on {
-                s.p = s.p + s.v * dt;
+                self.travel(&mut s, dt, land);
+                if !s.on {
+                    self.sites[k] = s;
+                    continue;
+                }
                 s.reload -= dt;
                 let d = self.me - s.p;
                 let far = d.len();
-                let armed = s.kind == crate::props::LAUNCHER || s.kind == crate::props::SHIP;
+                let heli = s.kind == props::HELI;
+                let armed = s.kind == props::LAUNCHER || s.kind == props::SHIP || heli;
                 if armed && self.me_on {
                     s.aim = s.aim + clamp(turn(s.aim, atan2(d.x, -d.z)), -1.2 * dt, 1.2 * dt);
-                    if far < 5200.0 && d.y > 120.0 && s.reload < 0.0 && self.room() {
-                        s.reload = (27.0 - 14.0 * self.hard) + 7.0 * self.rnd();
+                    // Whoever stays behind houses is not seen.
+                    if (if heli { far < 3400.0 && far > 600.0 } else { far < 5200.0 && d.y > 120.0 }) && s.reload < 0.0 && self.room() && town.clear(s.p + UP * 5.0, self.me) {
+                        s.reload = ((27.0 - 14.0 * self.hard) + 7.0 * self.rnd()) * if heli { 2.2 } else if s.ends[0].x != 0.0 { 1.4 } else { 1.0 };
                         let dir = (d.norm() + UP * 0.35).norm();
                         let b = M34::facing(dir, UP);
-                        let p = s.p + UP * if s.kind == crate::props::SHIP { 16.0 } else { 5.0 };
+                        let p = s.p + UP * if s.kind == props::SHIP { 16.0 } else if heli { -2.0 } else { 5.0 };
                         self.launch(100 + k as i32, p, &b, dir * 60.0, PLAYER, 1);
                     }
                 }
@@ -781,14 +867,62 @@ impl War {
         }
     }
 
+    /// Moves something that is not an aircraft of its own will.
+    fn travel(&mut self, s: &mut Site, dt: f32, land: &Land) {
+        if s.kind == props::CRUISE {
+            // Low over the bay, up the river between the bridges' gates, and then to the tower.
+            let to = if s.p.x < town::TOWER.x - 520.0 {
+                let x = s.p.x + 380.0;
+                v3(x, if x < -3600.0 { 38.0 } else { 62.0 }, town::stream(max(x, -4300.0)).0 + s.aim)
+            } else {
+                town::TOWER + UP * 150.0
+            };
+            let d = (to - s.p).norm();
+            let speed = s.v.len();
+            s.v = mix3(s.v.norm(), d, min(dt * 1.9, 1.0)).norm() * speed;
+            s.p = s.p + s.v * dt;
+            s.yaw = atan2(s.v.x, -s.v.z);
+            let r = town::TOWER - s.p;
+            if r.x * r.x + r.z * r.z < 26.0 * 26.0 {
+                s.on = false;
+                self.through += 1;
+                let p = s.p;
+                self.boom(p, ZERO, 3.2, false);
+                self.strike(p, 3.4);
+                self.tell(event::TOWER, p, 3.0);
+            }
+            return;
+        }
+        let way = s.ends[1] - s.ends[0];
+        let long = way.len();
+        if long < 1.0 {
+            s.p = s.p + s.v * dt;
+            return;
+        }
+        // To and fro. It slows down to turn round.
+        let d = way * (1.0 / long);
+        let at = (s.p - s.ends[0]).dot(d);
+        let top = if s.kind == props::HELI { 31.0 } else { 9.0 };
+        let on = s.v.dot(d);
+        let to = if at > long { -top } else if at < 0.0 { top } else if on >= 0.0 { top } else { -top };
+        let next = toward(on, to, dt * top * 0.35);
+        s.v = d * if abs(next) < 0.01 { 0.02 * to } else { next };
+        s.p = s.p + s.v * dt;
+        if s.kind != props::HELI {
+            s.p.y = max(height(land, s.p.x, s.p.z), 0.0);
+        }
+        let want = atan2(s.v.x, -s.v.z);
+        s.yaw += clamp(turn(s.yaw, want), -1.3 * dt, 1.3 * dt);
+    }
+
     // ------------------------------------------------------------ everything
-    pub fn step(&mut self, dt: f32, land: &Land) {
+    pub fn step(&mut self, dt: f32, land: &Land, town: &Town) {
         self.time += dt;
         self.me_flare = max(self.me_flare - dt, 0.0);
-        self.pilots(dt, land);
-        self.missiles(dt, land);
-        self.bullets(dt, land);
-        self.posts(dt);
+        self.pilots(dt, land, town);
+        self.missiles(dt, land, town);
+        self.bullets(dt, land, town);
+        self.posts(dt, land, town);
         for f in self.flash.iter_mut() {
             f.2 = max(f.2 - dt * 3.2, 0.0);
         }
