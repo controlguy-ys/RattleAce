@@ -57,7 +57,7 @@ export function makeHud(canvas) {
       if (t.now) {
         // The seeker's diamond closes in until it has the target.
         const k = r[22], e = s * (1 + (1 - k) * 2.6); if (k > .02 && !fast) { const a = r[21] > 0 ? 0 : (1 - k) * 2.2; c.save(); c.translate(p.x, p.y); c.rotate(Math.PI / 4 + a); c.strokeStyle = r[21] > 0 ? R : A; c.lineWidth = 2.2 * S; c.strokeRect(-e * .92, -e * .92, e * 1.84, e * 1.84); c.restore(); if (r[21] > 0) text('LOCK', p.x, p.y + s + 32 * S, 16, on ? R : '#ff9a8e', 'center', 700); }
-        text((t.dist / 1000).toFixed(t.dist < 10000 ? 2 : 1), p.x + s + 6 * S, p.y + 5 * S, 16, color); text(KINDS[t.kind] ?? 'MNT-41', p.x, p.y + s + 16 * S, 13, color, 'center'); c.fillStyle = 'rgba(0,0,0,.45)'; c.fillRect(p.x - s, p.y - s - 21 * S * +(t.goal || t.ace) - 6 * S, s * 2, 3 * S); c.fillStyle = color; c.fillRect(p.x - s, p.y - s - 21 * S * +(t.goal || t.ace) - 6 * S, s * 2 * t.hp, 3 * S);
+        text((t.dist / 1000).toFixed(t.dist < 10000 ? 2 : 1), p.x + s + 6 * S, p.y + 5 * S, 16, color); text(r[960] > 0 ? '건물에 가림' : KINDS[t.kind] ?? 'MNT-41', p.x, p.y + s + 16 * S, 13, r[960] > 0 ? A : color, 'center'); c.fillStyle = 'rgba(0,0,0,.45)'; c.fillRect(p.x - s, p.y - s - 21 * S * +(t.goal || t.ace) - 6 * S, s * 2, 3 * S); c.fillStyle = color; c.fillRect(p.x - s, p.y - s - 21 * S * +(t.goal || t.ace) - 6 * S, s * 2 * t.hp, 3 * S);
       } else if (t.multi) { c.save(); c.translate(p.x, p.y); c.rotate(Math.PI / 4); c.strokeStyle = R; c.strokeRect(-s, -s, s * 2, s * 2); c.restore(); } else if (t.dist < 6000) text((t.dist / 1000).toFixed(1), p.x + s + 4 * S, p.y + 5 * S, 12, color);
       c.globalAlpha = 1;
     }
@@ -65,8 +65,13 @@ export function makeHud(canvas) {
     if (chosen && !chosen.inside && !fast) { const a = Math.atan2(-chosen.p.sy, chosen.p.sx), R0 = Math.min(W, H) * .30, x = (pit ? W / 2 : W / 2) + Math.cos(a) * R0, y = H / 2 + Math.sin(a) * R0; c.save(); c.translate(x, y); c.rotate(a); line([[14 * S, 0], [-6 * S, 9 * S], [-1 * S, 0], [-6 * S, -9 * S]], WHT, 2, true); c.restore(); text((chosen.t.dist / 1000).toFixed(1), x - Math.cos(a) * 24 * S, y - Math.sin(a) * 24 * S + 5 * S, 14, WHT, 'center'); }
     // Where the mouse holds the stick.
     if (opt.stick && !fast) { const m = Math.min(W, H) * .36, x = W / 2 + opt.stick[0] * m, y = H / 2 + opt.stick[1] * m; c.strokeStyle = WHT; c.lineWidth = 1.5 * S; c.globalAlpha = .75; c.beginPath(); c.arc(x, y, 5 * S, 0, 7); c.stroke(); c.globalAlpha = 1; }
+    if (r[117] >= 0) guard(r, opt, compact, on);
     if (fast) seeker(r, q, on, opt); else { warnings(r, q, on, X, Y); corner(r, q, compact, on, opt); }
     drawFlashes(dt); c.shadowBlur = 0; return q;
+  }
+  // How much is left of what the player guards.
+  function guard(r, opt, compact, on) {
+    const w = 26 * S, x = (compact && opt.touch ? 150 : compact ? 34 : 34) * S, y = (compact && opt.touch ? 26 : 34) * S, low = r[117] <= 1; text('중앙 타워', x, y, 15, low && on ? R : G); for (let k = 0; k < r[118]; k++) { c.fillStyle = k < r[117] ? low ? R : G : 'rgba(141,255,176,.22)'; c.fillRect(x + k * (w + 4 * S), y + 7 * S, w, 6 * S); }
   }
   function seeker(r, q, on, opt) {
     const s = 44 * S, x = W / 2, y = H / 2; for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) line([[x + a * s * 2.1, y + b * s * 1.3], [x + a * s * 2.1, y + b * s * 2.1], [x + a * s * 1.3, y + b * s * 2.1]], WHT, 1.6);
