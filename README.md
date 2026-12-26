@@ -2,7 +2,7 @@
 
 [Rattle](https://github.com/anthropics/rattle)로 만든 레이트레이싱 전투기 액션 게임. 비행역학, 전투, 모델, 지형, 모든 광선이 Rattle이고, 페이지(JS)는 화면·입력·소리·GPU 연결만 맡는다.
 
-**[바로 하기](https://claude.ai/artifact/2EkkQUsHzdCAKbBVdctQfR)** (WebGPU를 지원하는 브라우저 필요)
+**[바로 하기](https://controlguy-ys.github.io/RattleAce/)** (WebGPU를 지원하는 브라우저 필요)
 
 | | |
 |---|---|
@@ -62,7 +62,9 @@ bash run.sh land.sh && node tools/land.mjs   # 지형 (한 번)
 bash build.sh                                # 나머지
 ```
 
-`--unproved` 빌드이므로 Rattle의 안전성 증명은 적용되지 않는다. 배포한 뒤 파일을 바꿀 때는 `web/v4` 폴더 번호를 올린다.
+`--unproved` 빌드이므로 Rattle의 안전성 증명은 적용되지 않는다.
+
+웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v4` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
 
 ## 시험
 
