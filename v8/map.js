@@ -24,5 +24,5 @@ export function makeMap({ memory, at, report, found, go, closed }) {
   }
   c.addEventListener('click', e => { const r = c.getBoundingClientRect(), x = (e.clientX - r.x) / r.width * N, y = (e.clientY - r.y) / r.height * N; let best = 26 * N / r.width; chosen = -1; for (let k = 0; k < PLACES.length; k++) { const [a, b] = spot(k), d = Math.hypot(a - x, b - y); if (d < best) { best = d; chosen = k; } } draw(); });
   $('map-go').onclick = () => { const k = chosen; box.close(); go(k); }; box.querySelector('[data-close]').onclick = () => box.close(); box.addEventListener('close', closed);
-  return { open() { if (!land) paint(); chosen = -1; box.showModal(); draw(); } };
+  return { open() { if (!land) paint(); chosen = -1; box.showModal(); draw(); }, step(n) { const l = [...found()].sort((a, b) => a - b); if (!l.length) return; const i = l.indexOf(chosen); chosen = l[i < 0 ? (n > 0 ? 0 : l.length - 1) : (i + n + l.length) % l.length]; draw(); } };
 }
