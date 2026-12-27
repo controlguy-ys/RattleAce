@@ -51,6 +51,8 @@ pub struct Craft {
     pub pedal: f32,
     pub throttle: f32,
     pub loose: f32,
+    /// How far the limits are open for a high-g turn: more load, and a little more angle.
+    pub sharp: f32,
     // Where surfaces are, in radians. Trailing edge down is positive; right, then left.
     pub slat: f32,
     pub flap: [f32; 2],
@@ -238,11 +240,11 @@ impl Craft {
         let up = self.b.y.y;
         let q = self.press;
         // How much load the pilot asks for, and no more than the wings can give without letting go.
-        let most = 9.0;
+        let most = mix(9.0, 13.0, self.sharp);
         let ask = if self.pull >= 0.0 { self.pull * (most - 1.0) } else { self.pull * 3.6 };
         let want = ask + if level { up } else { 0.0 };
         let steady = G / v * (self.load - up);
-        let limit = mix(0.46, 1.25, self.loose);
+        let limit = mix(mix(0.46, 0.54, self.sharp), 1.25, self.loose);
         let mut pitch = G / v * (want - up) + clamp((want - self.load) * 0.075, -0.5, 0.5);
         pitch = min(pitch, steady + (limit - self.alpha) * 3.0);
         pitch = max(pitch, steady + (-0.20 - self.alpha) * 3.0);

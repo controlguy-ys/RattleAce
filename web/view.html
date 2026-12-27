@@ -1,6 +1,6 @@
 <!DOCTYPE html><meta charset="utf-8"><title>view</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@400;600;700&display=swap"><style>body{margin:0;background:#000}canvas{width:100vw;height:100vh;display:block}</style><canvas id="c"></canvas>
 <script type="module">
-import { load } from './v7/core.js'; import { makeCard } from './v7/card.js'; import { paint, displays } from './v7/paint.js';
+import { load } from './v8/core.js'; import { makeCard } from './v8/card.js'; import { paint, displays } from './v8/paint.js';
 const T0 = performance.now(), log = window.log = []; const c = document.getElementById('c');
 try {
   const g = window.g = await load(); log.push('load ' + Math.round(performance.now() - T0)); let t0 = performance.now(); await paint(g); log.push('paint ' + Math.round(performance.now() - t0));

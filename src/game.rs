@@ -12,7 +12,7 @@ use crate::spots;
 use crate::town;
 use crate::war::*;
 
-/// What the page writes: see `I` in web/v7/input.js for the order.
+/// What the page writes: see `I` in web/v8/input.js for the order.
 pub mod key {
     pub const PULL: usize = 0;
     pub const BANK: usize = 1;
@@ -32,6 +32,7 @@ pub mod key {
     pub const FAR: usize = 15;
     pub const ZOOM: usize = 16;
     pub const EASY: usize = 17;
+    pub const LEVEL: usize = 18;
 }
 pub mod view {
     pub const CHASE: u32 = 0;
@@ -48,8 +49,9 @@ pub mod view {
     pub const FRONT: u32 = 11;
     pub const FOE: u32 = 12;
     pub const ORBIT: u32 = 13;
-    /// Those that the player goes through, one after the other.
-    pub const OWN: [u32; 10] = [CHASE, AWAY, PIT, NOSE, FIN, WING, FRONT, FOE, PASS, ORBIT];
+    /// Those that one button goes through, and those behind a longer press of it.
+    pub const MAIN: [u32; 3] = [CHASE, PIT, NOSE];
+    pub const MORE: [u32; 7] = [AWAY, FIN, WING, FRONT, FOE, PASS, ORBIT];
     /// Whether the player chose it, so not that of a missile or of the end.
     pub fn own(v: u32) -> bool {
         v < 4 || v >= 8
@@ -200,6 +202,7 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
     (g.hp, g.alive, g.pace) = (100.0, true, 1.0);
     (g.missiles, g.specials, g.ammo, g.flares) = ([70, 58, 44][hard.min(2) as usize], 16, 1800, [40, 28, 24][hard.min(2) as usize]);
     (g.target, g.follow) = (NOBODY, -1);
+    g.war.mark = NOBODY;
     g.multi = [NOBODY; 4];
     g.trails = [-1, -1];
     g.contrails = [-1, -1];
@@ -522,20 +525,21 @@ pub fn say(w: &mut World, id: u32) {
 }
 
 /// Things that happen once: 1 next target, 2 next camera, 3 gear, 4 weapon, 5 pause, 6 show the flow, 7 drones,
-/// 8 set the camera, 9 end the slow view, 12 go on from half way, 14 take a target by its number.
+/// 8 set the camera, 9 end the slow view, 12 go on from half way, 14 take a target by its number, 16 orders.
 pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
     match what {
         1 => next_target(w, a != 0),
         2 => {
             let g = &mut w.game;
             if view::own(g.view) {
+                let list: &[u32] = if a == 0 { &view::MAIN } else { &view::MORE };
                 let mut at = 0;
-                for k in 0..view::OWN.len() {
-                    if view::OWN[k] == g.base_view {
+                for k in 0..list.len() {
+                    if list[k] == g.base_view {
                         at = k + 1;
                     }
                 }
-                g.base_view = view::OWN[at % view::OWN.len()];
+                g.base_view = list[at % list.len()];
                 g.view = g.base_view;
                 g.pass_t = 0.0;
                 g.reset = true;
@@ -546,7 +550,7 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
                 w.game.me.gear_down = !w.game.me.gear_down;
             }
         }
-        4 => w.game.weapon ^= 1,
+        4 => w.game.weapon = if a > 0 { (a - 1).min(1) as u32 } else { w.game.weapon ^ 1 },
         5 => w.game.paused = a != 0,
         6 => w.game.flow = !w.game.flow,
         7 => {
@@ -582,6 +586,22 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
             g.reset = true;
         }
         12 => return back(w) as i32,
+        16 => {
+            // Orders to the wingmen. The answer: 0 there are none on this flight, 1 none is left, or what was said.
+            let g = &mut w.game;
+            if !(g.mission >= 1 && g.mission <= 4 || g.mission == 10) {
+                return 0;
+            }
+            if !g.war.jets[JETS - 1].on && !g.war.jets[JETS - 2].on {
+                return 1;
+            }
+            if a == 4 {
+                g.war.heavy = !g.war.heavy;
+                return if g.war.heavy { 5 } else { 6 };
+            }
+            g.war.order = a.clamp(1, 3) as u32;
+            return 1 + a.clamp(1, 3);
+        }
         15 => {
             // To one of the places, or on the deck of the carrier.
             let k = a as usize;
@@ -1097,7 +1117,10 @@ pub fn step(w: &mut World, real: f32) {
         c.pedal = i[key::PEDAL];
         c.throttle = clamp(c.throttle + i[key::POWER] * dt * 0.75, 0.0, 1.0);
         c.brake_on = i[key::BRAKE] > 0.5;
-        c.loose = ease(c.loose, if i[key::LOOSE] > 0.5 { 1.0 } else { 0.0 }, 5.0, dt);
+        // Power and brake at once make a high-g turn. Where it gets too slow for one, the nose comes round alone.
+        let tight = if i[key::LOOSE] > 0.5 && !c.ground { 1.0 } else { 0.0 };
+        c.sharp = ease(c.sharp, tight, 6.0, dt);
+        c.loose = ease(c.loose, tight * smooth(180.0, 140.0, c.speed), 5.0, dt);
         if g.view == view::TITLE {
             c.throttle = 0.62;
             let t = g.title;
@@ -1106,6 +1129,19 @@ pub fn step(w: &mut World, real: f32) {
             let ahead = c.p + c.v * 7.0;
             let low = min(c.p.y, ahead.y) - max(height(&w.land, ahead.x, ahead.z), height(&w.land, c.p.x, c.p.z));
             c.pull += clamp((1300.0 - low) * 0.0012, -0.05, 0.4);
+        } else if i[key::LEVEL] > 0.5 && !c.ground {
+            // Back to level flight, from wherever it is. Straight up or down it first comes over.
+            let bank = atan2(-c.b.x.y, c.b.y.y);
+            let climb = asin(clamp(c.v.y / max(c.speed, 1.0), -1.0, 1.0));
+            let up = cos(bank);
+            (c.bank, c.pull) = if abs(c.b.z.y) > 0.92 {
+                (0.0, 0.6)
+            } else if up > 0.10 {
+                (clamp(-bank * 0.85, -0.85, 0.85), clamp((1.0 / max(up, 0.21) - up) / 8.0 - climb * 1.4, -0.6, 0.8))
+            } else {
+                (clamp(-bank * 0.85, -0.85, 0.85), 0.0)
+            };
+            c.pedal = 0.0;
         } else if i[key::EASY] > 0.5 && !c.ground {
             // The stick says how far to bank instead of how fast to roll. The turn holds its height, and wings
             // come level when the stick is let go. A loop, or a nose far up or down, is left alone.
@@ -1136,7 +1172,7 @@ pub fn step(w: &mut World, real: f32) {
         // The last moment in which it can still miss the ground, a house or a wall of rock: then the computer takes the
         // best way out. As long as there is another one, it lets the pilot have his way.
         // Down in the gorge there is no way out but the one ahead, so there it only keeps off the walls.
-        if help && g.mission != 6 && g.view != view::TITLE && g.alive && !c.ground && !c.gear_down && c.loose < 0.5 {
+        if help && g.mission != 6 && g.view != view::TITLE && g.alive && !c.ground && !c.gear_down {
             let bank = atan2(-c.b.x.y, c.b.y.y);
             let land = &w.land;
             let over = |p: V3| p.y - under(land, p);
@@ -1194,6 +1230,8 @@ pub fn step(w: &mut World, real: f32) {
                 c.bank = clamp(off * 1.7, -1.0, 1.0);
                 c.pull = g.force * mix(0.08, 1.0, smooth(1.0, 0.45, abs(off)));
                 c.pedal = 0.0;
+                // Out of the way comes before turning on the spot.
+                c.loose = 0.0;
             }
         } else {
             g.saving = 0.0;
@@ -1334,6 +1372,7 @@ pub fn step(w: &mut World, real: f32) {
     let g = &mut w.game;
     g.hp = clamp(100.0 - g.war.hurt, 0.0, 100.0);
     (g.war.me, g.war.me_v, g.war.me_b) = (g.me.p, g.me.v, g.me.b);
+    g.war.mark = g.target;
     if g.view != view::TITLE {
         weapons(w, dt);
     }

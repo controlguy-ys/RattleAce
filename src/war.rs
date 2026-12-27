@@ -226,6 +226,11 @@ pub struct War {
     pub nextscar: usize,
     /// How many of them came through to the tower.
     pub through: u32,
+    /// What the wingmen are told: 0 as they like, 1 the target of the player, 2 to cover him, 3 each another enemy.
+    pub order: u32,
+    /// Whether they may use their long missiles, and what the player aims at.
+    pub heavy: bool,
+    pub mark: i32,
 }
 
 impl War {
@@ -650,13 +655,30 @@ impl War {
                 // Some go for the wingmen, so that not all are upon the player.
                 t = if k % 4 == 3 && self.jets[JETS - 1].on { JETS as i32 - 1 } else { PLAYER };
             } else {
-                let mut best = 9000.0;
+                // Under cover, those near the player count. When they spread out, each leaves the other his own.
+                let from = if self.order == 2 { self.me } else { j.p };
+                let mate = &self.jets[if k == JETS - 1 { JETS - 2 } else { JETS - 1 }];
+                let taken = if self.order == 3 && mate.on && k != JETS - 1 { mate.target } else { NOBODY };
+                let mut best = [9000.0f32, 15_000.0, 3500.0, 15_000.0][self.order.min(3) as usize];
+                let mut second = NOBODY;
                 for (n, e) in self.jets.iter().enumerate() {
-                    let d = (e.p - j.p).len();
+                    let d = (e.p - from).len();
                     if e.on && e.side == 1 && d < best {
-                        (best, t) = (d, n as i32);
+                        if n as i32 == taken {
+                            second = taken;
+                        } else {
+                            (best, t) = (d, n as i32);
+                        }
                     }
                 }
+                if t == NOBODY {
+                    t = second;
+                }
+                let deep = self.mark >= 100 && self.sites[(self.mark - 100) as usize].kind == props::CORE;
+                if self.order == 1 && !deep && self.about(self.mark).2 {
+                    t = self.mark;
+                }
+                j.target = t;
             }
             let (tp, tv, there) = self.about(t);
             let to = tp - j.p;
@@ -665,7 +687,8 @@ impl War {
             let mut pull = 3.0;
             let mut fast = 235.0;
             let skill = 0.45 + 0.30 * self.hard + 0.35 * j.ace;
-            if j.side == 0 && (t == NOBODY || !there || far > 6500.0) {
+            let leash = if self.order == 1 || self.order == 3 { 15_000.0 } else { 6500.0 };
+            if j.side == 0 && (t == NOBODY || !there || far > leash) {
                 // Holds its place beside the player.
                 let s = if k == JETS - 1 { 1.0 } else { -1.0 };
                 let slot = self.me + self.me_b.x * (46.0 * s) + self.me_b.z * 38.0 + UP * 4.0;
@@ -698,10 +721,12 @@ impl War {
                     }
                 }
                 j.reload -= dt;
-                if ahead > 0.90 && far > 650.0 && far < 3600.0 && j.reload < 0.0 && (t != PLAYER || self.room()) && town.clear(j.p, tp) {
-                    j.reload = ((13.0 - 5.0 * skill) + 6.0 * self.rnd()) * if j.side == 0 { 2.4 } else { 1.0 };
+                let long = j.side == 0 && self.heavy && t < 100;
+                let reach = if long { 6000.0 } else { 3600.0 };
+                if ahead > 0.90 && far > 650.0 && far < reach && j.reload < 0.0 && (t != PLAYER || self.room()) && town.clear(j.p, tp) {
+                    j.reload = ((13.0 - 5.0 * skill) + 6.0 * self.rnd()) * if long { 1.5 } else if j.side == 0 { 2.4 } else { 1.0 };
                     let (p, b, v) = (j.p - j.b.y * 0.9, j.b, j.v);
-                    self.launch(k as i32, p, &b, v, t, 0);
+                    self.launch(k as i32, p, &b, v, t, long as u32);
                 }
                 j.gun -= dt;
                 if ahead > 0.996 && far < 950.0 && j.gun < 0.0 && town.clear(j.p, tp) {
