@@ -12,6 +12,10 @@ const LOOKS = [
   { top: '#87958f', low: '#a7b4b8', mid: '#93a19e', dark: '#566a5c', nose: '#5d6d62', accent: '#a8281e', how: 'soft' }, { top: '#8d959a', low: '#b3bbbe', mid: '#979fa4', dark: '#7f878c', nose: '#474d52', accent: '#a8281e', how: 'plain' },
   { top: '#4a5c6c', low: '#a3bccb', mid: '#5c7082', dark: '#37475699', nose: '#d5d9d9', accent: '#c23a24', how: 'soft' }, { top: '#92a3af', low: '#c2ced5', mid: '#a3b3be', dark: '#50667a', nose: '#aab6be', accent: '#1f4f86', how: 'pixel' },
   { top: '#59697a', low: '#8fa0ae', mid: '#7d8c99', dark: '#33424f', nose: '#a3adb4', accent: '#c9a227', how: 'splinter' },
+  { top: '#6f7a58', low: '#a9b9c2', mid: '#7d8768', dark: '#4a4434', nose: '#4e5a48', accent: '#c23a24', how: 'soft' }, { top: '#a08a62', low: '#b7c3c9', mid: '#a5946f', dark: '#5d6b45', nose: '#7d8478', accent: '#d8a21e', how: 'soft' },
+  { top: '#3a4048', low: '#7f8b94', mid: '#4a525b', dark: '#262b31', nose: '#dfe2e2', fin: '#2a2f36', accent: '#e0523a', how: 'plain' }, { top: '#76848f', low: '#a4b1b9', mid: '#85929b', dark: '#46535f', nose: '#5d6972', accent: '#c9a227', how: 'pixel' },
+  { top: '#4f7482', low: '#a6c4cc', mid: '#5f8591', dark: '#2f4a56', nose: '#e3e6e4', accent: '#c23a24', how: 'splinter' }, { top: '#5d666c', low: '#6f787e', mid: '#646d73', dark: '#83909a', nose: '#737c82', accent: '#7fa8c4', how: 'edges' },
+  { top: '#4c6170', low: '#7f95a1', mid: '#587080', dark: '#33454f', nose: '#8e9a9f', accent: '#e8e4d2', how: 'soft' },
 ];
 export const fit = T => Math.min(1, 7.4 / (T.tx + .1), 9.85 / Math.max(-T.nose, T.tail, T.ft, T.pz + .9));
 function skin(type, foe, T) {
@@ -90,10 +94,15 @@ function pit() {
   const a = c.getImageData(0, 0, N, N).data, b = l.getImageData(0, 0, N, N).data; for (let i = 3; i < a.length; i += 4) a[i] = 255 - b[i - 3]; return a;
 }
 
-const done = new Map();
+const done = new Map(), little = new Map();
+// The same picture half as wide and high, for friends who fly other types.
+function halve(p) {
+  const q = new Uint8Array(W * H); for (let y = 0, o = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { const a = (y * W + x) * 4, b = a + W * 4; for (let i = 0; i < 4; i++) q[o++] = p[a + i] + p[a + 4 + i] + p[b + i] + p[b + 4 + i] + 2 >> 2; } return q;
+}
 // Paints the aircraft in the places that `which` names, one bit for each. Gives the stretches of memory that changed.
 export function dress(g, which = 7) {
-  const kinds = new Uint32Array(g.memory.buffer, g.at(37), 3), m = new Uint8Array(g.memory.buffer), f = new Float32Array(g.memory.buffer, g.at(33), 4), out = [[g.call('span', 33), 16]];
+  const most = g.span(46), kinds = new Uint32Array(g.memory.buffer, g.at(37), most), m = new Uint8Array(g.memory.buffer), f = new Float32Array(g.memory.buffer, g.at(33), 12), out = [[g.call('span', 33), 48]];
+  for (let k = 3; k < most; k++) if (which >> k & 1 && kinds[k] < 90) { const foe = k <= g.span(49), n = kinds[k], key = n + (foe ? '-' : '+'), T = g.type(n), at = g.span(47) + (k - 3) * W * H; if (!little.has(key)) { little.set(key, halve(done.get(key) ?? skin(n, foe, T))); if (little.size > 9) little.delete(little.keys().next().value); } m.set(little.get(key), g.base + at); f[k] = fit(T); out.push([at, W * H]); }
   for (let k = 0; k < 3; k++) if (which >> k & 1) { const T = g.type(kinds[k]), key = kinds[k] + (k ? '-' : '+'); let p = done.get(key); if (!p) { p = skin(kinds[k], k > 0, T); done.set(key, p); if (done.size > 4) done.delete(done.keys().next().value); } m.set(p, g.at(6) + k * W * H * 4); f[k] = fit(T); out.push([g.call('span', 6) + k * W * H * 4, W * H * 4]); }
   return out;
 }

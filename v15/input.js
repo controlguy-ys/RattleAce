@@ -1,5 +1,5 @@
 // Keys, mouse, gamepads and touch, all turned into the few numbers that Rattle reads (see `key` in src/game.rs).
-// Keys and buttons are where Ace Combat 8 has them. Only its left Ctrl is Z here, since Ctrl+W closes the page.
+// Keys and buttons are where players of flight action games expect them. Only its left Ctrl is Z here, since Ctrl+W closes the page.
 export const I = { PULL: 0, BANK: 1, PEDAL: 2, POWER: 3, FIRE: 4, GUN: 5, FLARE: 6, BRAKE: 7, LOOK_X: 8, LOOK_Y: 9, LOOSE: 10, WATCH: 11, HELP: 12, SHOTCAM: 13, LOOKING: 14, FAR: 15, ZOOM: 16, EASY: 17, LEVEL: 18, BLUR: 19 };
 const CRUISE = .60; // Where the lever goes when nobody asks for more or less.
 export function makeInput({ input, report, set, command, order, pause, playing, root, touch, chart }) {

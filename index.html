@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>RATTLER</title>
-<meta name="claude:search" content="A ray-traced jet fighter action game in the browser. The player picks one of ten fighters, from the F-14 to the Su-57, and an island by its number, flies missions, courses or free flight in clear skies, rain or a storm, dogfights enemy aces, strikes ships and bases, and can ride along with missiles. The cockpit, control surfaces, clouds, sea and mountains are all simulated and rendered by path-following kernels on WebGPU. Korean interface. Also: flight combat game, air combat, 전투기 게임, 비행 슈팅.">
+<meta name="claude:search" content="A ray-traced jet fighter action game in the browser. The player picks one of seventeen made-up fighters, most of them of eastern build, and an island by its number, flies missions, courses or free flight in clear skies, rain or a storm, dogfights enemy aces, strikes ships and bases, and can ride along with missiles. The cockpit, control surfaces, clouds, sea and mountains are all simulated and rendered by path-following kernels on WebGPU. Korean interface. Also: flight combat game, air combat, 전투기 게임, 비행 슈팅.">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=Saira+Condensed:wght@400;600;700;800&display=swap">
-<link rel="stylesheet" href="v14/style.css">
+<link rel="stylesheet" href="v15/style.css">
 </head>
 <body>
 <main id="root">
@@ -22,7 +22,7 @@
     <div id="rudder" role="slider" aria-label="러더"><svg viewBox="0 0 20 24"><path d="M14 4 6 12l8 8"/></svg><i>러더</i><svg viewBox="0 0 20 24"><path d="m6 4 8 8-8 8"/></svg></div>
     <button data-k="fire"><span>미사일</span></button><button data-k="gun"><span>기총</span></button><button data-k="flare"><span>플레어</span></button><button data-k="1"><span>표적</span></button><button data-k="4"><span>무장</span></button>
     <div id="bar">
-      <button data-k="pause" aria-label="일시정지"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button><button data-k="views" aria-label="시점"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></button><button data-k="3" aria-label="착륙장치"><svg viewBox="0 0 24 24"><path d="M12 3v10M7 6l5 4M8 3h8"/><circle cx="12" cy="17" r="4"/></svg></button><button data-k="map" aria-label="지도"><svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/></svg></button><button data-k="eye" id="eye"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/><path class="off" d="M4 20 20 4"/></svg></button>
+      <button data-k="pause" aria-label="일시정지"><svg viewBox="0 0 24 24"><path d="M8 5v15M16 5v15"/></svg></button><button data-k="views" aria-label="시점"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></button><button data-k="3" aria-label="착륙장치"><svg viewBox="0 0 24 24"><path d="M12 3v10M7 6l5 4M8 3h8"/><circle cx="12" cy="17" r="4"/></svg></button><button data-k="map" aria-label="지도"><svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v15l-6 2-6-2-6 2zM9 4v15M15 6v15"/></svg></button><button data-k="eye" id="eye"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/><path class="off" d="M4 20 20 4"/></svg></button>
     </div>
     <div id="views" hidden></div>
   </div>
@@ -63,6 +63,6 @@
   <div id="load"><h1>RATTLER</h1><div class="bar"><i></i></div><p id="load-text">불러오는 중</p></div>
   <output id="stats" hidden></output>
 </main>
-<script type="module" src="v14/main.js"></script>
+<script type="module" src="v15/main.js"></script>
 </body>
 </html>
