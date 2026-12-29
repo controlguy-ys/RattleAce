@@ -1,6 +1,6 @@
 // Keys, mouse, gamepads and touch, all turned into the few numbers that Rattle reads (see `key` in src/game.rs).
 // Keys and buttons are where Ace Combat 8 has them. Only its left Ctrl is Z here, since Ctrl+W closes the page.
-export const I = { PULL: 0, BANK: 1, PEDAL: 2, POWER: 3, FIRE: 4, GUN: 5, FLARE: 6, BRAKE: 7, LOOK_X: 8, LOOK_Y: 9, LOOSE: 10, WATCH: 11, HELP: 12, SHOTCAM: 13, LOOKING: 14, FAR: 15, ZOOM: 16, EASY: 17, LEVEL: 18 };
+export const I = { PULL: 0, BANK: 1, PEDAL: 2, POWER: 3, FIRE: 4, GUN: 5, FLARE: 6, BRAKE: 7, LOOK_X: 8, LOOK_Y: 9, LOOSE: 10, WATCH: 11, HELP: 12, SHOTCAM: 13, LOOKING: 14, FAR: 15, ZOOM: 16, EASY: 17, LEVEL: 18, BLUR: 19 };
 const CRUISE = .60; // Where the lever goes when nobody asks for more or less.
 export function makeInput({ input, report, set, command, order, pause, playing, root, touch, chart }) {
   const down = new Set(), stick = { x: 0, y: 0, p: 0 }, mouse = { x: 0, y: 0, l: false, r: false, m: false, lx: 0, ly: 0, free: false, held: false }, round = { x: 2.5, y: -.22 }, pad = { was: [], mute: false, both: false };
@@ -49,7 +49,7 @@ export function makeInput({ input, report, set, command, order, pause, playing, 
     // The lever says where the power should be; keys and triggers say which way it goes. Let go of them in the air, and
     // it comes back to where the aircraft cruises.
     if (Math.abs(pw) > .05) touch.power = null; const brake = touch.brake || pw < -.2; if (touch.power !== null) pw = Math.max(-1, Math.min(1, (touch.power - report[7]) * 12)); else if (Math.abs(pw) <= .05 && !loose && !touch.used && report[53] < .05 && report[2] > 25) pw = Math.max(-.5, Math.min(.5, (CRUISE - report[7]) * 4));
-    if (report[25] === 13) { round.x += (lx - mouse.lx) * dt; round.y = Math.max(-1.35, Math.min(1.1, round.y + (ly - mouse.ly) * dt)); lx = round.x; ly = round.y; } input[I.ZOOM] = touch.zoom; if (tx || ty || g) touch.used = false; input[I.EASY] = +(touch.used ? set.easy : set.way === 'standard'); input[I.LEVEL] = +!!level;
+    if (report[25] === 13) { round.x += (lx - mouse.lx) * dt; round.y = Math.max(-1.35, Math.min(1.1, round.y + (ly - mouse.ly) * dt)); lx = round.x; ly = round.y; } input[I.ZOOM] = touch.zoom; if (tx || ty || g) touch.used = false; input[I.EASY] = +(touch.used ? set.easy : set.way === 'standard'); input[I.LEVEL] = +!!level; input[I.BLUR] = +!!set.blur;
     const c = v => Math.max(-1, Math.min(1, v)); input[I.PULL] = c(y); input[I.BANK] = c(x); input[I.PEDAL] = c(p); input[I.POWER] = c(pw); input[I.FIRE] = +!!fire; input[I.GUN] = +!!gun; input[I.FLARE] = +!!flare; input[I.LOOSE] = +!!loose; input[I.WATCH] = +!!watch; input[I.LOOK_X] = lx; input[I.LOOK_Y] = ly; input[I.HELP] = +!set.real; input[I.SHOTCAM] = set.shotcam;
     input[I.BRAKE] = +brake;
   }
