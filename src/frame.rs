@@ -4,7 +4,7 @@
 use crate::math::*;
 use crate::mesh::*;
 
-pub const MAX_THINGS: usize = 1024;
+pub const MAX_THINGS: usize = 1536;
 pub const MAX_PUFFS: usize = 6144;
 pub const SCARS: usize = 12;
 

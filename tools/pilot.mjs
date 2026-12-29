@@ -7,9 +7,11 @@ export function pilot(g, mission, vary = null) {
   s.think = () => {
     const X = v(76), Y = v(79), Z = v(82), off = v(88); let to = null, tg = null; for (let i = 0; i < r[119]; i++) { const k = 120 + i * 10; if (r[k + 8] & 1) { to = [r[k] + off[0], r[k + 1] + off[1], r[k + 2] + off[2]]; tg = { d: r[k + 3], kind: r[k + 4], goal: r[k + 8] & 4 }; } }
     // Goals first when there are some.
-    if ((mission === 2 || mission > 20) && (!tg || !tg.goal) && Math.round(t * 60) % 30 === 0) g.call('command', 1, 0, 0, 0);
-    let want = to ?? [-Z[0], 0, -Z[2]], n = Math.hypot(...want); want = want.map(q => q / n); if (tg && tg.kind >= 10 && tg.d > 2500) { want[1] = Math.max(want[1], (700 - r[2]) / 2500); }
-    if (tg && tg.kind >= 10 && tg.d < 900) want = [-Z[0], .5, -Z[2]];
+    if ((mission === 2 || mission > 12) && (!tg || !tg.goal) && Math.round(t * 60) % 30 === 0) g.call('command', 1, 0, 0, 0);
+    // Giants in the air: turrets from above, the heart of the fortress from below, bombers from behind.
+    const sky = tg && [17, 19, 20, 21].includes(tg.kind), low = tg && tg.kind >= 10 && !sky; if (to && tg.kind === 20 && (tg.d > 2300 || to[1] < 0)) to = [to[0], to[1] - 1000, to[2]]; if (to && tg.kind === 21 && tg.d > 2300) to = [to[0], to[1] + 700, to[2]];
+    let want = to ?? [-Z[0], 0, -Z[2]], n = Math.hypot(...want); want = want.map(q => q / n); if (low && tg.d > 2500) { want[1] = Math.max(want[1], (700 - r[2]) / 2500); }
+    if (tg && tg.kind >= 10 && tg.kind !== 17 && tg.d < (tg.kind === 20 || tg.kind === 21 ? 700 : 900)) want = [-Z[0], .5, -Z[2]];
     // In the city it comes in along the street on which the target is: out to its end, down, and in between the houses.
     if (mission === 4 && tg && tg.kind >= 10 && tg.kind !== 17) {
       const q = v(94), T = [q[0] + to[0], q[1] + to[1], q[2] + to[2]], line = c => Math.round(c / 1024) * 1024, ns = Math.abs(T[0] - line(T[0])) < 26, ew = !ns && Math.abs(T[2] - line(T[2])) < 26, river = x => 12050 + 380 * Math.sin(x * .00062 + .5) + 150 * Math.sin(x * .00137 + 2);
@@ -23,7 +25,7 @@ export function pilot(g, mission, vary = null) {
     I[1] = ang > .03 ? Math.max(-1, Math.min(1, bank * 1.1)) : Math.max(-1, Math.min(1, -Math.atan2(-X[1], Y[1]) * .8)); I[0] = Math.abs(bank) < .9 ? Math.min(1, ang * 3.4) : .08; I[3] = mission === 4 ? (r[0] < 225 ? 1 : r[0] > 265 ? -1 : 0) : r[0] < 300 ? 1 : r[0] > 380 ? -1 : 0;
     if (mission > 20 && r[27] === 0) { I[3] = 1; I[1] = 0; I[0] = r[0] > 76 ? .5 : 0; if (r[2] > 40) { I[0] = Z[1] > -.25 ? .3 : 0; if (r[53] > .5 && !up) { up = 1; g.call('command', 3, 0, 0, 0); } } }
     if (mission > 20 && r[27] > 0 && r[2] < 900 && r[0] < 150) { I[3] = 1; I[0] = Z[1] > -.16 ? .3 : -.1; I[1] = Math.max(-1, Math.min(1, -Math.atan2(-X[1], Y[1]) * .8)); }
-    fire -= 1 / 60; I[4] = 0; if (r[21] > 0 && fire < 0 && tg && tg.d < (tg.kind >= 10 ? 3300 : 2400)) { I[4] = 1; fire = 1.6; } I[5] = r[114] > 0 && ang < .03 ? 1 : 0;
+    fire -= 1 / 60; I[4] = 0; if (r[21] > 0 && fire < 0 && tg && tg.d < (low ? 3300 : 2400)) { I[4] = 1; fire = 1.6; } I[5] = r[114] > 0 && ang < .03 ? 1 : 0;
     if (t < 2 && vary !== null) { I[1] = Math.sin(vary * 2.4) * .8; I[0] = .15 * (vary % 3); I[5] = 0; }
     s.low = Math.min(s.low, r[2]); if (r[2] < 3 && r[31] === 0) s.crash = 1; if (r[116] > 0) s.saved += 1 / 60; if (r[975] > .15) s.stalled += 1 / 60; s.slow = Math.min(s.slow, r[0] - r[1008]); s.maxg = Math.max(s.maxg, r[4]); for (; nev < r[49]; nev++) { const k = r[740 + (nev & 31) * 5]; s.ev[k] = (s.ev[k] ?? 0) + 1; }
     t += 1 / 60;

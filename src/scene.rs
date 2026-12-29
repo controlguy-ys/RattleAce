@@ -776,7 +776,15 @@ pub fn place(w: &mut World) {
     // ------------------------------------------------ on the ground
     let still = |p: V3, yaw: f32| (M34::yaw(-yaw, rel(p)), M34::yaw(-yaw, old(p)));
     let time = s.live.time;
-    for q in g.war.sites.iter_mut() {
+    let gone = g.war.sites.iter().filter(|q| q.kind == props::BATTLE).map(|q| q.down).fold(0.0, max);
+    // How each car of the train lies on its way.
+    let mut cars = [IDENT; SITES];
+    for (k, m) in cars.iter_mut().enumerate() {
+        if g.war.sites[k].kind == props::TRAIN && g.war.nrail > 0 {
+            *m = g.war.car(&g.war.sites[k]);
+        }
+    }
+    for (k, q) in g.war.sites.iter_mut().enumerate() {
         if !q.on && q.down <= 0.0 {
             continue;
         }
@@ -784,7 +792,9 @@ pub fn place(w: &mut World) {
             continue;
         }
         let burnt = if q.down > 0.0 { flag::BURNT } else { 0 };
-        let sink = if q.kind == props::SHIP { min(q.down * 0.55, 13.0) } else if q.kind == props::CORE { HEART } else { 0.0 };
+        // The guns of the battleship go down with it.
+        let lost = if q.kind == props::GUN { gone } else { q.down };
+        let sink = if q.kind == props::SHIP { min(q.down * 0.55, 13.0) } else if q.kind == props::BATTLE || q.kind == props::GUN { min(max(lost - 3.0, 0.0) * 2.2, 90.0) } else if q.kind == props::CORE { HEART } else { 0.0 };
         let p = q.p - UP * sink;
         let (mut m, mut o) = still(p, q.yaw);
         if q.kind == props::SHIP {
@@ -794,6 +804,29 @@ pub fn place(w: &mut World) {
         }
         if q.flies() || q.kind == props::LAUNCHER {
             o = M34::yaw(-q.drawn_yaw, old(q.drawn_p));
+        }
+        if q.kind == props::FORT || q.kind == props::TURRET {
+            let lean = M34::roll(-0.10);
+            (m, o) = (m.then(&lean), o.then(&lean));
+        }
+        if q.kind == props::GUN {
+            o = M34::yaw(-q.drawn_yaw, old(q.drawn_p));
+        }
+        if q.kind == props::BATTLE {
+            // It leans as it goes down.
+            o = M34 { t: old(q.drawn_p), ..m };
+            let lean = M34::roll(min(max(q.down - 2.0, 0.0) * 0.022, 0.6)).then(&M34::pitch(min(max(q.down - 4.0, 0.0) * 0.006, 0.12)));
+            (m, o) = (m.then(&lean), o.then(&lean));
+        }
+        if q.kind == props::TRAIN {
+            let c = cars[k];
+            // The engine at the end looks back.
+            let c = if q.ends[1].x == 0.0 && q.ends[0].x > 100.0 { M34 { x: -c.x, y: c.y, z: -c.z, t: c.t } } else { c };
+            (m, o) = (M34 { t: rel(c.t), ..c }, M34 { t: old(q.drawn_p), ..c });
+        }
+        if q.kind == props::TURRET || q.kind == props::GUN {
+            let r = M34::yaw(-(q.aim - q.yaw), ZERO);
+            (m, o) = (m.then(&r), o.then(&r));
         }
         if q.kind == props::HELI {
             // The nose goes down when it hurries.
@@ -820,9 +853,16 @@ pub fn place(w: &mut World) {
             props::HELI => props::HELI_M,
             props::CRUISE => props::CRUISE_M,
             props::CORE => spots::CORE,
+            props::BOMBER => props::BOMBER_M,
+            props::FORT => props::FORT_M,
+            props::TURRET => props::TURRET_M,
+            props::BATTLE => props::BATTLE_M,
+            props::GUN => props::GUN_M,
+            props::TRAIN => props::CARS + (q.ends[1].x as usize).min(3),
             _ => props::TOWER_M,
         };
-        s.put(mesh, &m, &o, burnt | flag::GROUND, 0, glow);
+        // Those that fly have shadows and mirrors on them like aircraft.
+        s.put(mesh, &m, &o, burnt | if q.kind >= props::BOMBER { 0 } else { flag::GROUND }, 0, glow);
         if q.kind == props::LAUNCHER {
             let r = M34::at(v3(0.0, 1.95, 1.4)).then(&M34::yaw(-(q.aim - q.yaw), ZERO));
             s.put(props::TUBES, &m.then(&r), &o.then(&r), burnt | flag::GROUND, 0, glow);
@@ -830,6 +870,31 @@ pub fn place(w: &mut World) {
         if q.kind == props::RADAR && q.down <= 0.0 {
             let r = |t: f32| M34 { t: v3(-4.0, 8.0, 0.0), ..M34::yaw(t * 1.1, ZERO) };
             s.put(props::DISH, &m.then(&r(time)), &o.then(&r(time - s.live.dt)), flag::GROUND, 0, 0.0);
+        }
+    }
+    // The way of the train: near the eye piece by piece, and in longer pieces far away.
+    if g.war.nrail > 1 {
+        let mut k = 0;
+        while k + 1 < g.war.nrail {
+            let a = g.war.rail[k];
+            let far = (a - eye).len();
+            let long = if far > 1900.0 && k & 3 == 0 && k + 4 < g.war.nrail { 4 } else { 1 };
+            let b = g.war.rail[k + long];
+            k += long;
+            if far > 11_000.0 {
+                continue;
+            }
+            let mid = (a + b) * 0.5;
+            let ground = height(land, mid.x, mid.z);
+            let turn = M34::facing(b - a, UP);
+            let sunk = UP * if far > 2500.0 { let d = mid - eye; (d.x * d.x + d.z * d.z) * land::ROUND } else { 0.0 };
+            let mesh = if long == 4 { props::FAR_M } else if mid.y - ground > 6.5 { props::DECK_M } else { props::BANK_M };
+            s.put(mesh, &M34 { t: rel(mid) - sunk, ..turn }, &M34 { t: old(mid) - sunk, ..turn }, flag::GROUND, 0, 0.0);
+            if mid.y - ground > if long == 1 { 6.5 } else { 11.0 } {
+                let p = M34 { t: ZERO, ..M34::facing(v3(b.x - a.x, 0.0, b.z - a.z), UP) }.scaled(v3(1.0, mid.y - ground + 6.0, 1.0));
+                let top = mid - UP * if long == 1 { 2.8 } else { 11.0 };
+                s.put(props::PIER_M, &M34 { t: rel(top) - sunk, ..p }, &M34 { t: old(top) - sunk, ..p }, flag::GROUND, 0, 0.0);
+            }
         }
     }
     for k in 0..town::PARTS {
@@ -1554,6 +1619,8 @@ fn report(w: &mut World) {
         g.rail[0], g.rail[1], g.rail2[0], g.rail2[1], g.rail2[2], g.rail2[3], g.locked as i32 as f32, g.lock, g.target as f32, g.warn, g.view as f32, g.mission as f32, g.phase as f32, g.total, g.war.score as f32, g.war.kills as f32, g.ended as f32, g.nsays as f32,
     ];
     let kinds = g.war.types;
+    // How much the tower still stands, when it has to be guarded.
+    let most = game::stands(g) as f32;
     let r = &mut g.report;
     for k in 0..3 {
         r[972 + k] = kinds[k] as f32;
@@ -1564,6 +1631,8 @@ fn report(w: &mut World) {
     (r[975], r[1008]) = (c.stall, c.slowest);
     (r[1009], r[1010], r[1011], r[1012], r[1013]) = (l.rain * if l.snow > 0.5 { 0.0 } else { 1.0 }, l.bolt, l.rush, l.indoors, g.sky as f32);
     r[..33].copy_from_slice(&head);
+    // What there is besides the mission, whether somebody with a name has come, and how far a lesson is.
+    (r[1019], r[1020], r[1021], r[1022]) = (g.done, g.asked, g.side as f32, g.named as f32);
     for k in 0..16 {
         r[33 + k] = g.says[k] as f32;
     }
@@ -1584,10 +1653,12 @@ fn report(w: &mut World) {
     (r[111], r[112], r[113], r[114]) = (aim.x, aim.y, aim.z, (there && d.len() < 1500.0) as i32 as f32);
     r[115] = (tv - c.v).dot(d) / max(d.len(), 1.0);
     r[116] = g.saving;
-    // How much the tower still stands, when it has to be guarded.
-    let most = if g.hard == 0 { 3.0 } else { 2.0 };
-    r[117] = if g.mission == 4 || g.mission == 23 { max(most - g.war.through as f32, 0.0) } else { -1.0 };
+    r[117] = if g.mission == 4 || g.mission == 23 || g.mission == 13 || g.mission == 15 || g.mission == 16 { max(most - g.war.through as f32, 0.0) } else { -1.0 };
     r[118] = most;
+    if g.mission == 16 {
+        // Here it is kilometres.
+        r[117] = game::left(&g.war) * 0.001;
+    }
     r[960] = g.hidden as i32 as f32;
     // The course, or the time that is left.
     (r[961], r[962], r[963]) = (g.gate as f32, g.ngates as f32, if g.ngates > 0 { g.race } else { g.fuse });
@@ -1600,7 +1671,7 @@ fn report(w: &mut World) {
         let q = (g.gates[g.gate as usize + 1] - g.anchor) - g.off;
         (r[969], r[970], r[971]) = (q.x, q.y, q.z);
     }
-    r[968] = if g.ngates > 0 { 1.0 } else if g.fuse > 0.0 { 2.0 } else { 0.0 };
+    r[968] = if game::teaches(g.mission) { if g.ngates > 0 && g.gate < g.ngates { 4.0 } else { 0.0 } } else if g.ngates > 0 { 1.0 } else if g.fuse > 0.0 { 2.0 } else { 0.0 };
     if game::sortie(g.mission) && g.fuse > 0.0 {
         // The way home: to the nearer end of the runway.
         let q = &land.chart.places[HOME];
@@ -1635,7 +1706,7 @@ fn report(w: &mut World) {
             let s = &g.war.sites[(k - 100) as usize];
             (10.0 + s.kind as f32, 1.0, s.hp / s.full, s.goal)
         };
-        let marks = (k == g.target) as i32 + 2 * g.multi.contains(&k) as i32 + 4 * goal as i32 + 8 * (k < 100 && g.war.jets[k as usize].ace > 0.5) as i32;
+        let marks = (k == g.target) as i32 + 2 * g.multi.contains(&k) as i32 + 4 * goal as i32 + 8 * (k < 100 && g.war.jets[k as usize].ace > 0.5) as i32 + 16 * (k < 100 && g.war.jets[k as usize].named) as i32 + 32 * (k == 100 + game::EXTRA as i32) as i32;
         let row = [q.x, q.y, q.z, (p - c.p).len(), kind, side, hp, k as f32, marks as f32, atan2(v.x, -v.z)];
         r[120 + n * 10..130 + n * 10].copy_from_slice(&row);
         n += 1;

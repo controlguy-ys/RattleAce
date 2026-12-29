@@ -1,5 +1,5 @@
 // The head-up display, drawn over the picture. Everything on it comes from the numbers that Rattle reports.
-import { JETS, KINDS, own } from './text.js';
+import { JETS, KINDS, ACES, GUARDED, own } from './text.js';
 const deg = 57.29578, F = '"Saira Condensed", "IBM Plex Sans KR", "Malgun Gothic", sans-serif';
 export function makeHud(canvas) {
   const c = canvas.getContext('2d'); let W = 0, H = 0, S = 1, blink = 0, flashes = [], lockAge = 0;
@@ -11,7 +11,7 @@ export function makeHud(canvas) {
     const v = k => [r[k], r[k + 1], r[k + 2]], cam = [v(64), v(67), v(70)], wide = r[73], tall = r[74], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     // From a direction or a place counted from the eye to a point of the screen.
     const at = p => { const z = -dot(cam[2], p), x = dot(cam[0], p), y = dot(cam[1], p); return { x: W / 2 + x / (Math.max(Math.abs(z), 1e-6) * wide) * W / 2 * (z < 0 ? -1 : 1), y: H / 2 - y / (Math.max(Math.abs(z), 1e-6) * tall) * H / 2 * (z < 0 ? -1 : 1), front: z > 0, sx: x, sy: y }; };
-    const targets = []; for (let i = 0; i < r[119]; i++) { const k = 120 + i * 10, m = r[k + 8] | 0; targets.push({ p: v(k), dist: r[k + 3], kind: r[k + 4], side: r[k + 5], hp: r[k + 6], id: r[k + 7], now: !!(m & 1), multi: !!(m & 2), goal: !!(m & 4), ace: !!(m & 8), heading: r[k + 9], wx: r[k] + r[88], wz: r[k + 2] + r[90] }); } // Places on the radar are counted from the aircraft, not from the eye.
+    const targets = []; for (let i = 0; i < r[119]; i++) { const k = 120 + i * 10, m = r[k + 8] | 0; targets.push({ p: v(k), dist: r[k + 3], kind: r[k + 4], side: r[k + 5], hp: r[k + 6], id: r[k + 7], now: !!(m & 1), multi: !!(m & 2), goal: !!(m & 4), ace: !!(m & 8), named: !!(m & 16), side_: !!(m & 32), heading: r[k + 9], wx: r[k] + r[88], wz: r[k + 2] + r[90] }); } // Places on the radar are counted from the aircraft, not from the eye.
     const shots = []; for (let i = 0; i < r[599]; i++) { const k = 600 + i * 5; shots.push({ x: r[k], z: r[k + 1], mine: r[k + 2] > 0, atme: r[k + 3] > 0, y: r[k + 4] }); }
     return { cam, wide, tall, at, dot, targets, shots, right: v(76), up: v(79), back: v(82), vel: v(85) };
   }
@@ -51,13 +51,13 @@ export function makeHud(canvas) {
     lockAge = r[21] > 0 ? lockAge + dt : 0; let chosen = null;
     for (const t of q.targets) {
       const p = q.at(t.p), foe = t.side > 0, color = t.now ? (r[21] > 0 ? R : G) : foe ? (t.goal ? '#ffd9d2' : G) : B, inside = p.front && p.x > 0 && p.x < W && p.y > 0 && p.y < H; if (t.now) chosen = { t, p, inside }; if (!inside || (!foe && t.dist > 6000)) continue;
-      const s = (t.now ? 19 : Math.max(8, Math.min(15, 22000 / Math.max(t.dist, 900)))) * S; if (!foe) { line([[p.x - 6 * S, p.y - 20 * S], [p.x + 6 * S, p.y - 20 * S], [p.x, p.y - 11 * S]], B, 1.5, true); text(t.id > 10.5 ? '스팅' : '하바나', p.x, p.y - 25 * S, 12, B, 'center'); continue; }
+      const s = (t.now ? 19 : Math.max(8, Math.min(15, 22000 / Math.max(t.dist, 900)))) * S; if (!foe) { line([[p.x - 6 * S, p.y - 20 * S], [p.x + 6 * S, p.y - 20 * S], [p.x, p.y - 11 * S]], B, 1.5, true); text(t.id & 1 ? '스팅' : '하바나', p.x, p.y - 25 * S, 12, B, 'center'); continue; }
       if (t.dist > 14000 && !t.now && !t.goal) continue; c.globalAlpha = t.now ? 1 : t.dist > 9000 ? .45 : .85; if (t.kind >= 10) line([[p.x, p.y - s], [p.x + s, p.y], [p.x, p.y + s], [p.x - s, p.y]], color, t.now ? 2 : 1.4, true); else c.strokeStyle = color, c.lineWidth = (t.now ? 2 : 1.4) * S, c.strokeRect(p.x - s, p.y - s, s * 2, s * 2);
-      if (t.goal && !t.ace) text('목표', p.x - s, p.y - s - 5 * S, 13, R, 'left', 700); if (t.ace) text('ACE', p.x + s, p.y - s - 5 * S, 13, A, 'right', 700);
+      if (t.goal && !t.ace) text('목표', p.x - s, p.y - s - 5 * S, 13, R, 'left', 700); else if (t.side_) text('보조', p.x - s, p.y - s - 5 * S, 13, B, 'left', 700); if (t.ace) text(t.named ? ACES[r[26]] : 'ACE', p.x + s, p.y - s - 5 * S, 13, A, 'right', 700);
       if (t.now) {
         // The seeker's diamond closes in until it has the target.
         const k = r[22], e = s * (1 + (1 - k) * 2.6); if (k > .02 && !fast) { const a = r[21] > 0 ? 0 : (1 - k) * 2.2; c.save(); c.translate(p.x, p.y); c.rotate(Math.PI / 4 + a); c.strokeStyle = r[21] > 0 ? R : A; c.lineWidth = 2.2 * S; c.strokeRect(-e * .92, -e * .92, e * 1.84, e * 1.84); c.restore(); if (r[21] > 0) text('LOCK', p.x, p.y + s + 32 * S, 16, on ? R : '#ff9a8e', 'center', 700); }
-        text((t.dist / 1000).toFixed(t.dist < 10000 ? 2 : 1), p.x + s + 6 * S, p.y + 5 * S, 16, color); text(r[960] > 0 ? '건물에 가림' : KINDS[t.kind] ?? JETS[r[1014 + t.kind]]?.[0] ?? '', p.x, p.y + s + 16 * S, 13, r[960] > 0 ? A : color, 'center'); c.fillStyle = 'rgba(0,0,0,.45)'; c.fillRect(p.x - s, p.y - s - 21 * S * +(t.goal || t.ace) - 6 * S, s * 2, 3 * S); c.fillStyle = color; c.fillRect(p.x - s, p.y - s - 21 * S * +(t.goal || t.ace) - 6 * S, s * 2 * t.hp, 3 * S);
+        text((t.dist / 1000).toFixed(t.dist < 10000 ? 2 : 1), p.x + s + 6 * S, p.y + 5 * S, 16, color); text(r[960] > 0 ? r[26] === 14 ? '동체에 가림' : '건물에 가림' : KINDS[t.kind] ?? JETS[r[1014 + t.kind]]?.[0] ?? '', p.x, p.y + s + 16 * S, 13, r[960] > 0 ? A : color, 'center'); c.fillStyle = 'rgba(0,0,0,.45)'; c.fillRect(p.x - s, p.y - s - 21 * S * +(t.goal || t.ace) - 6 * S, s * 2, 3 * S); c.fillStyle = color; c.fillRect(p.x - s, p.y - s - 21 * S * +(t.goal || t.ace) - 6 * S, s * 2 * t.hp, 3 * S);
       } else if (t.multi) { c.save(); c.translate(p.x, p.y); c.rotate(Math.PI / 4); c.strokeStyle = R; c.strokeRect(-s, -s, s * 2, s * 2); c.restore(); } else if (t.dist < 6000) text((t.dist / 1000).toFixed(1), p.x + s + 4 * S, p.y + 5 * S, 12, color);
       c.globalAlpha = 1;
     }
@@ -72,12 +72,12 @@ export function makeHud(canvas) {
   }
   // The next gate of a course, or the seconds until the tunnel falls in.
   function course(r, q, on, fast, opt) {
-    const home = r[968] === 3, left = r[968] === 2, t = left ? Math.max(0, r[963]) : r[963] + r[964], y = (opt.touch ? 118 : 104) * S; text(home ? `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}` : left ? t.toFixed(1) : `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`, W / 2, y, left ? 40 : 30, left && on ? R : WHT, 'center', 700); if (left) return; text(home ? '귀환 · 착륙 +2000' : `${r[961]} / ${r[962]}`, W / 2, y + 20 * S, 16, '#7fe8ff', 'center'); if (fast || !home && r[961] >= r[962]) return;
+    const home = r[968] === 3, left = r[968] === 2, t = left ? Math.max(0, r[963]) : r[963] + r[964], y = (opt.touch ? 118 : 104) * S; if (r[968] !== 4) { text(home ? `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}` : left ? t.toFixed(1) : `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`, W / 2, y, left ? 40 : 30, left && on ? R : WHT, 'center', 700); if (left) return; text(home ? '귀환 · 착륙 +2000' : `${r[961]} / ${r[962]}`, W / 2, y + 20 * S, 16, '#7fe8ff', 'center'); } if (fast || !home && r[961] >= r[962]) return;
     const p = q.at([r[965], r[966], r[967]]), far = Math.hypot(r[965], r[966], r[967]), C = '#5fe6ff'; if (p.front && p.x > 0 && p.x < W && p.y > 0 && p.y < H) { const s = Math.max(9 * S, Math.min(60 * S, 46 / far / r[73] * W / 2)); c.strokeStyle = C; c.lineWidth = 1.8 * S; c.beginPath(); c.arc(p.x, p.y, s, 0, 7); c.stroke(); text(far > 950 ? (far / 1000).toFixed(1) : String(Math.round(far / 10) * 10), p.x, p.y + s + 17 * S, 15, C, 'center'); } else { const a = Math.atan2(-p.sy, p.sx), R0 = Math.min(W, H) * .30, x = W / 2 + Math.cos(a) * R0, z = H / 2 + Math.sin(a) * R0; c.save(); c.translate(x, z); c.rotate(a); line([[16 * S, 0], [-6 * S, 10 * S], [-1 * S, 0], [-6 * S, -10 * S]], C, 2.4, true); c.restore(); }
   }
   // How much is left of what the player guards.
   function guard(r, opt, compact, on) {
-    const w = 26 * S, x = (compact && opt.touch ? 150 : compact ? 34 : 34) * S, y = (compact && opt.touch ? 26 : 34) * S, low = r[117] <= 1; text(r[26] === 23 ? '방어 목표' : '중앙 타워', x, y, 15, low && on ? R : G); for (let k = 0; k < r[118]; k++) { c.fillStyle = k < r[117] ? low ? R : G : 'rgba(141,255,176,.22)'; c.fillRect(x + k * (w + 4 * S), y + 7 * S, w, 6 * S); }
+    const w = 26 * S, x = (compact && opt.touch ? 150 : compact ? 34 : 34) * S, y = (compact && opt.touch ? 26 : 34) * S, low = r[117] <= 1; if (r[26] === 16) { text(`${GUARDED[16]} ${r[117].toFixed(1)}km`, x, y, 17, r[117] < 3 && on ? R : G); return; } text(GUARDED[r[26]] ?? '', x, y, 15, low && on ? R : G); for (let k = 0; k < r[118]; k++) { c.fillStyle = k < r[117] ? low ? R : G : 'rgba(141,255,176,.22)'; c.fillRect(x + k * (w + 4 * S), y + 7 * S, w, 6 * S); }
   }
   function seeker(r, q, on, opt) {
     const s = 44 * S, x = W / 2, y = H / 2; for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) line([[x + a * s * 2.1, y + b * s * 1.3], [x + a * s * 2.1, y + b * s * 2.1], [x + a * s * 1.3, y + b * s * 2.1]], WHT, 1.6);

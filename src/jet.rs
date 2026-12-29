@@ -95,7 +95,7 @@ fn none(_: V3) -> (f32, f32) {
     (0.0, 0.0)
 }
 /// The stretch of a wing from `x0` to `x1` and from `c0` to `c1` of its chord, closed at its edges.
-fn slab(b: &mut Bench, w: &Wing, x0: f32, x1: f32, c0: f32, c1: f32, nx: i32, nc: i32) {
+pub fn slab(b: &mut Bench, w: &Wing, x0: f32, x1: f32, c0: f32, c1: f32, nx: i32, nc: i32) {
     let x = |i: i32| x0 + (x1 - x0) * i as f32 / nx as f32;
     if c0 <= 0.0 {
         // Around the leading edge in one go, with more points where it bends most.

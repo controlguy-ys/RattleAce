@@ -297,6 +297,14 @@ impl Bench {
     pub fn at(&mut self, m: M34) {
         self.m = m;
     }
+    /// Makes everything of this mesh so many times as large.
+    pub fn grow(&mut self, k: f32) {
+        for t in self.soup[..self.n].iter_mut() {
+            for c in t.iter_mut() {
+                c.p = c.p * k;
+            }
+        }
+    }
     pub fn tri(&mut self, a: Corner, b: Corner, c: Corner) {
         let m = self.m;
         for side in 0..1 + self.twin as usize {

@@ -21,6 +21,13 @@ pub const TRAILS: usize = 160;
 pub const KNOTS: usize = 72;
 /// Whom a missile follows: jets from 0, sites from 100, and players from here on, each by his number.
 pub const PLAYER: i32 = 1000;
+/// Where the flying fortress stands among the sites, and the first car of the train.
+pub const FORTRESS: usize = 20;
+/// The way of the train: as many places, each so many metres from the last.
+pub const RAILS: usize = 1000;
+pub const STEP: f32 = 40.0;
+/// Shells of great guns on their way.
+const FLAKS: usize = 16;
 pub const NOBODY: i32 = -1;
 /// As many as can fly together.
 pub const CREW: usize = 8;
@@ -129,6 +136,9 @@ pub struct Jet {
     /// Whether the others have still to hear of it, whether its gun fires, and for how long what is told of it from
     /// elsewhere does not count, since here it is already down.
     pub fresh: bool,
+    /// One that only flies ahead, to be shot at, and one with a name.
+    pub tame: bool,
+    pub named: bool,
     pub firing: f32,
     pub gone: f32,
     pub drawn_p: V3,
@@ -150,6 +160,8 @@ pub struct Site {
     pub aim: f32,
     /// Those that go to and fro do so between these two places.
     pub ends: [V3; 2],
+    /// Until its gun fires again.
+    pub gun: f32,
     pub fresh: bool,
     pub gone: f32,
     pub drawn_p: V3,
@@ -158,7 +170,33 @@ pub struct Site {
 impl Site {
     /// Whether it is in the air, so that nothing of it is left on the ground.
     pub fn flies(&self) -> bool {
-        self.kind == props::HELI || self.kind == props::CRUISE || self.kind == props::CORE
+        self.kind == props::HELI || self.kind == props::CRUISE || self.kind >= props::CORE && self.kind <= props::TURRET
+    }
+    /// The axes of the flying fortress, and where it is. It leans into its endless turn.
+    pub fn frame(&self) -> M34 {
+        M34 { t: self.p, ..M34::yaw(-self.yaw, ZERO).then(&M34::roll(if self.kind == props::BATTLE { 0.0 } else { -0.10 })) }
+    }
+    /// Whether a place lies inside of something large that flies.
+    pub fn holds(&self, p: V3) -> bool {
+        if !self.on {
+            return false;
+        }
+        if self.kind == props::FORT {
+            let q = self.frame().back(p - self.p) * (1.0 / props::HUGE);
+            let (a, b, h) = props::fort_edge(q.x);
+            let k = clamp((q.z - a) / (b - a), 0.0, 1.0);
+            abs(q.x) < props::SPAN && q.z > a && q.z < b && abs(q.y) < h * min(4.0 * k, min(1.0, 1.6 * (1.0 - k)))
+        } else if self.kind == props::BOMBER {
+            let q = M34::yaw(-self.yaw, ZERO).back(p - self.p) * (1.0 / props::GIANT);
+            let x = abs(q.x);
+            abs(q.z) < 23.0 && x < 1.9 && abs(q.y) < 1.9 || x < 26.0 && abs(q.y - 0.75 + 0.035 * x) < 0.7 && q.z > -6.5 + 0.68 * x && q.z < 3.6 + 0.42 * x
+        } else if self.kind == props::BATTLE {
+            let q = M34::yaw(-self.yaw, ZERO).back(p - self.p);
+            let x = abs(q.x);
+            abs(q.z) < props::KEEL * 0.5 && x < props::beam(q.z) && q.y < 19.0 || abs(q.z - 4.0) < 58.0 && x < 15.0 && q.y < 34.0 || abs(q.z + 30.0) < 10.0 && x < 9.0 && q.y < 86.0
+        } else {
+            false
+        }
     }
 }
 #[derive(Clone, Copy)]
@@ -274,6 +312,10 @@ pub mod event {
     pub const THUNDER: f32 = 13.0;
     /// Home and standing on the runway.
     pub const HOME: f32 = 14.0;
+    /// Something done that nobody had asked for, an enemy with a name shot down, and a step of a lesson learned.
+    pub const SIDE: f32 = 15.0;
+    pub const NAMED: f32 = 16.0;
+    pub const STEP: f32 = 17.0;
 }
 
 #[repr(C)]
@@ -319,6 +361,12 @@ pub struct War {
     pub through: u32,
     /// What cruise missiles go for in a real place, or nothing.
     pub prey: V3,
+    /// The way of the train, how far its front has come on it, and how fast it is.
+    pub rail: [V3; RAILS],
+    pub nrail: usize,
+    pub train: (f32, f32),
+    /// Where great shells will burst, in how long, and how large.
+    pub flaks: [(V3, f32, f32); FLAKS],
     /// What the wingmen are told: 0 as they like, 1 the target of the player, 2 to cover him, 3 each another enemy.
     pub order: u32,
     /// Whether they may use their long missiles, and what the player aims at.
@@ -371,6 +419,78 @@ impl War {
             }
         }
         best.1
+    }
+    /// Whether something large in the air, or a ship, lies on a path within two seconds and a half, and which way leads past it.
+    pub fn giant(&self, p: V3, v: V3, a: V3) -> Option<V3> {
+        for s in self.sites.iter().filter(|s| s.on && s.kind >= props::BOMBER && s.kind <= props::BATTLE && s.kind != props::TURRET) {
+            for k in 1..17 {
+                let t = 0.15 * k as f32;
+                let q = p + (v - s.v) * t + a * (0.5 * t * t);
+                if [ZERO, UP * 9.0, UP * -9.0].iter().any(|e| s.holds(q + *e)) {
+                    // Over it for whoever is above its middle, under it for the others, and never down to the sea.
+                    let way = v.norm();
+                    let off = if p.y > s.p.y - 4.0 || s.kind == props::BATTLE { UP } else { -UP };
+                    return Some((off - way * off.dot(way)).norm());
+                }
+            }
+        }
+        None
+    }
+    /// Where the train's way is after so many metres.
+    pub fn along(&self, s: f32) -> V3 {
+        let n = self.nrail.max(2);
+        let t = clamp(s / STEP, 0.0, (n - 1) as f32 - 0.001);
+        let k = t as usize;
+        mix3(self.rail[k], self.rail[k + 1], t - k as f32)
+    }
+    /// How a car of the train stands: between its two bogies.
+    pub fn car(&self, s: &Site) -> M34 {
+        let at = self.train.0 - s.ends[0].x;
+        let half = 0.36 * props::LONG[(s.ends[1].x as usize).min(3)];
+        let (a, b) = (self.along(at + half), self.along(at - half));
+        M34 { t: (a + b) * 0.5, ..M34::facing(a - b, UP) }
+    }
+    /// A great gun fires at where somebody will be. The shell bursts there, and hurts whoever is near.
+    fn flak(&mut self, from: V3, who: i32, size: f32) {
+        let him = self.crew[(who - PLAYER).max(0) as usize & 7];
+        let t = (him.p - from).len() / 900.0;
+        let e = self.any();
+        let to = him.p + him.v * t + e * (110.0 - 50.0 * self.hard);
+        let v = (to - from) * (1.0 / max(t, 0.1));
+        self.boom(from, v * 0.03, 2.4, false);
+        self.bit(Bit { p: from, v, age: 0.0, life: t, s0: 2.4, s1: 1.6, kind: puff::GLOW, color: v3(46.0, 26.0, 10.0), alpha: 1.0, seed: 0.0, heat: 1.0, spin: 0.0, drag: 0.0, sink: 0.0 });
+        for q in self.flaks.iter_mut() {
+            if q.2 <= 0.0 {
+                *q = (to, t, size);
+                return;
+            }
+        }
+    }
+    fn bursts(&mut self, dt: f32) {
+        for k in 0..FLAKS {
+            let (p, t, size) = self.flaks[k];
+            if size <= 0.0 {
+                continue;
+            }
+            self.flaks[k].1 = t - dt;
+            if t > dt {
+                continue;
+            }
+            self.flaks[k].2 = 0.0;
+            self.boom(p, ZERO, size, false);
+            for _ in 0..10 {
+                // Black smoke that hangs in the sky.
+                let (d, a, b) = (self.any(), self.rnd(), self.both());
+                self.bit(Bit { p: p + d * (6.0 * size), v: d * (9.0 * size), age: -0.1 * a, life: 7.0 + 5.0 * a, s0: 6.0 * size, s1: 19.0 * size, kind: puff::SMOKE, color: v3(0.035, 0.032, 0.03), alpha: 0.85, seed: a, heat: 0.0, spin: b * 2.0, drag: 1.5, sink: 0.2 });
+            }
+            let me = self.crew[self.own];
+            let far = (me.p - p).len();
+            if me.on && far < 95.0 {
+                let much = if far < 40.0 { 12.0 + 8.0 * self.hard } else { 4.0 + 3.0 * self.hard };
+                let me = self.myself();
+                self.harm(me, much, NOBODY);
+            }
+        }
     }
     /// Lets the others hear of something.
     pub fn post(&mut self, w: Word) {
@@ -493,7 +613,7 @@ impl War {
             (q.p, q.v, q.on)
         } else if k >= 100 && ((k - 100) as usize) < SITES {
             let s = &self.sites[(k - 100) as usize];
-            (if s.flies() { s.p } else { s.p + UP * 6.0 }, s.v, s.on)
+            (if s.kind == props::FORT { s.frame().point(props::REACTOR * props::HUGE) } else if s.flies() { s.p } else { s.p + UP * if s.kind == props::BATTLE { 46.0 } else if s.kind == props::TRAIN { 9.0 } else { 6.0 } }, s.v, s.on && (s.kind != props::FORT && s.kind != props::BATTLE || s.goal))
         } else if k >= 0 && (k as usize) < JETS {
             let j = &self.jets[k as usize];
             (j.p, j.v, j.on && j.dying <= 0.0)
@@ -513,7 +633,10 @@ impl War {
     }
     /// The number of points for something hostile.
     fn worth(&self, k: i32) -> u32 {
-        if k >= 100 { if self.sites[(k - 100) as usize].goal { 1200 } else { 500 } } else { 1000 + (self.jets[k as usize].ace * 1500.0) as u32 }
+        if k >= 100 {
+            let s = &self.sites[(k - 100) as usize];
+            if s.kind == props::FORT || s.kind == props::BATTLE { 8000 } else if s.kind == props::BOMBER { 2500 } else if s.kind == props::GUN || s.kind == props::TRAIN { 1500 } else if s.goal { 1200 } else { 500 }
+        } else { 1000 + (self.jets[k as usize].ace * 1500.0) as u32 }
     }
     /// Counts what one of the players has shot down.
     pub fn credit(&mut self, k: i32, by: i32) {
@@ -553,7 +676,7 @@ impl War {
         if k >= 100 {
             let s = &mut self.sites[(k - 100) as usize];
             // The heart of the tunnel is shut away until the way to it is open.
-            if !s.on || s.kind == props::CORE && !s.goal {
+            if !s.on || (s.kind == props::CORE || s.kind == props::FORT || s.kind == props::BATTLE) && !s.goal {
                 return;
             }
             s.hp -= much;
@@ -562,8 +685,29 @@ impl War {
                 let (p, kind, v, up) = (s.p, s.kind, s.v, s.flies());
                 s.down = if up { 0.0 } else { 0.01 };
                 let b = M34::yaw(-s.yaw, ZERO);
-                let big = if kind == props::SHIP { 3.4 } else if kind == props::CORE { 4.5 } else if up { 1.5 } else { 2.3 };
+                let big = if kind == props::SHIP { 3.4 } else if kind == props::CORE || kind == props::FORT || kind == props::BATTLE { 5.0 } else if kind == props::BOMBER { 5.0 } else if kind == props::GUN || kind == props::TRAIN { 3.6 } else if up { 1.5 } else { 2.3 };
                 self.boom(if up { p } else { p + UP * 5.0 }, v, big, !up);
+                if kind == props::BOMBER {
+                    // It goes down slowly, in one piece and burning from one wing tip to the other.
+                    let a = self.both();
+                    self.chunk(props::BOMBER_M as u32, &b, p, v * 0.95, 0.16 + 0.08 * a, 1.0, ZERO);
+                    for k in 0..7 {
+                        let (e, c) = (self.any(), self.rnd());
+                        let x = 19.0 * (k as f32 - 3.0);
+                        self.boom(p + b.x * x + b.z * (0.6 * abs(x)) + e * 7.0, v * 0.85, 2.0 + 1.6 * c, false);
+                    }
+                }
+                if kind == props::TRAIN && self.sites[(k - 100) as usize].ends[1].x == 3.0 {
+                    // Freight takes its neighbours along.
+                    let n = (k - 100) as usize;
+                    self.boom(p + UP * 14.0, v, 5.0, true);
+                    self.boom(p + UP * 40.0, UP * 30.0, 4.0, false);
+                    for q in [n - 1, n + 1] {
+                        if q < SITES && self.sites[q].on && self.sites[q].kind == props::TRAIN {
+                            self.harm(100 + q as i32, 130.0, by);
+                        }
+                    }
+                }
                 if kind == props::HELI {
                     // It falls, turning, and the rotor goes its own way.
                     let (a, c) = (self.rnd(), self.any());
@@ -680,7 +824,7 @@ impl War {
                 let rel = s.v - tv;
                 let t = clamp(r.dot(rel) / max(rel.dot(rel), 1.0), 0.0, dt * 1.5);
                 let miss = (r - rel * t).len();
-                let reach = if s.target >= 100 && s.target < 1000 { if self.sites[(s.target - 100) as usize].kind == props::SHIP { 30.0 } else if self.sites[(s.target - 100) as usize].kind == props::CORE { 30.0 } else { 16.0 } } else { 11.0 };
+                let reach = if s.target >= 100 && s.target < 1000 { [16.0f32, 16.0, 16.0, 16.0, 30.0, 16.0, 16.0, 16.0, 30.0, 32.0, 32.0, 20.0, 40.0, 24.0, 24.0][(self.sites[(s.target - 100) as usize].kind as usize).min(14)] } else { 11.0 };
                 if miss < reach {
                     s.on = false;
                     let much = if s.target >= PLAYER { 13.0 + 4.0 * self.hard + 14.0 * self.hard * self.hard } else { 100.0 };
@@ -725,8 +869,8 @@ impl War {
                     self.ended = (k as i32, 0);
                 }
             }
-            // A house stops it, whoever it was meant for.
-            if s.on && town.hits(s.p, 1.0) {
+            // A house stops it, whoever it was meant for, and so does the hull of the fortress.
+            if s.on && (town.hits(s.p, 1.0) || self.sites[FORTRESS].kind == props::FORT && self.sites[FORTRESS].holds(s.p)) {
                 s.on = false;
                 let p = s.p - way * 4.0;
                 self.boom(p, ZERO, 1.0, false);
@@ -783,7 +927,7 @@ impl War {
                 }
                 for j in 0..SITES {
                     let t = &self.sites[j];
-                    if t.on && near(if t.flies() { t.p } else { t.p + UP * 5.0 }, t.v, if t.kind == props::SHIP { 24.0 } else { 11.0 }) {
+                    if t.on && near(if t.flies() { t.p } else { t.p + UP * 5.0 }, t.v, if t.kind == props::SHIP { 24.0 } else if t.kind == props::BOMBER || t.kind == props::FORT || t.kind == props::BATTLE { 30.0 } else if t.kind > props::TURRET { 18.0 } else { 11.0 }) {
                         hit = 100 + j as i32;
                     }
                 }
@@ -829,7 +973,7 @@ impl War {
         let kind = if kind > 0 && other && self.types[kind as usize + 2] < 90 { kind + 2 } else { kind };
         let b = M34::yaw(-heading, ZERO);
         let seed = 77 + k as u32 * 31;
-        self.jets[k] = Jet { on: true, p, v: -b.z * 230.0, b, was: M34 { t: p, ..b }, hp: if ace > 0.5 { 180.0 } else { 100.0 }, full: if ace > 0.5 { 180.0 } else { 100.0 }, side, kind, ace, mode: 0, clock: 0.0, target: NOBODY, home, roll: 0.0, load: 1.0, burn: 0.0, reload: 6.0 + (if k < 12 { k } else { k - 12 }) as f32 * 1.7, flares: 3 + (ace * 4.0) as u32, threat: 0.0, dying: 0.0, trail: [-1, -1], seed, gun: 0.0, goal, low: 420.0, fresh: true, firing: 0.0, gone: 0.0, drawn_p: p, drawn_b: b };
+        self.jets[k] = Jet { on: true, p, v: -b.z * 230.0, b, was: M34 { t: p, ..b }, hp: if ace > 0.5 { 180.0 } else { 100.0 }, full: if ace > 0.5 { 180.0 } else { 100.0 }, side, kind, ace, mode: 0, clock: 0.0, target: NOBODY, home, roll: 0.0, load: 1.0, burn: 0.0, reload: 6.0 + (if k < 12 { k } else { k - 12 }) as f32 * 1.7, flares: 3 + (ace * 4.0) as u32, threat: 0.0, dying: 0.0, trail: [-1, -1], seed, gun: 0.0, goal, low: 420.0, fresh: true, tame: false, named: false, firing: 0.0, gone: 0.0, drawn_p: p, drawn_b: b };
     }
     /// Which player an enemy goes for: he stays with one, and others go for those who have fewer after them.
     fn quarry(&self, k: usize, j: &Jet) -> i32 {
@@ -1062,7 +1206,11 @@ impl War {
                     self.strafe(&j, tp, tv);
                 }
             }
-            if danger.0 < 2600.0 {
+            if j.tame {
+                // Straight on, for somebody who learns.
+                (want, pull, fast) = ((j.home - j.p).norm(), 2.0, 165.0);
+                j.reload = 9.0;
+            } else if danger.0 < 2600.0 {
                 // Across the missile's path, and flares when it is close.
                 let r = (danger.1 - j.p).norm();
                 let side = r.cross(UP).norm();
@@ -1171,12 +1319,32 @@ impl War {
         for k in 0..SITES {
             let mut s = self.sites[k];
             s.gone = max(s.gone - dt, 0.0);
+            if s.kind == props::TRAIN && s.full > 0.0 {
+                // A car that burns is dragged along.
+                let on = s.on;
+                self.travel(&mut s, dt, land);
+                s.on = on;
+                let front = s.ends[1].x == 0.0;
+                if front && s.on && self.rnd() < dt * 7.0 {
+                    let (a, b) = (self.rnd(), self.both());
+                    let m = self.car(&s);
+                    self.bit(Bit { p: m.point(v3(0.0, 21.0, if a > 0.5 { -19.0 } else { -11.0 })), v: v3(2.0 + b, 13.0 + 5.0 * a, 1.0), age: 0.0, life: 9.0, s0: 4.0, s1: 30.0, kind: puff::SMOKE, color: v3(0.10, 0.095, 0.09), alpha: 0.75, seed: a, heat: 0.0, spin: b * 2.0, drag: 0.25, sink: -0.4 });
+                }
+            }
+            if s.on && s.kind == props::BOMBER && s.hp < 0.7 * s.full && self.rnd() < dt * if s.hp < 0.4 * s.full { 34.0 } else { 16.0 } {
+                // The more it has taken, the more of its engines burn.
+                let (a, b, c) = (self.rnd(), self.both(), self.rnd());
+                let x = [27.0f32, -40.0, 52.0, -18.0][(c * if s.hp < 0.4 * s.full { 3.99 } else { 1.0 }) as usize & 3];
+                let m = M34::yaw(-s.yaw, s.p);
+                let fire = a > 0.55;
+                self.bit(Bit { p: m.point(v3(x, -2.0, 9.0 + 0.3 * abs(x))), v: s.v * 0.35, age: 0.0, life: if fire { 0.9 } else { 5.0 }, s0: 4.0, s1: if fire { 7.0 } else { 26.0 }, kind: if fire { puff::FIRE } else { puff::SMOKE }, color: v3(0.05, 0.045, 0.04), alpha: 0.8, seed: a, heat: 1.2, spin: b * 3.0, drag: 0.9, sink: -0.6 });
+            }
             if s.down > 0.0 {
                 s.down += dt;
                 // What burned goes on smoking.
                 if s.down < 60.0 && self.rnd() < dt * 9.0 {
                     let (a, b, c) = (self.rnd(), self.both(), self.any());
-                    let big = if s.kind == props::SHIP { 1.8 } else { 1.0 };
+                    let big = if s.kind == props::SHIP { 1.8 } else if s.kind == props::BATTLE { 5.0 } else if s.kind > props::TURRET { 2.2 } else { 1.0 };
                     let fire = a > 0.6;
                     self.bit(Bit { p: s.p + v3(c.x * 8.0 * big, 4.0, c.z * 8.0 * big), v: v3(3.0 + b, 9.0 + 5.0 * a, 1.0), age: 0.0, life: if fire { 1.6 } else { 9.0 }, s0: 4.0 * big, s1: if fire { 6.0 * big } else { 24.0 * big }, kind: if fire { puff::FIRE } else { puff::SMOKE }, color: v3(0.045, 0.042, 0.04), alpha: 0.85, seed: a, heat: 1.0, spin: b * 3.0, drag: 0.15, sink: -0.6 });
                 }
@@ -1193,16 +1361,42 @@ impl War {
                 let d = him.p - s.p;
                 let far = d.len();
                 let heli = s.kind == props::HELI;
-                let armed = s.kind == props::LAUNCHER || s.kind == props::SHIP || heli;
+                let sky = s.kind == props::TURRET;
+                let car = if s.kind == props::TRAIN { s.ends[1].x as u32 } else { 9 };
+                let great = s.kind == props::GUN || car == 1;
+                let armed = s.kind == props::LAUNCHER || s.kind == props::SHIP || heli || sky || car == 2;
+                if great && who != NOBODY {
+                    s.aim = s.aim + clamp(turn(s.aim, atan2(d.x, -d.z)), -0.5 * dt, 0.5 * dt);
+                    if self.chief && s.reload < 0.0 && far > 700.0 && far < 7000.0 && town.clear(s.p + UP * 24.0, him.p) {
+                        s.reload = 14.0 - 5.0 * self.hard + 6.0 * self.rnd();
+                        let way = v3(gpu_sin(s.aim), 0.30, -gpu_cos(s.aim));
+                        let from = if car == 1 { self.car(&s).point(v3(0.0, 22.0, -23.0)) } else { s.p + way * 42.0 + UP * 2.0 };
+                        self.flak(from, who, if car == 1 { 2.6 } else { 3.4 });
+                    }
+                }
+                // Guns against whoever comes close, in bursts.
+                s.gun -= dt;
+                let sky = sky || car == 1;
+                if (sky || s.kind == props::BOMBER) && self.chief && far < 1500.0 && s.gun < 0.0 {
+                    // Those that only pass by defend themselves less.
+                    let shy = if s.kind == props::BOMBER && !s.goal { 2.2 } else { 1.0 };
+                    s.gun = shy * if gpu_sin(self.time * 1.7 + k as f32 * 2.1) > -0.2 { 0.14 } else { 0.7 };
+                    let from = s.p + if car == 1 { UP * 16.0 } else if sky { UP * 7.0 } else { -s.v.norm() * 66.0 };
+                    let to = him.p - from;
+                    let aim = (to + (him.v - s.v) * (to.len() / 1040.0)).norm();
+                    if sky || aim.dot(s.v) < 0.0 {
+                        self.fire(from + aim * 6.0, s.v, aim, 0.050 - 0.020 * self.hard, false, false);
+                    }
+                }
                 if armed && who != NOBODY {
                     let shy = spec(him.kind).seen;
                     s.aim = s.aim + clamp(turn(s.aim, atan2(d.x, -d.z)), -1.2 * dt, 1.2 * dt);
                     // Whoever stays behind houses is not seen.
-                    if (if heli { far < 3400.0 * shy && far > 600.0 } else { far < 5200.0 * shy && d.y > 120.0 }) && s.reload < 0.0 && self.chief && self.room(who) && town.clear(s.p + UP * 5.0, him.p) {
+                    if (if heli || s.kind == props::TURRET { far < 3400.0 * shy && far > 600.0 } else { far < 5200.0 * shy && d.y > 120.0 }) && s.reload < 0.0 && self.chief && self.room(who) && town.clear(s.p + UP * 5.0, him.p) {
                         s.reload = ((27.0 - 14.0 * self.hard) + 7.0 * self.rnd()) * if heli { 2.2 } else if s.ends[0].x != 0.0 { 1.4 } else { 1.0 };
                         let dir = (d.norm() + UP * 0.35).norm();
                         let b = M34::facing(dir, UP);
-                        let p = s.p + UP * if s.kind == props::SHIP { 16.0 } else if heli { -2.0 } else { 5.0 };
+                        let p = s.p + UP * if s.kind == props::SHIP || car == 2 { 16.0 } else if heli { -2.0 } else { 5.0 };
                         self.launch(100 + k as i32, p, &b, dir * 60.0, who, 1);
                     }
                 }
@@ -1213,6 +1407,56 @@ impl War {
 
     /// Moves something that is not an aircraft of its own will.
     fn travel(&mut self, s: &mut Site, dt: f32, land: &Land) {
+        if s.kind == props::TURRET {
+            // It stands on the fortress, and falls with it.
+            let m = self.sites[FORTRESS].frame();
+            (s.p, s.v, s.yaw) = (m.point(s.ends[0]), self.sites[FORTRESS].v, self.sites[FORTRESS].yaw);
+            s.on = self.sites[FORTRESS].on;
+            return;
+        }
+        if s.kind == props::BATTLE && (self.prey - s.p).flat() < 2600.0 {
+            // Near enough to lie still.
+            s.v = s.v * exp_neg(dt * 0.4);
+        }
+        if s.kind == props::GUN {
+            let ship = &self.sites[(s.ends[1].x as usize).min(SITES - 1)];
+            (s.p, s.v, s.yaw) = (ship.frame().point(s.ends[0]), ship.v, ship.yaw);
+            return;
+        }
+        if s.kind == props::TRAIN {
+            let m = self.car(s);
+            (s.p, s.yaw) = (m.t, atan2(-m.z.x, m.z.z));
+            s.v = -m.z * self.train.1;
+            return;
+        }
+        if s.kind == props::FORT {
+            // Round and round: `ends` has the middle of its way, and how wide that is.
+            let (r, v) = (s.ends[1].x, s.ends[1].y);
+            s.aim += v / r * dt;
+            let (n, c) = (gpu_sin(s.aim), gpu_cos(s.aim));
+            s.p = s.ends[0] + v3(n * r, 0.0, -c * r);
+            s.v = v3(c, 0.0, n) * v;
+            s.yaw = atan2(s.v.x, -s.v.z);
+            return;
+        }
+        if s.kind == props::BOMBER {
+            // Straight from one place to the other. There it drops what it has brought, or is gone.
+            s.p = s.p + s.v * dt;
+            if (s.p - s.ends[0]).dot(s.v) > (s.ends[1] - s.ends[0]).dot(s.v) {
+                s.on = false;
+                if s.goal {
+                    self.through += self.chief as u32;
+                    let at = self.prey;
+                    for _ in 0..5 {
+                        let e = self.any();
+                        let p = v3(at.x + 160.0 * e.x, 0.0, at.z + 160.0 * e.z);
+                        self.boom(v3(p.x, max(height(land, p.x, p.z), 0.0) + 2.0, p.z), ZERO, 3.0, true);
+                    }
+                    self.tell(event::TOWER, at, 3.0);
+                }
+            }
+            return;
+        }
         if s.kind == props::CRUISE && self.prey.y > 0.0 {
             // Straight there, over the hills and most roofs, and down at the end.
             let r = self.prey - s.p;
@@ -1290,6 +1534,7 @@ impl War {
         self.missiles(dt, land, town);
         self.bullets(dt, land, town);
         self.posts(dt, land, town);
+        self.bursts(dt);
         for f in self.flash.iter_mut() {
             f.2 = max(f.2 - dt * 3.2, 0.0);
         }
@@ -1313,13 +1558,15 @@ impl War {
                 c.fire -= dt * 0.11;
             }
             let floor = under(land, c.p);
-            if c.p.y < floor || c.age > 16.0 {
+            // The giants fall all the way.
+            let giant = c.mesh == props::BOMBER_M as u32 || c.mesh == props::FORT_M as u32;
+            if c.p.y < floor || c.age > if giant { 60.0 } else { 16.0 } {
                 c.on = false;
                 if c.trail >= 0 {
                     self.trails[c.trail as usize].fed = false;
                 }
                 if c.p.y < floor && c.mid.len() < 0.1 {
-                    self.boom(v3(c.p.x, floor + 1.0, c.p.z), ZERO, 1.6, true);
+                    self.boom(v3(c.p.x, floor + 1.0, c.p.z), ZERO, if giant { 7.0 } else { 1.6 }, true);
                 }
             }
             self.chunks[k] = c;

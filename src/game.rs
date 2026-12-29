@@ -179,7 +179,17 @@ pub struct Game {
     pub away: f32,
     pub begin: (V3, f32),
     pub landed: bool,
+    /// How far a step of a lesson is, and how far it goes; what there is besides the mission: 1 it is there, 2 done,
+    /// 3 gone; the enemy with a name: 1 he is there, 2 shot down; and the time until he comes.
+    pub done: f32,
+    pub asked: f32,
+    pub side: u32,
+    pub named: u32,
+    pub side_t: f32,
 }
+/// Among the sites, what there is besides the mission; and the enemy with a name among the aircraft.
+pub const EXTRA: usize = 38;
+const NAMED: usize = JETS - 6;
 /// The game goes on in steps of this length, however quickly pictures follow each other.
 pub const TICK: f32 = 16667.0 * 1e-6;
 #[repr(C)]
@@ -285,12 +295,26 @@ fn ashore(w: &World, p: V3) -> V3 {
     }
     p
 }
+/// The nearest place where the sea is deep enough for something so long, all around.
+fn afloat(w: &World, p: V3, long: f32) -> V3 {
+    for k in 0..600 {
+        let (a, r) = (2.4 * k as f32, 120.0 * (k as f32).sqrt());
+        let q = v3(p.x + sin(a) * r, 0.0, p.z + cos(a) * r);
+        if (0..9).all(|i| {
+            let (b, l) = (TAU * i as f32 / 8.0, if i == 8 { 0.0 } else { long });
+            height(&w.land, q.x + sin(b) * l, q.z + cos(b) * l) < -9.0
+        }) {
+            return q;
+        }
+    }
+    p
+}
 fn site(w: &mut World, k: usize, p: V3, yaw: f32, kind: u32, hp: f32, v: V3, goal: bool) {
     // Whoever comes with friends finds it harder to break.
     let hp = if kind == props::CRUISE { hp } else { hp * (1.0 + 0.25 * (w.net.many() - 1) as f32) };
     let p = if kind == props::LAUNCHER && w.land.chart.seed != 0 { ashore(w, p) } else { p };
     let y = if kind == props::SHIP { 0.0 } else { height(&w.land, p.x, p.z) };
-    w.game.war.sites[k] = Site { on: true, p: v3(p.x, y, p.z), yaw, kind, hp, full: hp, v, reload: 5.0 + k as f32 * 2.3, goal, down: 0.0, aim: yaw, ends: [ZERO; 2], fresh: true, gone: 0.0, drawn_p: v3(p.x, y, p.z), drawn_yaw: yaw };
+    w.game.war.sites[k] = Site { on: true, p: v3(p.x, y, p.z), yaw, kind, hp, full: hp, v, reload: 5.0 + k as f32 * 2.3, goal, down: 0.0, aim: yaw, ends: [ZERO; 2], gun: 0.0, fresh: true, gone: 0.0, drawn_p: v3(p.x, y, p.z), drawn_yaw: yaw };
 }
 /// Something that goes to and fro between two places in the city, at `y` metres over the streets.
 fn patrol(w: &mut World, k: usize, kind: u32, a: (f32, f32), b: (f32, f32), y: f32, hp: f32) {
@@ -309,6 +333,93 @@ fn cruise(w: &mut World, k: usize, n: i32) {
     (s.aim, s.p.y) = (side, 70.0);
 }
 
+/// Whether a mission teaches something, and whether wingmen come along.
+pub fn teaches(mission: u32) -> bool {
+    mission == 11 || mission == 12
+}
+fn team(mission: u32) -> bool {
+    mission >= 1 && mission <= 4 || mission == 10 || mission >= 13 && mission <= 16 || sortie(mission)
+}
+/// Bombers in a wedge on their way to what they are after.
+fn raid(w: &mut World, first: usize, n: usize, a: V3, b: V3) {
+    let d = v3(b.x - a.x, 0.0, b.z - a.z).norm();
+    let side = v3(-d.z, 0.0, d.x);
+    let hp = [200.0f32, 300.0, 400.0][w.game.hard.min(2) as usize];
+    for k in 0..n {
+        let row = ((k + 1) / 2) as f32;
+        let off = side * (if k & 1 == 1 { 260.0 } else { -260.0 } * row) - d * (230.0 * row) + UP * (30.0 * row);
+        bomber(w, first + k, a + off, b + off, 165.0, hp, true);
+    }
+}
+fn bomber(w: &mut World, k: usize, a: V3, b: V3, speed: f32, hp: f32, goal: bool) {
+    let d = (b - a).norm();
+    site(w, k, a, atan2(d.x, -d.z), props::BOMBER, hp, d * speed, goal);
+    let s = &mut w.game.war.sites[k];
+    (s.p, s.ends, s.reload) = (a, [a, b], 1e9);
+}
+/// A cruise missile from one of the ships.
+fn salvo(w: &mut World, k: usize, from: V3) {
+    let at = w.game.war.prey;
+    let d = v3(at.x - from.x, 0.0, at.z - from.z).norm();
+    let v = d * (176.0 + 14.0 * w.game.war.hard) + UP * 40.0;
+    site(w, k, from, atan2(d.x, -d.z), props::CRUISE, 24.0, v, true);
+    w.game.war.sites[k].p = from + UP * 26.0;
+    let b = M34::facing(d + UP, UP);
+    w.game.war.boom(from + UP * 20.0, d * 40.0, 0.8, false);
+    let _ = b;
+}
+/// The flying fortress and its turrets.
+fn fortress(w: &mut World) {
+    let hp = [400.0f32, 600.0, 800.0][w.game.hard.min(2) as usize];
+    site(w, FORTRESS, km(-2.0, -5.0, 0.0), 0.0, props::FORT, hp, ZERO, false);
+    let s = &mut w.game.war.sites[FORTRESS];
+    (s.ends, s.aim, s.reload) = ([km(-2.0, 3.0, 4500.0), v3(8000.0, 112.0, 0.0)], 2.2, 1e9);
+    for (k, q) in props::POSTS.iter().enumerate() {
+        site(w, FORTRESS + 1 + k, ZERO, 0.0, props::TURRET, 100.0, ZERO, true);
+        let s = &mut w.game.war.sites[FORTRESS + 1 + k];
+        (s.ends, s.reload) = ([*q * props::HUGE, ZERO], 9.0 + 4.0 * k as f32);
+    }
+}
+/// The battleship, that steams towards a place, and its four great guns.
+fn battleship(w: &mut World, p: V3, to: V3) {
+    let hp = [400.0f32, 500.0, 700.0][w.game.hard.min(2) as usize];
+    let d = v3(to.x - p.x, 0.0, to.z - p.z).norm();
+    let yaw = atan2(d.x, -d.z);
+    site(w, SHIP, p, yaw, props::BATTLE, hp, d * 13.0, false);
+    w.game.war.sites[SHIP].p = v3(p.x, 0.0, p.z);
+    for (k, q) in props::GUNS.iter().enumerate() {
+        site(w, SHIP + 1 + k, p, yaw, props::GUN, [100.0f32, 150.0, 200.0][w.game.hard.min(2) as usize], ZERO, true);
+        let s = &mut w.game.war.sites[SHIP + 1 + k];
+        (s.ends, s.reload, s.aim) = ([*q, v3(SHIP as f32, 0.0, 0.0)], 4.0 + 2.2 * k as f32, if q.z < 0.0 { yaw } else { yaw + PI });
+    }
+}
+/// Among the sites, the battleship. Its guns follow it.
+const SHIP: usize = 12;
+/// The armoured train on its way: two engines, guns, missiles and freight between them.
+fn train(w: &mut World) {
+    let long = crate::rail::lay(w);
+    w.game.war.train = (max(long - [15_500.0f32, 14_000.0, 12_500.0][w.game.hard.min(2) as usize], 700.0), 30.0);
+    let mut back = 0.0;
+    for (k, kind) in [0usize, 1, 2, 3, 1, 2, 3, 3, 1, 0].iter().enumerate() {
+        let half = props::LONG[*kind] * 0.5;
+        back += half;
+        let hp = [260.0f32, 180.0, 140.0, 90.0][*kind] * [0.75f32, 1.0, 1.35][w.game.hard.min(2) as usize];
+        site(w, TRAIN + k, ZERO, 0.0, props::TRAIN, hp, ZERO, *kind != 3);
+        let s = &mut w.game.war.sites[TRAIN + k];
+        (s.ends, s.reload) = ([v3(back, 0.0, 0.0), v3(*kind as f32, 0.0, 0.0)], 8.0 + 2.7 * k as f32);
+        // The last engine looks back.
+        back += half + 1.5;
+        let m = w.game.war.car(&w.game.war.sites[TRAIN + k]);
+        let s = &mut w.game.war.sites[TRAIN + k];
+        (s.p, s.yaw, s.drawn_p) = (m.t, atan2(-m.z.x, m.z.z), m.t);
+    }
+}
+/// Among the sites, the first car of the train.
+const TRAIN: usize = 20;
+/// How far the train still has to go.
+pub fn left(w: &War) -> f32 {
+    max((w.nrail as f32 - 1.0) * STEP - 60.0 - w.train.0, 0.0)
+}
 /// Whether a mission is one that the page has laid out for a real place.
 pub fn sortie(mission: u32) -> bool {
     mission >= 21 && mission <= 25
@@ -503,6 +614,33 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
             l.night = 0.2;
             g.me.place(km(-15.6, -15.4, 1250.0), 2.05, 240.0);
         }
+        11 => {
+            // Lessons, over the open sea.
+            sky(40.0, 140.0, -0.06);
+            g.me.place(km(-18.5, 18.6, 1300.0), 0.5 * PI, 235.0);
+        }
+        12 => {
+            sky(33.0, 118.0, -0.10);
+            let q = &PLACES[HOME];
+            g.me.place(on(q, -1900.0 - 9_200.0, 0.0) + UP * 560.0, q.turn, 165.0);
+        }
+        13 => {
+            sky(34.0, 205.0, -0.03);
+            g.me.place(km(8.6, 15.5, 3700.0), -0.12, 250.0);
+        }
+        14 => {
+            sky(4.5, 292.0, 0.04);
+            l.night = 0.6;
+            g.me.place(km(-3.0, 21.5, 4900.0), 0.05, 255.0);
+        }
+        15 => {
+            sky(16.0, 230.0, 0.0);
+            l.night = 0.35;
+            g.me.place(km(14.5, 20.5, 950.0), -1.45, 240.0);
+        }
+        16 => {
+            sky(26.0, 118.0, -0.07);
+        }
         5 => {
             // The city at night, with nobody to fight.
             sky(-2.5, 262.0, -0.03);
@@ -574,7 +712,7 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
     g.war.crew[g.war.own].on = true;
     let (h, p) = (g.me.heading(), g.me.p);
     let b = g.me.b;
-    if !g.war.shared && (mission >= 1 && mission <= 4 || mission == 10 || sortie(mission) && !runway) {
+    if !g.war.shared && team(mission) && !runway {
         g.war.spawn(JETS - 1, p + b.x * 52.0 + b.z * 40.0, h, 0, 0.3, p, false);
         g.war.spawn(JETS - 2, p - b.x * 52.0 + b.z * 46.0, h, 0, 0.3, p, false);
     }
@@ -676,10 +814,55 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
             w.game.war.sites[1].on = false;
         }
     }
+    if mission == 13 {
+        let q = &base_of(HOME);
+        w.game.war.prey = *q;
+    } else if mission == 16 {
+        // Beside the train and some way ahead, so that one sees it come.
+        train(w);
+        let s = w.game.war.train.0;
+        let (a, b) = (w.game.war.along(s), w.game.war.along(s + 5200.0));
+        let d = (a - b).flat_dir();
+        let p = b - d * 1500.0 + v3(-d.z, 0.0, d.x) * 600.0;
+        let mut most = 0.0;
+        for k in 0..30 {
+            let q = p + d * (200.0 * k as f32);
+            most = max(most, height(&w.land, q.x, q.z));
+        }
+        let g = &mut w.game;
+        g.me.place(v3(p.x, most + 650.0, p.z), atan2(d.x, -d.z), 235.0);
+        g.begin = (g.me.p, g.me.heading());
+        g.war.seen(g.me.p, g.me.v, g.me.b);
+        let (h, p, b) = (g.me.heading(), g.me.p, g.me.b);
+        for (k, s) in [(JETS - 1, 1.0f32), (JETS - 2, -1.0)] {
+            g.war.spawn(k, p + b.x * (52.0 * s) + b.z * 40.0, h, 0, 0.3, p, false);
+        }
+    } else if mission == 14 {
+        fortress(w);
+    } else if mission == 15 {
+        w.game.war.prey = spots::carrier().t + UP * 24.0;
+        for (k, x, z, a) in [(1usize, -6.0f32, 22.6f32, 1.5f32), (2, -2.6, 21.2, 1.7), (3, 0.4, 23.3, 1.4)] {
+            let at = afloat(w, km(x, z, 0.0), 450.0);
+            site(w, k, at, a, props::SHIP, 180.0, v3(sin(a), 0.0, -cos(a)) * 5.0, true);
+            w.game.war.sites[k].reload = 14.0 + 7.0 * k as f32;
+        }
+        for k in 0..2 {
+            let (a, b) = (km(-1.0 + 2.6 * k as f32, 20.2, 120.0), km(1.5 + 2.6 * k as f32, 23.6, 120.0));
+            let d = (b - a).norm();
+            site(w, 10 + k, a, atan2(d.x, -d.z), props::HELI, 40.0, d * 8.0, true);
+            let s = &mut w.game.war.sites[10 + k];
+            (s.p, s.ends, s.reload) = (a, [a, b], 18.0 + 6.0 * k as f32);
+        }
+    }
     w.game.cover = w.live.cover;
     weather(w);
     stale(w);
     say(w, mission * 10 + 1);
+}
+/// The middle of an airfield, a little above it.
+fn base_of(k: usize) -> V3 {
+    let q = &PLACES[k];
+    v3(q.x * 1000.0, q.high + 4.0, q.z * 1000.0)
 }
 /// What is there from the beginning is so for everybody.
 fn stale(w: &mut World) {
@@ -691,7 +874,7 @@ fn stale(w: &mut World) {
 /// and on some islands it rains when they are first seen.
 pub fn weather(w: &mut World) {
     let c = &w.land.chart;
-    let own = if w.game.mission == 5 && c.real == 0 { 1 } else if w.game.mission == 0 && c.seed != 0 && c.real == 0 && c.dry < 0.5 && c.seed.wrapping_mul(2_654_435) >> 9 & 3 == 0 { 1 } else { 0 };
+    let own = if w.game.mission == 15 { 2 } else if w.game.mission == 5 && c.real == 0 { 1 } else if w.game.mission == 0 && c.seed != 0 && c.real == 0 && c.dry < 0.5 && c.seed.wrapping_mul(2_654_435) >> 9 & 3 == 0 { 1 } else { 0 };
     let sky = if w.weather == 0 { own } else { w.weather - 1 };
     w.game.sky = sky;
     let l = &mut w.live;
@@ -941,7 +1124,7 @@ pub fn say(w: &mut World, id: u32) {
 
 /// Things that happen once: 1 next target, 2 next camera, 3 gear, 4 weapon, 5 pause, 6 show the flow, 7 drones,
 /// 8 set the camera, 9 end the slow view, 12 go on from half way, 14 take a target by its number, 16 orders, 17 the weather,
-/// 18 friends beside the player, for tests.
+/// 18 friends beside the player, for tests, 19 on to the next step of a lesson.
 pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
     behind(w);
     match what {
@@ -974,6 +1157,18 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
             w.weather = a.clamp(0, 3) as u32;
             weather(w);
             w.game.reset = true;
+        }
+        20 => {
+            // For tests: the end of one of the enemies.
+            let by = w.game.war.myself();
+            w.game.war.harm(a, 1e6, by);
+        }
+        19 => {
+            // On to the next step of a lesson.
+            if teaches(w.game.mission) && w.game.phase < last_step(w.game.mission) {
+                let next = w.game.phase + 1;
+                lesson(w, next);
+            }
         }
         18 => w.net.parade = a as f32,
         6 => w.game.flow = !w.game.flow,
@@ -1013,7 +1208,7 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
         16 => {
             // Orders to the wingmen. The answer: 0 there are none on this flight, 1 none is left, or what was said.
             let g = &mut w.game;
-            if g.war.shared || !(g.mission >= 1 && g.mission <= 4 || g.mission == 10 || sortie(g.mission)) {
+            if g.war.shared || !team(g.mission) {
                 return 0;
             }
             if !g.war.jets[JETS - 1].on && !g.war.jets[JETS - 2].on {
@@ -1159,7 +1354,9 @@ fn cost(g: &Game, k: i32) -> f32 {
     let c = -g.me.b.z.dot(d) / max(far, 1.0);
     // What a friend aims at already comes later, so that not all go for the same.
     let taken = g.war.shared && g.war.crew.iter().enumerate().any(|(n, q)| n != g.war.own && q.on && q.look.target == k);
-    far * (1.6 - c) + if c < 0.2 { 9000.0 } else { 0.0 } + if taken { 2600.0 } else { 0.0 }
+    // What flies towards something that is guarded does not wait.
+    let hurry = if k >= 100 && g.war.sites[(k - 100) as usize].kind == props::CRUISE { 0.55 } else { 1.0 };
+    far * (1.6 - c) * hurry + if c < 0.2 { 9000.0 * hurry } else { 0.0 } + if taken { 2600.0 } else { 0.0 }
 }
 fn next_target(w: &mut World, _back: bool) {
     let g = &mut w.game;
@@ -1201,6 +1398,11 @@ fn weapons(w: &mut World, dt: f32) {
     let reach = if g.weapon == 1 { long } else if g.target >= 100 { 4200.0 } else { 3300.0 };
     // What stands behind a house cannot be locked.
     g.hidden = there && far < 7000.0 && !w.town.clear(g.me.p, tp);
+    if there && g.mission == 14 && g.target >= 100 {
+        // Nor what lies behind the hull of the fortress.
+        let s = &g.war.sites[FORTRESS];
+        g.hidden |= (1..12).any(|k| s.holds(tp + UP * if g.target == 100 + FORTRESS as i32 { 0.0 } else { 3.0 } - d * (9.0 * k as f32 / max(far, 1.0))));
+    }
     let seen = there && far < reach && nose.dot(d) > 0.88 * far && !g.hidden;
     g.lock = if seen { min(g.lock + dt * 1.9, 1.0) } else { max(g.lock - dt * 3.0, 0.0) };
     g.locked = seen && g.lock >= 1.0;
@@ -1272,7 +1474,7 @@ fn weapons(w: &mut World, dt: f32) {
     g.barrel = toward(g.barrel, if gun { 1.0 } else { 0.0 }, dt * 4.5);
     g.gun_t -= dt;
     let mut n = 0;
-    while gun && g.barrel > 0.6 && g.gun_t < 0.0 && n < 4 {
+    while gun && g.barrel > 0.6 && g.gun_t < 0.0 && n < 4 && g.ammo > 0 {
         g.gun_t += 0.0125;
         g.ammo -= 1;
         n += 1;
@@ -1307,6 +1509,11 @@ fn weapons(w: &mut World, dt: f32) {
     }
 }
 
+/// How much may come through to what the player guards, before it is lost.
+pub fn stands(g: &Game) -> u32 {
+    let more = if g.mission == 16 { return 1 } else if g.mission == 15 { 2 } else { (g.mission == 13) as u32 };
+    more + if g.hard == 0 { 3 } else { 2 }
+}
 /// How the mission goes on.
 fn script(w: &mut World, dt: f32) {
     let g = &mut w.game;
@@ -1322,11 +1529,25 @@ fn script(w: &mut World, dt: f32) {
     let many = w.net.many();
     let g = &mut w.game;
     // What came through to the tower hurts, and too much of it is the end.
-    if (g.mission == 4 || g.mission == 23) && g.war.through >= if g.hard == 0 { 3 } else { 2 } && (g.alive || shared) {
+    if g.mission == 16 {
+        // The train slows down when an engine is lost, and stops without any.
+        let n = [TRAIN, TRAIN + 9].iter().filter(|k| g.war.sites[**k].on).count();
+        g.war.train.1 = toward(g.war.train.1, [0.0f32, 17.0, 30.0][n], dt * 2.0);
+        g.war.train.0 += g.war.train.1 * dt;
+        if left(&g.war) <= 0.0 && g.war.through == 0 {
+            g.war.through = 9;
+            let p = g.war.sites[TRAIN].p;
+            g.war.tell(event::TOWER, p, 3.0);
+        }
+    }
+    if (g.mission == 4 || g.mission == 23 || g.mission == 13 || g.mission == 15 || g.mission == 16) && g.war.through >= stands(g) && (g.alive || shared) {
         if g.waves != 9 {
             g.waves = 9;
             g.clock = 0.0;
-            let id = if g.mission == 4 { 47 } else { 239 };
+            let id = match g.mission {
+                4 => 47,
+                m => m * 10 + 9,
+            };
             announce(w, id);
         } else if g.clock > 4.5 {
             g.ended = 3;
@@ -1344,6 +1565,9 @@ fn script(w: &mut World, dt: f32) {
     let mut talk = 0;
     if g.ended != 0 {
         return;
+    }
+    if teaches(g.mission) {
+        return learn(w, dt);
     }
     if shared {
         // It is lost when nobody is left who can come back.
@@ -1568,6 +1792,201 @@ fn script(w: &mut World, dt: f32) {
                 talk = 106;
             }
         }
+        (13, 0) => {
+            if g.clock > 6.0 {
+                let to = g.war.prey;
+                raid(w, 20, 3, km(1.5, -16.5, 4700.0), v3(to.x, 4300.0, to.z));
+                for k in 0..if hard < 0.25 { 2 } else { 3 } {
+                    w.game.war.spawn(k, km(2.6 + 0.6 * k as f32, -9.0, 5000.0 + 120.0 * k as f32), PI - 0.3, 1, 0.0, p, false);
+                }
+                next(&mut w.game);
+                announce(w, 132);
+            }
+            return;
+        }
+        (13, 1) => {
+            if goals == 0 {
+                next(g);
+                talk = 133;
+            }
+        }
+        (13, 2) => {
+            if g.clock > 7.0 {
+                let to = g.war.prey;
+                raid(w, 20, if hard < 0.75 { 2 } else { 3 }, km(-17.0, 4.0, 4100.0), v3(to.x, 3900.0, to.z));
+                for k in 0..if hard < 0.75 { 2 } else { 3 } {
+                    w.game.war.spawn(4 + k, km(-9.5, 5.0 + 0.6 * k as f32, 4500.0 + 130.0 * k as f32), 1.9, 1, if k == 0 { 0.7 + 0.4 * hard } else { 0.1 }, p, true);
+                }
+                next(&mut w.game);
+                announce(w, 134);
+            }
+            return;
+        }
+        (13, 3) => {
+            if goals == 0 && foes == 0 {
+                next(g);
+                talk = 135;
+            }
+        }
+        (14, 0) => {
+            if g.clock > 8.0 {
+                let f = g.war.sites[FORTRESS].p;
+                for k in 0..if hard < 0.25 { 2 } else { 3 } {
+                    g.war.spawn(k, f + v3(300.0 * k as f32 - 300.0, 260.0, 500.0), PI, 1, 0.1, f, false);
+                }
+                next(g);
+                talk = 142;
+            }
+        }
+        (14, 1) => {
+            if goals <= 3 {
+                let f = g.war.sites[FORTRESS].p;
+                for k in 0..if hard < 0.75 { 2 } else { 3 } {
+                    g.war.spawn(4 + k, f + v3(240.0 * k as f32 - 240.0, 180.0, 200.0), atan2(p.x - f.x, f.z - p.z), 1, if k == 0 { 0.7 + 0.4 * hard } else { 0.2 }, f, false);
+                }
+                next(g);
+                talk = 143;
+            }
+        }
+        (14, 2) => {
+            if goals == 0 {
+                g.war.sites[FORTRESS].goal = true;
+                if g.alive {
+                    g.target = 100 + FORTRESS as i32;
+                }
+                next(g);
+                talk = 144;
+            }
+        }
+        (14, 3) => {
+            if !g.war.sites[FORTRESS].on {
+                g.boom_t = 0.0;
+                next(g);
+                talk = 145;
+            }
+        }
+        (14, 4) => {
+            // It breaks apart for a while.
+            g.boom_t -= dt;
+            if g.boom_t < 0.0 && g.clock < 7.0 {
+                g.boom_t = 0.16;
+                let (a, b, c) = (g.war.both(), g.war.any(), g.war.rnd());
+                let f = &g.war.sites[FORTRESS];
+                let at = f.p + f.v * (g.clock * 0.7) - UP * (4.0 * g.clock * g.clock) + f.frame().x * (85.0 * a) + b * 12.0;
+                g.war.boom(at, f.v * 0.6, 1.4 + 2.2 * c, false);
+                g.shake = max(g.shake, 0.4);
+            }
+            if g.clock > 10.0 {
+                g.ended = 1;
+            }
+        }
+        (15, 0) => {
+            if g.clock > 7.0 {
+                for k in 0..if hard < 0.25 { 1 } else { 2 } {
+                    g.war.spawn(k, km(2.0 + 0.5 * k as f32, 18.5, 900.0 + 120.0 * k as f32), 1.6, 1, 0.0, p, false);
+                }
+                next(g);
+                talk = 152;
+            }
+        }
+        (15, 1) => {
+            // As long as a ship swims it sends one after the other.
+            if g.waves < 4 + g.hard && g.clock > 20.0 + (50.0 - 12.0 * hard) * g.waves as f32 {
+                let k = g.waves;
+                g.waves += 1;
+                let from = (0..3).map(|i| 1 + (i + k as usize) % 3).find(|i| g.war.sites[*i].on).map(|i| g.war.sites[i].p);
+                if let Some(from) = from {
+                    salvo(w, 22 + k as usize, from);
+                    if k == 0 {
+                        announce(w, 156);
+                    }
+                }
+                return;
+            }
+            if goals == 0 {
+                next(g);
+                talk = 153;
+            }
+        }
+        (15, 2) => {
+            if g.clock > 6.0 {
+                // Out of the rain comes what the others had only covered.
+                let to = g.war.prey;
+                let at = afloat(w, km(-3.2, 22.6, 0.0), 700.0);
+                battleship(w, at, to);
+                let g = &mut w.game;
+                for k in 0..if hard < 0.75 { 2 } else { 3 } {
+                    let a = 3.6 + 0.45 * k as f32;
+                    g.war.spawn(k, v3(p.x + 7600.0 * sin(a), 1200.0 + 130.0 * k as f32, p.z - 7600.0 * cos(a)), a + PI, 1, if k == 0 { 0.7 + 0.4 * hard } else { 0.1 }, p, false);
+                }
+                next(g);
+                announce(w, 154);
+            }
+            return;
+        }
+        (15, 3) => {
+            if goals == 0 {
+                g.war.sites[SHIP].goal = true;
+                if g.alive {
+                    g.target = 100 + SHIP as i32;
+                }
+                next(g);
+                talk = 157;
+            }
+        }
+        (15, 4) => {
+            if !g.war.sites[SHIP].on {
+                g.boom_t = 0.0;
+                next(g);
+                talk = 155;
+            }
+        }
+        (15, 5) => {
+            // Its magazines go one after the other.
+            g.boom_t -= dt;
+            if g.boom_t < 0.0 && g.clock < 6.5 {
+                g.boom_t = 0.22;
+                let (a, c) = (g.war.both(), g.war.rnd());
+                let m = g.war.sites[SHIP].frame();
+                let at = m.point(v3(9.0 * (c - 0.5), 24.0 + 20.0 * c, 170.0 * a));
+                g.war.boom(at, UP * 14.0, 2.0 + 3.0 * c, true);
+            }
+            if g.clock > 10.0 {
+                g.ended = 1;
+            }
+        }
+        (16, 0) => {
+            if g.clock > 8.0 {
+                let q = g.war.sites[TRAIN].p;
+                for k in 0..if hard < 0.25 { 1 } else { 2 } {
+                    g.war.spawn(k, q + v3(300.0 * k as f32, 900.0, 500.0), atan2(p.x - q.x, q.z - p.z), 1, 0.0, q, false);
+                }
+                next(g);
+                talk = 162;
+            }
+        }
+        (16, 1) => {
+            if goals <= 4 {
+                let q = g.war.sites[TRAIN].p;
+                for k in 0..if hard < 0.75 { 2 } else { 3 } {
+                    let a = 2.0 + 0.4 * k as f32;
+                    g.war.spawn(3 + k, v3(q.x + 6500.0 * sin(a), q.y + 1500.0 + 130.0 * k as f32, q.z - 6500.0 * cos(a)), a + PI, 1, if k == 0 { 0.7 + 0.4 * hard } else { 0.1 }, q, false);
+                }
+                next(g);
+                talk = 163;
+            }
+        }
+        (16, 2) => {
+            if goals == 0 {
+                next(g);
+                talk = 165;
+            }
+        }
+        (16, 3) => {
+            if g.clock > 8.0 {
+                g.ended = 1;
+            }
+        }
         (21..=25, 0) => {
             // With others it begins when most are up.
             let up = if shared {
@@ -1652,7 +2071,7 @@ fn script(w: &mut World, dt: f32) {
                 g.ended = 1;
             }
         }
-        (10, 5) | (4, 4) | (1, 4) | (2, 3) | (3, 4) => {
+        (10, 5) | (4, 4) | (1, 4) | (2, 3) | (3, 4) | (13, 4) => {
             if g.clock > 7.0 {
                 g.ended = 1;
             }
@@ -1661,9 +2080,340 @@ fn script(w: &mut World, dt: f32) {
     }
     if talk != 0 {
         announce(w, talk);
-        if talk == 13 || talk == 23 || talk == 33 || talk == 43 || talk == 103 {
+        if talk == 13 || talk == 23 || talk == 33 || talk == 43 || talk == 103 || talk == 133 || talk == 143 || talk == 153 || talk == 163 {
             keep(w);
         }
+    }
+}
+
+/// What else there is in a mission: in which part it comes and when, what it is, from where to where, in kilometres, how
+/// high and how fast, and what it takes.
+fn extra(mission: u32) -> Option<(u32, f32, u32, (f32, f32), (f32, f32), f32, f32, f32)> {
+    Some(match mission {
+        1 => (1, 22.0, props::BOMBER, (-9.0, 3.0), (14.0, -5.0), 3500.0, 150.0, 180.0),
+        2 => (1, 6.0, props::HELI, (-6.4, -10.2), (-2.2, -7.4), 420.0, 8.0, 40.0),
+        3 => (1, 14.0, props::BOMBER, (3.0, 20.0), (7.0, -14.0), 4300.0, 160.0, 220.0),
+        4 => (1, 35.0, props::HELI, (-2048.0 * 0.001, 10.4), (-2048.0 * 0.001, 13.9), 330.0, 8.0, 40.0),
+        10 => (0, 7.0, props::HELI, (-12.6, -14.6), (-9.6, -12.8), 150.0, 8.0, 40.0),
+        13 => (1, 30.0, props::BOMBER, (-8.0, 4.0), (16.0, 3.0), 5600.0, 170.0, 180.0),
+        14 => (1, 12.0, props::BOMBER, (-14.0, 12.0), (13.0, -8.0), 5300.0, 160.0, 180.0),
+        15 => (1, 25.0, props::SHIP, (12.6, 18.9), (12.6, 18.9), 0.0, 4.0, 160.0),
+        16 => (1, 20.0, props::HELI, (-5.0, -8.0), (-1.5, -6.0), 420.0, 8.0, 40.0),
+        21..=25 => (1, 24.0, props::BOMBER, (-9.0, 4.0), (10.0, -4.0), 1900.0, 150.0, 180.0),
+        _ => return None,
+    })
+}
+/// Brings it, sees what becomes of it, and sends somebody with a name after whoever has done it.
+fn besides(w: &mut World, dt: f32) {
+    let Some((phase, wait, kind, a, b, y, speed, hp)) = extra(w.game.mission) else { return };
+    let mission = w.game.mission;
+    if w.game.war.shared || w.game.ended != 0 {
+        return;
+    }
+    if w.game.side == 0 {
+        if w.game.phase != phase {
+            return;
+        }
+        w.game.side_t += dt;
+        if w.game.side_t < wait {
+            return;
+        }
+        // Over a real place everything lies around its middle, or around what the mission is about.
+        let at = w.game.war.train.0 + 3500.0;
+        let mid = if mission == 16 { let q = w.game.war.along(at); v3(q.x + 3200.0, 0.0, q.z + 7000.0) } else if sortie(mission) { v3(w.plan[5], 0.0, w.plan[7]) } else if w.land.chart.real != 0 { if mission == 1 { km(6.0, -10.0, 0.0) } else { km(-7.0, -9.0, 0.0) } } else { ZERO };
+        let (mut a, mut b) = (km(a.0, a.1, 0.0) + mid, km(b.0, b.1, 0.0) + mid);
+        let mut most: f32 = 0.0;
+        for k in 0..=24 {
+            let q = mix3(a, b, k as f32 / 24.0);
+            most = max(most, max(height(&w.land, q.x, q.z), if w.town.real { w.town.below(v3(q.x, 5000.0, q.z)) } else { 0.0 }));
+        }
+        let y = if sortie(mission) || w.land.chart.real != 0 { most + 1500.0 } else if kind == props::HELI { max(most + 90.0, y) } else { max(most + 400.0, y) };
+        (a.y, b.y) = (y, y);
+        if kind == props::BOMBER {
+            bomber(w, EXTRA, a, b, speed, hp, false);
+        } else {
+            let d = if (b - a).len() > 1.0 { (b - a).norm() } else { v3(0.0, 0.0, -1.0) };
+            site(w, EXTRA, a, atan2(d.x, -d.z), kind, hp, d * speed, false);
+            let s = &mut w.game.war.sites[EXTRA];
+            s.reload = 25.0;
+            if kind == props::HELI {
+                (s.p, s.ends) = (a, [a, b]);
+            }
+        }
+        w.game.side = 1;
+        w.game.side_t = 0.0;
+        announce(w, 300 + mission);
+        return;
+    }
+    let g = &mut w.game;
+    if g.side == 1 && !g.war.sites[EXTRA].on {
+        let p = g.war.sites[EXTRA].p;
+        if g.war.sites[EXTRA].hp > 0.0 {
+            g.side = 3;
+            announce(w, 390);
+            return;
+        }
+        g.side = 2;
+        g.side_t = 7.0;
+        // It is worth the trouble: whole again, or nearly, and with more to shoot.
+        g.war.hurt = if g.alive { max(g.war.hurt - 60.0, 0.0) } else { g.war.hurt };
+        (g.missiles, g.specials, g.flares) = (g.missiles + 12, g.specials + 4, g.flares + 10);
+        g.war.score += 1500;
+        g.war.tell(event::SIDE, p, 1.0);
+        return;
+    }
+    if g.side == 2 && g.named == 0 && g.side_t > 0.0 {
+        g.side_t -= dt;
+        let busy = g.war.jets.iter().any(|j| j.on && j.side == 1) || g.war.sites.iter().any(|s| s.on && s.goal);
+        if g.side_t <= 0.0 && busy && g.alive {
+            let (p, d) = (g.me.p, g.me.v.flat_dir());
+            let q = p + d * 7000.0 + v3(-d.z, 0.0, d.x) * 2600.0;
+            let y = max(max(height(&w.land, q.x, q.z), 0.0) + 900.0, p.y + 200.0);
+            let hard = g.war.hard;
+            g.war.spawn(NAMED, v3(q.x, y, q.z), atan2(-d.x, d.z), 1, 0.55 + 0.25 * hard, p, false);
+            g.war.jets[NAMED].named = true;
+            g.war.jets[NAMED].reload = 7.0;
+            g.named = 1;
+            announce(w, 360 + mission);
+        }
+    }
+    let g = &mut w.game;
+    if g.named == 1 && !g.war.jets[NAMED].on {
+        g.named = 2;
+        let p = g.war.jets[NAMED].p;
+        g.war.score += 2500;
+        g.war.tell(event::NAMED, p, mission as f32);
+        announce(w, 391);
+    }
+}
+
+// ---------------------------------------------------------------- lessons
+fn last_step(mission: u32) -> u32 {
+    if mission == 11 { 10 } else { 6 }
+}
+/// Which way things are laid out for somebody who learns: ahead of him, and back to the middle when he has strayed.
+fn way(g: &Game) -> V3 {
+    let d = g.me.v.flat_dir();
+    let home = km(-9.0, 18.8, 0.0) - g.me.p;
+    let far = home.flat();
+    (d * 1.0 + home.flat_dir() * smooth(5500.0, 9500.0, far) * 1.6).flat_dir()
+}
+/// The rings that are still to be flown through, from the one at hand on.
+fn rings(w: &mut World) {
+    let g = &mut w.game;
+    let d = way(g);
+    let side = v3(-d.z, 0.0, d.x);
+    let low = max(g.me.p.y, 700.0);
+    let mut q = v3(g.me.p.x, low, g.me.p.z);
+    for k in 0..5usize {
+        if k >= g.gate as usize {
+            let (x, y) = [(0.0f32, 40.0f32), (330.0, 150.0), (-420.0, 40.0), (-240.0, -170.0), (0.0, 0.0)][k];
+            q = q + d * (if k == g.gate as usize { 1700.0 } else { 1500.0 }) + side * x + UP * y;
+            q.y = clamp(q.y, 500.0, 2600.0);
+            g.gates[k] = q;
+        }
+    }
+    g.ngates = 4;
+}
+/// Something that only flies ahead, to be shot at.
+fn tame(w: &mut World, k: usize, far: f32, x: f32, hp: f32) {
+    let g = &mut w.game;
+    let d = way(g);
+    let p = g.me.p + d * far + v3(-d.z, 0.0, d.x) * x + UP * 60.0;
+    let p = v3(p.x, clamp(p.y, 600.0, 4000.0), p.z);
+    g.war.spawn(k, p, atan2(d.x, -d.z), 1, 0.0, p + d * 60_000.0, true);
+    let j = &mut g.war.jets[k];
+    (j.tame, j.hp, j.full, j.flares, j.gun) = (true, hp, hp, 0, 1e9);
+    j.v = d * 170.0;
+}
+/// A step of a lesson begins.
+fn lesson(w: &mut World, step: u32) {
+    let g = &mut w.game;
+    (g.phase, g.clock, g.done, g.ngates, g.gate) = (step, 0.0, 0.0, 0, 0);
+    g.asked = if g.mission == 11 { [0.0f32, 4.0, 1.0, 1.0, 1.5, 0.8, 2.0, 1.0, 1.0, 1.0, 0.0][step.min(10) as usize] } else { [0.0f32, 1.0, 1.0, 5.0, 1.0, 1.0, 0.0][step.min(6) as usize] };
+    for j in g.war.jets.iter_mut() {
+        j.on = false;
+    }
+    for s in g.war.sites.iter_mut() {
+        s.on = false;
+    }
+    let mission = g.mission;
+    if mission == 11 {
+        match step {
+            1 => rings(w),
+            6 => {
+                tame(w, 0, 2500.0, 130.0, 60.0);
+                tame(w, 1, 2900.0, -170.0, 60.0);
+            }
+            7 => tame(w, 0, 850.0, 0.0, 42.0),
+            9 => {
+                // A target on the water ahead, or on land where there is none.
+                let d = way(&w.game);
+                let mut at = w.game.me.p + d * 5200.0;
+                for k in 0..16 {
+                    let a = 0.4 * (k / 2) as f32 * if k & 1 == 0 { 1.0 } else { -1.0 };
+                    let q = w.game.me.p + (d * cos(a) + v3(-d.z, 0.0, d.x) * sin(a)) * 5200.0;
+                    if height(&w.land, q.x, q.z) < -15.0 {
+                        at = q;
+                        break;
+                    }
+                }
+                let sea = height(&w.land, at.x, at.z) < -1.0;
+                site(w, 1, at, 0.7, if sea { props::SHIP } else { props::DEPOT }, 90.0, ZERO, true);
+                w.game.war.sites[1].reload = 1e9;
+            }
+            _ => {}
+        }
+    } else if step == 3 {
+        // Down a slope of three degrees.
+        let q = w.land.chart.places[HOME];
+        let edge = -q.long * 1000.0;
+        for (k, d) in [4400.0f32, 3200.0, 2150.0, 1250.0, 520.0].iter().enumerate() {
+            w.game.gates[k] = on(&q, edge - d, 0.0) + UP * (14.0 + 0.054 * d);
+        }
+        w.game.gates[5] = on(&q, edge + 200.0, 0.0) + UP * 6.0;
+        w.game.ngates = 5;
+    }
+    say(w, mission * 10 + if step >= last_step(mission) { 9 } else { step.min(8) });
+}
+fn learn(w: &mut World, dt: f32) {
+    let World { game: g, land, .. } = w;
+    let last = last_step(g.mission);
+    // Nobody is hurt here, and nothing runs out.
+    g.war.hurt = if g.alive { 0.0 } else { g.war.hurt };
+    (g.missiles, g.ammo, g.flares) = (g.missiles.max(20), g.ammo.max(900), g.flares.max(10));
+    if !g.alive {
+        if g.clock > 2.4 {
+            let step = if g.mission == 12 { 1 } else { g.phase };
+            let spare = g.spare;
+            g.after_at = g.begin.0;
+            return_(w);
+            let g = &mut w.game;
+            g.spare = spare;
+            g.me.place(g.begin.0, g.begin.1, if g.mission == 12 { 165.0 } else { 235.0 });
+            g.war.seen(g.me.p, g.me.v, g.me.b);
+            (g.was_b, g.was_p) = (g.me.b, g.me.p);
+            lesson(w, step);
+        }
+        return;
+    }
+    let c = &g.me;
+    let mut full = false;
+    let ring = |g: &Game, wide: f32| {
+        // Through it, past it, or not there yet.
+        let k = g.gate as usize;
+        let d = if k == 0 { (g.gates[1] - g.gates[0]).norm() } else { (g.gates[k] - g.gates[k - 1]).norm() };
+        let (a, b) = ((g.was_p - g.gates[k]).dot(d), (g.me.p - g.gates[k]).dot(d));
+        if b >= 0.0 && a < 0.0 {
+            let q = g.was_p + (g.me.p - g.was_p) * (a / (a - b)) - g.gates[k];
+            if q.len() < wide { 1 } else { 2 }
+        } else if b > 260.0 {
+            2
+        } else {
+            0
+        }
+    };
+    match (g.mission, g.phase) {
+        (11, 0) | (12, 0) => full = g.clock > 3.0,
+        (11, 1) => {
+            let r = ring(g, 75.0);
+            if r == 1 {
+                g.gate += 1;
+                g.done += 1.0;
+                let p = g.me.p;
+                g.war.tell(event::GATE, p, g.done);
+            } else if r == 2 {
+                rings(w);
+                return;
+            }
+        }
+        (11, 2) => g.done = clamp((c.speed - 235.0) / 57.0, 0.0, 1.0),
+        (11, 3) => g.done = clamp((285.0 - c.speed) / 104.0, 0.0, 1.0),
+        (11, 4) => g.done += if abs(c.pedal) > 0.4 { dt } else { 0.0 },
+        (11, 5) => g.done += if c.sharp > 0.5 && c.load > 5.5 { dt } else { 0.0 },
+        (11, 6) | (11, 7) => {
+            let n = if g.phase == 6 { 2 } else { 1 };
+            let up = g.war.jets[..n].iter().filter(|j| j.on).count();
+            g.done = (n - up) as f32;
+            // Whoever has lost them gets new ones.
+            let lost = g.war.jets[..n].iter().any(|j| j.on && ((j.p - g.me.p).len() > 7500.0 || g.clock > 6.0 && (j.p - g.me.p).dot(g.me.v) < 0.0 && (j.p - g.me.p).len() > 1500.0));
+            if lost {
+                let (step, was) = (g.phase, g.done);
+                let _ = was;
+                for k in 0..n {
+                    if w.game.war.jets[k].on {
+                        tame(w, k, if step == 6 { 2500.0 } else { 850.0 }, if step == 6 { 130.0 - 300.0 * k as f32 } else { 0.0 }, if step == 6 { 60.0 } else { 42.0 });
+                    }
+                }
+                return;
+            }
+        }
+        (11, 8) => {
+            let me = g.war.myself();
+            let hot = g.war.shots.iter().any(|s| s.on && s.target == me && !s.lost);
+            if hot && g.war.crew[g.war.own].flare > 0.0 {
+                g.done = 1.0;
+                for s in g.war.shots.iter_mut() {
+                    s.lost = true;
+                }
+            } else if !hot && g.clock > 3.0 {
+                // From behind, so that there is time to hear it come.
+                g.clock = -3.0;
+                let d = g.me.v.flat_dir();
+                let p = g.me.p - d * 3300.0 + v3(-d.z, 0.0, d.x) * 700.0 + UP * 150.0;
+                let b = M34::facing(g.me.p - p, UP);
+                g.war.launch(JETS as i32 - 5, p, &b, (g.me.p - p).norm() * 330.0, me, 0);
+            }
+        }
+        (11, 9) => {
+            g.done = (!g.war.sites[1].on) as i32 as f32;
+            if g.war.sites[1].on && (g.war.sites[1].p - g.me.p).flat() > 9500.0 {
+                lesson(w, 9);
+                return;
+            }
+        }
+        (12, 1) => g.done = clamp((165.0 - c.speed) / 62.0, 0.0, 1.0),
+        (12, 2) => g.done = c.gear,
+        (12, 3) => {
+            let r = ring(g, 150.0);
+            if r != 0 {
+                g.gate += 1;
+                g.done += 1.0;
+                let p = g.me.p;
+                g.war.tell(if r == 1 { event::GATE } else { event::PAST }, p, g.done);
+            }
+            full = c.ground;
+        }
+        (12, 4) => g.done = c.ground as i32 as f32,
+        (12, 5) => g.done = if c.ground { clamp((90.0 - c.speed) / 62.0, 0.0, 1.0) } else { 0.0 },
+        _ => {
+            if g.clock > 5.0 {
+                g.ended = 1;
+            }
+            return;
+        }
+    }
+    if g.mission == 12 && g.phase < 6 {
+        // Past the end of the runway, or far beside it: once more.
+        let q = &land.chart.places[HOME];
+        let d = g.me.p - on(q, 0.0, 0.0);
+        let along = d.x * sin(q.turn) - d.z * cos(q.turn);
+        if along > q.long * 1000.0 + 200.0 && !(g.me.ground && g.me.speed < 60.0) || abs(d.x * cos(q.turn) + d.z * sin(q.turn)) > 3500.0 {
+            let (p, h) = g.begin;
+            g.me.place(p, h, 165.0);
+            (g.was_b, g.was_p, g.reset) = (g.me.b, g.me.p, true);
+            (g.trails, g.contrails) = ([-1, -1], [-1, -1]);
+            lesson(w, 1);
+            say(w, 128);
+            return;
+        }
+    }
+    if full || g.asked > 0.0 && g.done >= g.asked - 0.01 {
+        let (p, next) = (g.me.p, (g.phase + 1).min(last));
+        if g.phase > 0 {
+            g.war.tell(event::STEP, p, g.phase as f32);
+        }
+        lesson(w, next);
     }
 }
 
@@ -1896,6 +2646,9 @@ fn tick(w: &mut World, dt: f32) {
                     }
                 }
             }
+            if let (false, Some(out)) = (enters || wall, g.war.giant(c.p, c.v, up)) {
+                (g.dodge, g.force, wall) = (out, 1.0, true);
+            }
             // Slower is tighter.
             g.slowed = g.saving > 0.0 && far < 1e8 && c.speed > 200.0;
             if g.slowed {
@@ -2018,8 +2771,8 @@ fn tick(w: &mut World, dt: f32) {
             let e = c.p + c.b.dir(q - cg);
             touch |= e.y < w.town.stand(&w.land, e) - 0.4;
         }
-        // A house, a bridge or a mast.
-        let mut wall = false;
+        // A house, a bridge or a mast; or one of the giants in the air.
+        let mut wall = g.war.sites.iter().any(|s| s.kind >= props::BOMBER && s.holds(c.p));
         let fin = v3(own.fx + own.fhigh * sin(own.lean), own.fy + own.fhigh * cos(own.lean) - 0.6, own.ftip.1);
         for q in [v3(0.0, 0.0, z0 - 0.75), v3(0.0, 0.0, -3.0), v3(0.0, 0.0, z1 - 2.3), tip, left, tip * 0.5, left * 0.5, fin, v3(-fin.x, fin.y, fin.z)] {
             wall |= w.town.hits(c.p + c.b.dir(q - cg), 0.2);
@@ -2127,13 +2880,14 @@ fn tick(w: &mut World, dt: f32) {
     world_goes_on(w, dt);
     let g = &mut w.game;
     if g.view != view::TITLE {
-        if g.ngates > 0 {
+        if g.ngates > 0 && !teaches(g.mission) {
             fly_course(w, dt);
         }
         if (w.game.mission == 0 || w.game.mission == 5) && w.game.alive {
             explore(w);
         }
         script(w, dt);
+        besides(w, dt);
         if w.game.war.chief {
             reinforce(w);
         }

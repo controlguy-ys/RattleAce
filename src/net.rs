@@ -513,7 +513,7 @@ fn happen(w: &mut World, from: usize, q: &Word) {
             if lead && !g.war.chief {
                 let s = &mut g.war.sites[q.a as usize];
                 let yaw = atan2(q.v.x, -q.v.z);
-                *s = Site { on: true, p: q.p, yaw, kind: (q.b & 15) as u32, hp: q.much, full: q.much, v: q.v, reload: 9.0, goal: q.b & 16 != 0, down: 0.0, aim: q.d.x, ends: [ZERO; 2], fresh: false, gone: 0.0, drawn_p: q.p, drawn_yaw: yaw };
+                *s = Site { on: true, p: q.p, yaw, kind: (q.b & 15) as u32, hp: q.much, full: q.much, v: q.v, reload: 9.0, goal: q.b & 16 != 0, down: 0.0, aim: q.d.x, ends: [ZERO; 2], gun: 0.0, fresh: false, gone: 0.0, drawn_p: q.p, drawn_yaw: yaw };
             }
         }
         word::SAY => {

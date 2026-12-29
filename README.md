@@ -6,17 +6,16 @@
 
 | | |
 |---|---|
+| ![공중요새](docs/fortress.jpg) | ![장갑열차](docs/train.jpg) |
+| ![초대형 폭격기](docs/bombers.jpg) | ![폭풍 속의 전함](docs/battleship.jpg) |
 | ![해 질 녘의 도시](docs/city.jpg) | ![빌딩 사이](docs/canyon.jpg) |
 | ![밤의 강](docs/neon.jpg) | ![조종석](docs/cockpit.jpg) |
-| ![미사일 시점](docs/missile.jpg) | ![격추](docs/kill.jpg) |
-| ![산맥 관통 터널](docs/tunnel.jpg) | ![터널 입구](docs/fjord.jpg) |
 | ![고원 호수](docs/lake.jpg) | ![항공모함](docs/carrier.jpg) |
-| ![비 오는 날의 조종석](docs/rain.jpg) | ![숲 위 저공](docs/low.jpg) |
-| ![서울](docs/seoul.jpg) | ![뉴욕](docs/newyork.jpg) |
+| ![비 오는 날의 조종석](docs/rain.jpg) | ![서울](docs/seoul.jpg) |
 
 ## 실행
 
-빌드한 파일이 `web/v15`에 들어 있어 Node.js만 있으면 된다.
+빌드한 파일이 `web/v16`에 들어 있어 Node.js만 있으면 된다.
 
 ```
 node tools/serve.mjs
@@ -26,11 +25,24 @@ http://localhost:8795 를 연다.
 
 ## 할 거리
 
+| 훈련 | 단계마다 할 일과 지금 쓰는 장치(키보드, 게임패드, 터치)의 키를 보여 준다. Enter로 건너뛴다 |
+|---|---|
+| 기본 훈련 | 링 통과, 가속과 감속, 러더, 하이 G 턴, 미사일, 기총, 플레어, 지상 공격. 다치지 않고, 떨어지면 그 단계부터 다시 |
+| 착륙 훈련 | 감속, 바퀴, 3도 강하, 접지, 제동 |
+
 | 임무 | 내용 |
 |---|---|
 | 새벽 초계 / 분지의 불 / 맨티스 | 공중전 / 함대와 기지 공격 / 적 에이스 편대 |
+| 까마귀 떼 | 날개폭 143m, 엔진 여덟 개짜리 폭격기 편대가 비행장에 닿기 전에 떨어뜨린다 |
+| 강철 지네 | 산에서 비행장까지 놓인 철로를 따라 500m 길이의 장갑열차가 내려온다. 무장 차량과 앞뒤 기관차를 부순다. 기관차를 잃으면 느려지고, 붉은 화물차는 옆 칸까지 날려 버린다 |
+| 성난 바다 | 뇌우 속에서 항공모함을 지키며 구축함 세 척을 잡으면, 길이 405m의 전함이 나온다. 주포 네 기를 부순 뒤 함교를 친다 |
+| 공중요새 | 구름 위를 도는 날개폭 295m의 요새. 등 위의 포탑 여섯 개는 위에서, 배 밑의 동력로는 아래에서만 맞는다 |
 | 유리 협곡 | 초고층 도심에서 헬기와 방공차량을 잡고, 강을 따라 오는 순항 미사일로부터 중앙 타워를 지킨다 |
 | 강철 목구멍 | 산맥을 뚫은 터널로 들어가 동력로를 파괴하고, 무너지기 전에 반대쪽으로 빠져나온다 |
+
+모든 임무에는 부르지 않아도 되는 보조 목표(수송기, 지휘 헬기, 정보수집함 등)가 하나씩 지나가고, 잡으면 기체가 수리되고 무장이 채워지며 이름 있는 에이스가 찾아온다. 완료, 보조 목표, 에이스가 각각 별 하나다. "기록"에는 계급, 훈장 스무 개, 에이스 명부가 남는다.
+
+큰 포는 앞으로 갈 자리를 겨누고 쏘며, 포탄이 터진 자리에 검은 연기가 남는다. 곧게 날지 않으면 피할 수 있다. 비행 보조는 거대한 기체와 배도 피한다.
 
 | 코스 | 링을 차례로 지나며 시간을 잰다. 놓치면 3초가 더해지고, 시간에 따라 메달을 받는다 |
 |---|---|
@@ -180,6 +192,7 @@ src/*.rs ─ Rattle 컴파일러(WSL) ─ IR ─┬─ backend/ir2wasm.mjs ─ W
 | `jet.rs`, `pit.rs`, `props.rs`, `mesh.rs` | 기체, 조종석, 소품, 도형과 상자 나무 |
 | `kern.rs`, `film.rs` | 1차 광선 → 그림자 → 간접광 → 반사 → 누적·잡음 제거 → 구름 → 합성 → 업스케일 → 블룸 → 현상 |
 | `air.rs`, `cloud.rs`, `sea.rs`, `land.rs`, `shade.rs` | 대기 산란, 볼류메트릭 구름, FFT 파도, 지형 광선, 재질 |
+| `rail.rs` | 장갑열차의 철로: 가장 완만한 길 찾기, 곡선, 다리와 절토 |
 | `spots.rs` | 도시 밖의 장소: 모델, 배치, 충돌용 상자, 배와 여객기의 길 |
 | `town.rs` | 도시: 거리, 탑, 간판, 다리와 충돌용 상자, 건물 사이에서 빠져나갈 길 찾기 |
 | `hangar.rs` | 기체 18종의 선과 성능표 |
@@ -202,7 +215,7 @@ bash build.sh                                # 나머지
 
 `--unproved` 빌드이므로 Rattle의 안전성 증명은 적용되지 않는다.
 
-웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v15` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
+웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v16` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
 
 ## 시험
 
@@ -215,6 +228,10 @@ bash build.sh                                # 나머지
 | `bash tools/odds.sh [횟수]` | 임무·난이도별 자동 조종사 승률 (12회 기준 약 30초) |
 | `node tools/streets.mjs [횟수]` | 도심과 산악 저공을 난폭하게 날며 비행 보조가 충돌을 막는지 확인 |
 | `node tools/course.mjs [-v]` | 코스 완주, 항모 이착함, 터널 임무를 자동 비행으로 확인 |
+| `node tools/lesson.mjs [-v]` | 두 훈련을 시키는 대로 해서 끝까지 마치기, 건너뛰기, 추락 뒤 재개 |
+| `node tools/extras.mjs` | 임무마다 보조 목표가 나오고 이름 있는 에이스가 오는지 확인. `WORLD=이름`이면 실제 장소의 임무 |
+| `node tools/rail.mjs [번호..] [-m]` | 그 섬들에 놓인 철로의 길이, 경사, 곡선, 다리 높이 |
+| `node tools/giants.mjs 포트 출력`, `node tools/gallery.mjs 포트 island\|giants\|earth` | 거대 병기를 가까이서 촬영 / 이 문서의 사진 다시 찍기 |
 | `node tools/lineup.mjs 포트 출력 [기체..]` | 기체를 앞, 위, 뒤에서 찍어 한 장으로 |
 | `node tools/planes.mjs [기체..]` | 기종별 최고 속도, 선회, 롤을 날려서 재고 표와 비교 |
 | `node tools/stall.mjs [기체..]` | 기종마다 수평과 수직으로 실속시켜 기수가 떨어지고 스스로 회복하는지 확인 |
@@ -231,7 +248,7 @@ bash build.sh                                # 나머지
 | `bash tools/same.sh 옛.wasm` | 혼자 하는 임무 31판이 옛 빌드와 모든 순간 같은지 비교 |
 | `node tools/crew.mjs 포트 W H 출력` | 친구 일곱과 편대로 나는 장면과 GPU 시간 |
 | `node tools/ground.mjs` | 활주로에서 속도별 러더 조향과 기울기 확인 |
-| `bash tools/check.sh [win half keys arms mouse pad padmap rudder touch thumbs city world hangar isle weather stall earth sortie crew]` | 실제 페이지에서 승리, 중간 지점 재개, 키보드의 모든 키, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`), 기체 고르기(`hangar`), 섬 번호(`isle`), 날씨(`weather`), 실속(`stall`), 실제 장소(`earth`)와 그 임무(`sortie`, 둘 다 인터넷 필요), 도색과 계기와 편대(`crew`) 확인 |
+| `bash tools/check.sh [win half keys arms mouse pad padmap rudder touch thumbs city world hangar isle weather stall earth sortie crew lesson giants]` | 실제 페이지에서 승리, 중간 지점 재개, 키보드의 모든 키, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`), 기체 고르기(`hangar`), 섬 번호(`isle`), 날씨(`weather`), 실속(`stall`), 실제 장소(`earth`)와 그 임무(`sortie`, 둘 다 인터넷 필요), 도색과 계기와 편대(`crew`), 훈련(`lesson`), 거대 병기와 보조 목표와 별(`giants`) 확인 |
 | `node tools/view.mjs 포트 JSON`, `node tools/fight.mjs 포트 W H 출력` | 장면 촬영, 미사일 격추 촬영 |
 | `node tools/cost.mjs 포트 W H 배율 임무:시점` | 패스별 GPU 시간(다른 것과 함께 돌리지 말 것) |
 | `node tools/ear.mjs 포트` | 소리 크기와 깨짐 |
@@ -239,4 +256,4 @@ bash build.sh                                # 나머지
 
 ## 다른 저작물
 
-`web/v15/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.
+`web/v16/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.
