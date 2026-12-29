@@ -28,6 +28,10 @@ pub struct Land {
     /// How much water has run through the four corners.
     pub flow: [u32; N * N],
     pub most: [u32; 1_400_000],
+    /// Of a real place: its streets and parks, a byte for every three and a half metres around the middle, and its woods, a
+    /// byte for every forty-eight metres of all of it.
+    pub streets: [u32; SQ * SQ / 4],
+    pub grove: [u32; 1024 * 1024 / 4],
     /// The tunnel: its axes, with `z` pointing back to its first mouth, where its floor begins, and how long it is.
     pub tube: M34,
     pub long: f32,
@@ -96,6 +100,68 @@ pub fn wetness(land: &Land, x: f32, z: f32) -> f32 {
 #[inline(always)]
 pub fn woods(x: f32, z: f32) -> f32 {
     noise2(x * (1.0 / 2300.0) + 31.0, z * (1.0 / 2300.0) + 17.0) * 0.40 + noise2(x * (1.0 / 610.0) + 5.0, z * (1.0 / 610.0)) * 0.36 + noise2(x * (1.0 / 150.0), z * (1.0 / 150.0) + 9.0) * 0.24
+}
+/// How many points the picture of the streets has along each side, and how far it reaches.
+pub const SQ: usize = 4096;
+pub const TOWN: f32 = 7168.0;
+#[inline(always)]
+fn byte_of(l: &[u32], k: u32) -> u32 {
+    l[(k >> 2) as usize] >> ((k & 3) * 8) & 255
+}
+/// What the map says of a place in a real town: how far inside a road it is, half at its edge; what road that is; how near the
+/// middle of a large one; and what lies there otherwise: 0 yards or open country, 1 grass, 2 a wood, 3 a pitch,
+/// 4 bare ground in a town.
+#[inline(always)]
+pub fn paved(land: &Land, x: f32, z: f32) -> (f32, u32, f32, u32) {
+    let k = SQ as f32 / (2.0 * TOWN);
+    let (u, v) = ((x + TOWN) * k - 0.5, (z + TOWN) * k - 0.5);
+    if u < 0.0 || v < 0.0 || u > SQ as f32 - 2.0 || v > SQ as f32 - 2.0 {
+        return (0.0, 0, 0.0, 0);
+    }
+    let (i, j) = (u.floor(), v.floor());
+    let at = j as i32 as u32 * SQ as u32 + i as i32 as u32;
+    let q = [byte_of(&land.streets, at), byte_of(&land.streets, at + 1), byte_of(&land.streets, at + SQ as u32), byte_of(&land.streets, at + SQ as u32 + 1)];
+    let (fx, fy) = (u - i, v - j);
+    let w = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
+    let (mut edge, mut mid, mut road) = (0.0, 0.0, 0u32);
+    let mut part = [0.0; 5];
+    let mut n = 0;
+    while n < 4 {
+        let (e, l) = (q[n] >> 4, q[n] & 15);
+        edge += e as i32 as f32 * w[n];
+        if l >= 5 {
+            road = if l > road { l } else { road };
+            mid += if l >= 8 { (l - 8) as i32 as f32 * w[n] } else { 0.0 };
+        } else {
+            part[l as usize] += w[n];
+        }
+        n += 1;
+    }
+    // What most of the four points around are, which cuts the corners of their squares.
+    let mut lies = 0u32;
+    let mut k = 1u32;
+    while k < 5 {
+        lies = if part[k as usize] > part[lies as usize] { k } else { lies };
+        k += 1;
+    }
+    (edge * (1.0 / 15.0), if road > 8 { 8 } else { road }, mid * (1.0 / 7.0), lies)
+}
+/// Where trees stand close together: on the islands as `woods` has it, on the earth as the map does.
+#[inline(always)]
+pub fn growth(land: &Land, x: f32, z: f32) -> f32 {
+    let wild = woods(x, z);
+    if land.chart.real == 0 {
+        return wild;
+    }
+    let near = max(abs(x), abs(z)) < TOWN - 8.0;
+    let g = if near { if paved(land, x, z).3 == 2 { 1.0 } else { 0.0 } } else {
+        let (u, v) = (clamp((x + 24576.0) * (1.0 / 48.0), 0.0, 1022.0), clamp((z + 24576.0) * (1.0 / 48.0), 0.0, 1022.0));
+        let (i, j) = (u.floor(), v.floor());
+        let at = j as i32 as u32 * 1024 + i as i32 as u32;
+        let q = |k: u32| byte_of(&land.grove, k) as i32 as f32 * (1.0 / 255.0);
+        mix(mix(q(at), q(at + 1), u - i), mix(q(at + 1024), q(at + 1025), u - i), v - j)
+    };
+    0.28 + 0.40 * g + (wild - 0.5) * 0.22
 }
 /// The way up from the ground, looked at over `s` metres.
 #[inline(always)]

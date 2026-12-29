@@ -4,17 +4,17 @@ const N = 2048, CELL = 24, SHIP = 4, RADAR = 1, LAUNCHER = 0, HANGAR = 2, DEPOT 
 export const SORTIES = { 21: '함대 공격', 22: '레이더 파괴', 23: '도시 방공', 24: '기지 방어', 25: '보급소 타격' };
 const dice = s => () => { s = s + 0x6d2b79f5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 export function makeSorties(g, names) {
-  const c = g.chart(), q = new Uint32Array(g.memory.buffer, g.at(5), N * N), plots = new Float32Array(g.memory.buffer, g.at(38), (c.real - 1) * 8), far = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  const c = g.chart(), q = new Uint32Array(g.memory.buffer, g.at(5), N * N), plots = new Float32Array(g.memory.buffer, g.at(38), (c.real - 1) * 11), far = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
   const H = (x, z) => { const v = q[Math.max(0, Math.min(N - 1, Math.round(z / CELL + N / 2))) * N + Math.max(0, Math.min(N - 1, Math.round(x / CELL + N / 2)))]; return ((v & 255) << 8 | v >> 8 & 255) / 65535 * 3700 - 300; };
   const ring = (x, z, r, n = 8) => Array.from({ length: n }, (_, k) => H(x + r * Math.sin(k * 6.2832 / n), z + r * Math.cos(k * 6.2832 / n))), runways = c.places.filter(p => p[3] > 0), home = runways[0] ? { x: runways[0][0] * 1000, z: runways[0][1] * 1000 } : null, middle = home ?? { x: 0, z: 0 };
   const strip = (x, z) => runways.some(([a, b, t, half]) => { const dx = x - a * 1000, dz = z - b * 1000; return Math.abs(dx * Math.sin(t) - dz * Math.cos(t)) < half * 1000 + 250 && Math.abs(dx * Math.cos(t) + dz * Math.sin(t)) < 130; });
-  const open = (x, z, r) => { for (let i = 0; i < plots.length; i += 8) if (Math.abs(plots[i] - x) < r + plots[i + 2] + plots[i + 3] && Math.abs(plots[i + 1] - z) < r + plots[i + 2] + plots[i + 3]) return false; return true; };
+  const open = (x, z, r) => { for (let i = 0; i < plots.length; i += 11) if (Math.abs(plots[i] - x) < r + plots[i + 2] + plots[i + 3] && Math.abs(plots[i + 1] - z) < r + plots[i + 2] + plots[i + 3]) return false; return true; };
   const flat = (x, z, r) => { const h = H(x, z); return h > 5 && ring(x, z, r).every(e => Math.abs(e - h) < r * .3 && e > 3); }, wet = (x, z) => H(x, z) < -4 && ring(x, z, 450).every(h => h < -4) && ring(x, z, 1000).every(h => h < -4);
   // The best of many throws of the dice.
   const seek = (rnd, n, r0, r1, at, worth) => { let best = null; for (let k = 0; k < n; k++) { const a = rnd() * 6.2832, r = Math.sqrt(r0 * r0 + rnd() * (r1 * r1 - r0 * r0)), x = at.x + r * Math.sin(a), z = at.z + r * Math.cos(a); if (Math.max(Math.abs(x), Math.abs(z)) > 19000) continue; const w = worth(x, z, r); if (w !== null && (!best || w > best.w)) best = { x, z, w }; } return best; };
   const near = p => { let best = null; names.forEach((s, k) => { const d = far(p, { x: c.famous[k][0] * 1000, z: c.famous[k][1] * 1000 }); if (d < 9000 && (!best || d < best.d)) best = { s, d }; }); return best?.s ?? ''; };
   // The tallest house, which is what cruise missiles are after.
-  let tower = null; for (let i = 0; i < plots.length; i += 8) { const h = plots[i + 7] - plots[i + 6]; if (h > 45 && (!tower || h > tower.h)) tower = { x: plots[i], z: plots[i + 1], h, y: plots[i + 6] + h * .7 }; }
+  let tower = null; for (let i = 0; i < plots.length; i += 11) { const h = plots[i + 7] - plots[i + 6]; if (h > 45 && (!tower || h > tower.h)) tower = { x: plots[i], z: plots[i + 1], h, y: plots[i + 6] + h * .7 }; }
   const target = {
     21: r => seek(r, 700, 5000, 21000, middle, (x, z, d) => wet(x, z) ? -Math.abs(d - 10000) - r() * 5000 : null),
     22: r => seek(r, 900, 5500, 19000, middle, (x, z) => { const h = H(x, z), l = ring(x, z, 1400), rise = h - l.reduce((a, b) => a + b) / 8; return rise > 90 && flat(x, z, 30) && !strip(x, z) && open(x, z, 25) ? Math.min(rise, 500) + r() * 160 : null; }),

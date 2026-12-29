@@ -229,11 +229,21 @@ pub fn thing<const FULL: bool>(w: &World, id: u32, tri: u32, u: f32, v: f32, d: 
     }
     if m == mat::ROAD {
         // A bridge: lanes along it, counted from the middle of its street.
-        let u = p.x + 1600.0 - ((p.x + 1600.0) * (1.0 / BLOCK) + 0.5).floor() * BLOCK;
+        let u = if w.land.chart.real != 0 {
+            // Of a real bridge the picture's place tells how far across it is.
+            let (e, g) = (t.e.len(), t.f.len());
+            (pu - 0.5) * if g > e { e } else { max(e * e - g * g, 0.0).sqrt() }
+        } else {
+            p.x + 1600.0 - ((p.x + 1600.0) * (1.0 / BLOCK) + 0.5).floor() * BLOCK
+        };
         let (_, b) = noise(w, p.x * 0.4, p.y * 0.4, p.z * 0.4);
         s.rough = 0.88;
         s.color = mix3(s.color * (0.8 + 0.3 * b), h(0xd8d8d0), lines(u, 15.0, p.z, max(size * 0.6, 0.12)) * smooth(1.2, 0.2, size));
         s.glow = w.live.night * 0.5;
+        if w.land.chart.real != 0 {
+            s.color = mix3(s.color, s.color * SODIUM, w.live.night);
+            s.glow = s.glow * pools(p.x, p.z, size);
+        }
     }
     // How long and how high the wall is, and where on it this is.
     let (long, high) = ((t.e.x * t.e.x + t.e.z * t.e.z).sqrt(), max(abs(t.f.y), abs(t.e.y)));
@@ -517,7 +527,8 @@ fn roof(w: &World, s: &mut Spot, p: V3, f: &Face, t: &Tri, pu: f32, pv: f32, siz
     let (e, g) = ((t.e.x * t.e.x + t.e.z * t.e.z).sqrt(), (t.f.x * t.f.x + t.f.z * t.f.z).sqrt());
     let slant = max(e * e - g * g, g * g - e * e).sqrt();
     let (lu, lv) = if g > e { (e, slant) } else { (slant, g) };
-    let d = min(min(pu, 1.0 - pu) * lu, min(pv, 1.0 - pv) * lv);
+    // Roofs over an outline do not know where their edge is.
+    let d = if pu == 0.5 && pv == 0.5 { 9.0 } else { min(min(pu, 1.0 - pu) * lu, min(pv, 1.0 - pv) * lv) };
     let (mut a, mut b, mut n) = (0.5, 0.5, 0.5);
     if size < 7.0 {
         (a, b) = noise(w, p.x * 0.041, 0.3, p.z * 0.041);
@@ -847,6 +858,65 @@ fn parcel(u: f32, v: f32, w: f32, h: f32, seed: u32, deep: i32, least: f32, slan
     Piece { du: x - (a0 + a1) * 0.5, dv: y - (b0 + b1) * 0.5, hu: (a1 - a0) * 0.5, hv: (b1 - b0) * 0.5, edge, id }
 }
 
+/// The ground of a real town, from its map: roads with lanes and pavements, yards between the houses, lawns and pitches. In
+/// `open` it tells how much of it there is.
+#[inline(always)]
+fn district(w: &World, s: &mut Spot, x: f32, z: f32, size: f32, a3: f32, a4: f32, b3: f32, b4: f32, built: f32) {
+    let (edge, road, mid, lies) = paved(&w.land, x, z);
+    let soft = clamp(size * 0.10, 0.045, 0.5);
+    let on = smooth(0.5 - soft, 0.5 + soft, edge);
+    // What lies between: courts, gardens, car parks, each with its own surface.
+    let l = parcel(x, z, 61.0, 47.0, 17, w.live.n4 as i32, 7.0, 0.25);
+    let near = smooth(16.0, 4.0, size);
+    let tone = mix(0.5, (l.id >> 8 & 255) as i32 as f32 * 0.0039, near);
+    let what = l.id & 15;
+    let yard = if what < 2 { mix3(h(0x5f6a44), h(0x767c54), b3) } else if what < 7 { mix3(h(0x837e74), h(0x99938a), tone) } else if what < 8 { mix3(h(0x8a7768), h(0x958474), tone) } else { mix3(h(0x6c6c6c), h(0x827f7a), tone) };
+    let yard = mix3(h(0x7c786f), yard, near * 0.8) * (0.60 + 0.40 * a4 + 0.22 * a3);
+    let yard = yard * (1.0 - 0.22 * smooth(0.5, 0.1, l.edge) * smooth(1.2, 0.3, size));
+    let (mut c, mut much, mut rough) = (yard, built, 0.88);
+    if lies == 4 && built < 0.5 {
+        // Gravel, weeds and trodden earth.
+        c = mix3(mix3(h(0x837c6c), h(0x978b76), a4), h(0x6c7446), smooth(0.45, 0.62, b3 * 0.6 + b4 * 0.4)) * (0.66 + 0.4 * a3 + 0.2 * b4);
+    }
+    if lies == 4 {
+        much = 1.0;
+    }
+    if lies == 1 {
+        (c, much) = (mix3(h(0x5c7434), h(0x7d8c48), a3 * 0.6 + b4 * 0.4) * (0.72 + 0.45 * a4), 1.0);
+    } else if lies == 3 {
+        let clay = (x * 0.004).floor() + (z * 0.004).floor();
+        c = if hash2(clay as i32, 5) & 1 == 0 { h(0x4c8040) } else { h(0xa8694a) } * (0.85 + 0.2 * a4);
+        much = 1.0;
+    } else if lies == 2 {
+        (c, much) = (mix3(h(0x3c4424), h(0x5a5434), b4) * (0.55 + 0.5 * a4), 0.8);
+    }
+    // Pavements, then the road with its worn tracks and lines.
+    let walk = smooth(0.24, 0.34, edge) * (1.0 - on) * smooth(3.0, 0.8, size) * if road >= 6 { 1.0 } else { 0.0 };
+    c = mix3(c, h(0x9c978c) * (0.8 + 0.25 * a4), walk * 0.85);
+    let tar = if road == 5 { mix3(h(0x5f5448), h(0x77695a), a4) } else if road == 6 { h(0x5c5d5f) } else if road == 7 { h(0x515254) } else { h(0x47484b) };
+    let mut tar = tar * (0.80 + 0.30 * a4 + 0.10 * a3);
+    if road == 8 {
+        // A strip in the middle, planted here and there. Lines would be finer than the picture of the streets.
+        tar = mix3(tar, mix3(h(0x8d897f), h(0x5f6e3c), smooth(0.45, 0.6, b3)) * (0.75 + 0.4 * a4), smooth(0.70, 0.88, mid) * 0.8 * smooth(5.0, 1.2, size));
+    }
+    c = mix3(c, tar, on);
+    much = max(much, max(on, walk));
+    rough = mix(rough, 0.80, on);
+    // Lamps along the roads, more of them on the large ones.
+    let r = hash2((x * 0.031).floor() as i32, (z * 0.031).floor() as i32);
+    let under = pools(x + 9.0 * a3, z + 9.0 * b3, size);
+    let lamp = max(on * under * if road == 8 { 0.62 } else if road == 7 { 0.44 } else if road == 6 { 0.24 } else { 0.0 }, if r & 7 == 0 { 0.08 } else { 0.02 });
+    c = mix3(c, c * SODIUM, on * w.live.night);
+    (s.color, s.open, s.glow, s.rough) = (c, much, lamp, rough);
+}
+/// What the light of street lamps does to the color of what it falls on.
+const SODIUM: V3 = V3 { x: 1.75, y: 0.98, z: 0.42 };
+/// How bright it is under the lamps of a street, and between them.
+#[inline(always)]
+fn pools(x: f32, z: f32, size: f32) -> f32 {
+    let k = gpu_sin(x * 0.11 + z * 0.05) * gpu_sin(z * 0.11 - x * 0.05);
+    mix(0.8, 0.30 + 1.25 * k * k, smooth(18.0, 6.0, size))
+}
 /// The ground at a place in the world, seen from `far` away; `size` is how large a point of the picture is there.
 #[inline(always)]
 pub fn ground(w: &World, p: V3, far: f32, size: f32, crown: &Crown) -> Spot {
@@ -894,6 +964,7 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32, crown: &Crown) -> Spot {
     // How far up it is for trees and bare rock, which on the earth depends on where one is.
     let up = if real { y + cold + 250.0 } else { y };
     let built = if real { smooth(0.08, 0.36, wet) * smooth(0.80, 0.66, wet) } else { 0.0 };
+    let inner = real && max(abs(x), abs(z)) < TOWN - 8.0;
     c = mix3(c, mix3(h(0xa87f52), h(0xcbab78), smooth(0.3, 0.7, a1 * 0.5 + b2 * 0.5)), dry);
     c = c * (0.72 + 0.35 * a3 + 0.30 * (b4 - 0.3) * near);
     let mut rough = 0.92;
@@ -990,8 +1061,8 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32, crown: &Crown) -> Spot {
     }
 
     // Woods: crowns that catch the light one by one.
-    let grown = smooth(0.505, 0.565, woods(x, z) - level * 0.13 + smooth(0.02, 0.12, steep) * 0.10);
-    let wood = grown * smooth(1250.0, 950.0, up + (a2 - 0.5) * 350.0) * (1.0 - built) * smooth(0.52, 0.36, steep) * smooth(6.0, 16.0, y) * (1.0 - 0.94 * dry);
+    let grown = smooth(0.505, 0.565, growth(land, x, z) - level * if real { 0.0 } else { 0.13 } + smooth(0.02, 0.12, steep) * 0.10);
+    let wood = grown * smooth(1250.0, 950.0, up + (a2 - 0.5) * 350.0) * (1.0 - built * if inner { 0.0 } else { 1.0 }) * smooth(0.52, 0.36, steep) * smooth(6.0, 16.0, y) * (1.0 - 0.94 * dry);
     if wood > 0.0 && size >= 9.0 {
         // From far away a wood is a dark blanket.
         let leaf = mix3(h(0x485e27), h(0x24381f), smooth(350.0, 750.0, up + (a2 - 0.5) * 400.0));
@@ -1112,7 +1183,16 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32, crown: &Crown) -> Spot {
         k += 1;
     }
 
-    if built > 0.0 {
+    if inner {
+        let mut q = Spot { n: UP, color: c, rough, metal: 0.0, glow: 0.0, open: 0.0 };
+        district(w, &mut q, x, z, size, a3, a4, b3, b4, built);
+        // Nothing of it lies on water, and nothing but roads on a mountain.
+        let on = q.open * smooth(0.90, 0.80, wet) * (1.0 - min(crown.part * 2.0, 1.0));
+        c = mix3(c, q.color, on);
+        rough = mix(rough, q.rough, on);
+        n = mix3(n, UP, on * 0.6).norm();
+        glow = on * w.live.night * q.glow;
+    } else if built > 0.0 {
         // Roofs, yards and streets of a real town, turned a little from district to district, with lamps at night.
         // Its blocks are of all sizes, as they grew.
         let (wx, wz) = (x + 60.0 * gpu_sin(z * 0.0043 + 1.2 * gpu_sin(x * 0.0021)), z + 60.0 * gpu_sin(x * 0.0037 + 1.2 * gpu_sin(z * 0.0024)));

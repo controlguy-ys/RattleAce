@@ -34,8 +34,8 @@ pub struct Block {
     pub lo: V3,
     pub hi: V3,
 }
-/// A house of a real town, as a box that is turned: its middle, half its size, which way it lies, from where to where it
-/// reaches, and a number of its own.
+/// A house of a real town: the box around it, which is turned, with its middle, half its size, which way it lies and from where
+/// to where it reaches; then its outline, where it begins and how many corners it has, none for a plain box, and its color.
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Plot {
@@ -47,8 +47,14 @@ pub struct Plot {
     pub s: f32,
     pub lo: f32,
     pub hi: f32,
+    pub ring: u32,
+    pub corners: u32,
+    pub ink: u32,
 }
-pub const PLOTS: usize = 24_000;
+pub const PLOTS: usize = 36_000;
+/// How many corners the outlines of all of them may have.
+pub const CORNERS: usize = 240_000;
+pub const DECKS: usize = 4000;
 /// How far the houses of a real town reach from the middle, in metres, and the cells they are looked up in.
 pub const REACH: f32 = 7168.0;
 const SIDE: usize = 62;
@@ -56,10 +62,16 @@ const SIDE: usize = 62;
 pub struct Town {
     pub plots: [Plot; PLOTS],
     pub nplots: usize,
-    refs: [u32; 90_000],
+    refs: [u32; 160_000],
+    pub rings: [[f32; 2]; CORNERS],
+    /// Decks of bridges: from where to where, how wide, less than nothing for a railway, and how deep a pier at its end goes.
+    pub decks: [[f32; 8]; DECKS],
+    pub ndecks: u32,
     pub real: bool,
     /// The middle of each part, and how high the highest roof is.
     pub mids: [V3; PARTS],
+    /// Where a real town is cut into its parts: once across, and each half three times more.
+    cuts: (f32, [[f32; 3]; 2]),
     top: f32,
     /// For each cell between streets: its first box, how many, and how high the highest reaches.
     cells: [(u32, u32, f32); NX * NZ],
@@ -125,6 +137,26 @@ impl Town {
         let (i, j) = ((x / BLOCK).floor() as i32 - WEST, (z / BLOCK).floor() as i32 - NORTH);
         if i < 0 || j < 0 || i >= NX as i32 || j >= NZ as i32 { None } else { Some(j as usize * NX + i as usize) }
     }
+    /// Whether a place is inside the outline of a house, or within `r` of it.
+    fn covers(&self, q: &Plot, x: f32, z: f32, r: f32) -> bool {
+        if q.corners < 3 {
+            return true;
+        }
+        let ring = &self.rings[q.ring as usize..(q.ring + q.corners) as usize];
+        let (mut inside, mut near) = (false, false);
+        let mut a = ring[ring.len() - 1];
+        for b in ring {
+            if (a[1] > z) != (b[1] > z) && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0] {
+                inside = !inside;
+            }
+            let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+            let t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / max(dx * dx + dz * dz, 1e-6), 0.0, 1.0);
+            let (ex, ez) = (x - a[0] - dx * t, z - a[1] - dz * t);
+            near |= ex * ex + ez * ez < r * r;
+            a = *b;
+        }
+        inside || near
+    }
     fn within(&self, at: usize, p: V3, r: f32) -> bool {
         let (first, n, top) = self.cells[at];
         if p.y > top + r {
@@ -134,7 +166,7 @@ impl Town {
             return self.refs[first as usize..(first + n) as usize].iter().any(|k| {
                 let q = &self.plots[*k as usize];
                 let (x, z) = (p.x - q.x, p.z - q.z);
-                p.y < q.hi + r && p.y > q.lo - r && abs(x * q.c + z * q.s) < q.hx + r && abs(z * q.c - x * q.s) < q.hz + r
+                p.y < q.hi + r && p.y > q.lo - r && abs(x * q.c + z * q.s) < q.hx + r && abs(z * q.c - x * q.s) < q.hz + r && self.covers(q, p.x, p.z, r)
             });
         }
         for k in first..first + n {
@@ -173,7 +205,7 @@ impl Town {
                 for k in &self.refs[first as usize..(first + n) as usize] {
                     let q = &self.plots[*k as usize];
                     let (x, z) = (p.x - q.x, p.z - q.z);
-                    if q.lo < p.y && abs(x * q.c + z * q.s) < q.hx && abs(z * q.c - x * q.s) < q.hz {
+                    if q.lo < p.y && abs(x * q.c + z * q.s) < q.hx && abs(z * q.c - x * q.s) < q.hz && self.covers(q, p.x, p.z, 0.0) {
                         top = max(top, q.hi);
                     }
                 }
@@ -1077,22 +1109,60 @@ impl Town {
                 c.1 = c.1.min(room - c.0);
             }
         }
-        let (wide, deep) = (REACH * 0.5, REACH);
-        self.mids[part] = v3(((part % 4) as f32 - 1.5) * wide, 0.0, ((part / 4) as f32 - 0.5) * deep);
+        if part == 0 {
+            self.divide();
+        }
+        let (cut, row) = (self.cuts.0, self.cuts.1[part / 4]);
+        let mid = |a: f32, b: f32| (a + b) * 0.5;
+        self.mids[part] = v3(mid(if part % 4 == 0 { -REACH } else { row[part % 4 - 1] }, if part % 4 == 3 { REACH } else { row[part % 4] }), 0.0, if part < 4 { mid(-REACH, cut) } else { mid(cut, REACH) });
+        // Bridges come first, so that they stand even when a part has more houses than there is room for.
+        for k in 0..(self.ndecks as usize).min(DECKS) {
+            let q = self.decks[k];
+            let (a, e) = (v3(q[0], q[2], q[1]), v3(q[3], q[5], q[4]));
+            let m = (a + e) * 0.5;
+            if self.part_of(m.x, m.z) == part {
+                span(b, a, e, abs(q[6]), q[6] < 0.0, q[7]);
+            }
+        }
         const WALLS: [u32; 8] = [0xb9b4a8, 0xc9c4b8, 0xa89f92, 0x9aa0a4, 0xd2cec4, 0xb39c86, 0x8d8f90, 0xc2b6a2];
-        const GLASS: [u32; 4] = [0x2c3b4a, 0x26323c, 0x3a4652, 0x243a40];
+        const GLASS: [u32; 8] = [0x3b434b, 0x2f3439, 0x474d53, 0x39413f, 0x4f5355, 0x3e4650, 0x494b4c, 0x3d4449];
         for k in 0..self.nplots {
             let q = self.plots[k];
-            let i = (((q.x + REACH) / wide).floor() as i32).clamp(0, 3) as usize;
-            if (q.z >= 0.0) as usize * 4 + i != part {
+            if self.part_of(q.x, q.z) != part {
+                continue;
+            }
+            if q.ring == u32::MAX - 1 {
+                iron(b, v3(q.x, q.hi - 330.0, q.z), q.c, q.s);
+                continue;
+            }
+            if q.ring == u32::MAX {
+                // A part of a bridge, which is built with its deck.
                 continue;
             }
             let h = hash2(q.x as i32, q.z as i32);
             let high = q.hi - q.lo;
-            if high > 90.0 && h & 3 != 0 {
-                b.ink(mat::TOWER, GLASS[(h >> 4 & 3) as usize] ^ h >> 8 & 0x030303);
+            let glassy = (h & 255) as f32 * 0.0039 < smooth(38.0, 130.0, high) * 0.9;
+            // Flats are never of glass, and what the map gives a color seldom is.
+            if q.ink != 0 && (q.ink >> 24 != 0 || !(glassy && high > 70.0)) {
+                b.ink(mat::HOUSE, q.ink & 0xffffff ^ h >> 8 & 0x030303);
+            } else if glassy {
+                b.ink(mat::TOWER, GLASS[(h >> 9 & 7) as usize] ^ h >> 12 & 0x030303);
             } else {
                 b.ink(mat::HOUSE, WALLS[(h >> 4 & 7) as usize] ^ h >> 8 & 0x070707);
+            }
+            if q.corners > 2 {
+                self.raise_ring(b, &q);
+                if high > 14.0 && min(q.hx, q.hz) > 7.0 && (h >> 26 & 1 == 0 || high > 45.0) {
+                    // What stands on the roof keeps to the middle, where that is part of the house.
+                    let (kx, kz) = (q.hx * 0.52, q.hz * 0.52);
+                    if [(1.0f32, 1.0f32), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0), (0.0, 0.0)].iter().all(|e| self.covers(&q, q.x + e.0 * kx * q.c - e.1 * kz * q.s, q.z + e.0 * kx * q.s + e.1 * kz * q.c, 0.0)) {
+                        self.place = M34::at(-ORIGIN).then(&M34 { x: v3(q.c, 0.0, q.s), y: UP, z: v3(-q.s, 0.0, q.c), t: v3(q.x, 0.0, q.z) });
+                        b.at(self.place);
+                        self.plant(b, &mut Rng::new(h), v3(-kx, q.lo, -kz), v3(kx, q.hi, kz));
+                        home(b);
+                    }
+                }
+                continue;
             }
             // Its corners, around.
             let at = |a: f32, e: f32, y: f32| v3(q.x + a * q.hx * q.c - e * q.hz * q.s, y, q.z + a * q.hx * q.s + e * q.hz * q.c);
@@ -1136,11 +1206,175 @@ impl Town {
         }
         b.finish(s, MESH + part);
     }
+    fn part_of(&self, x: f32, z: f32) -> usize {
+        let j = (z >= self.cuts.0) as usize;
+        j * 4 + self.cuts.1[j].iter().filter(|c| x >= **c).count()
+    }
+    /// Cuts a real town so that each part has about as many walls as the others, wherever its middle is.
+    fn divide(&mut self) {
+        const N: usize = 64;
+        let bin = |v: f32| (((v + REACH) * (N as f32 / (2.0 * REACH))).floor() as i32).clamp(0, N as i32 - 1) as usize;
+        // Where so much of all lies before it, but not so far out that a part gets too large: it sinks behind the horizon as one.
+        let find = |sum: &[f32; N], part: f32, lo: f32, hi: f32| {
+            let all: f32 = sum.iter().sum();
+            let (mut have, mut k) = (0.0, 0);
+            while k < N - 1 && have + sum[k] < all * part {
+                have += sum[k];
+                k += 1;
+            }
+            clamp((k as f32 / N as f32 * 2.0 - 1.0) * REACH, lo * REACH, hi * REACH)
+        };
+        let much = |q: &Plot| if q.corners > 2 { 3.0 * q.corners as f32 + 6.0 } else { 18.0 };
+        let mut rows = [0.0f32; N];
+        for q in &self.plots[..self.nplots] {
+            rows[bin(q.z)] += much(q);
+        }
+        let cut = find(&rows, 0.5, -0.35, 0.35);
+        let mut to = [[0.0f32; 3]; 2];
+        for (j, t) in to.iter_mut().enumerate() {
+            let mut line = [0.0f32; N];
+            for q in &self.plots[..self.nplots] {
+                if (q.z >= cut) as usize == j {
+                    line[bin(q.x)] += much(q);
+                }
+            }
+            *t = [find(&line, 0.25, -0.75, -0.2), find(&line, 0.5, -0.3, 0.3), find(&line, 0.75, 0.2, 0.75)];
+        }
+        self.cuts = (cut, to);
+    }
+    /// Walls along the outline of a house and a roof over it, cut into triangles ear by ear.
+    fn raise_ring(&mut self, b: &mut Bench, q: &Plot) {
+        let n = (q.corners as usize).min(32);
+        let at = |k: usize| self.rings[q.ring as usize + k];
+        for k in 0..n {
+            let (a, e) = (at(k), at((k + 1) % n));
+            b.flat(v3(a[0], q.lo, a[1]), v3(e[0], q.lo, e[1]), v3(e[0], q.hi, e[1]), v3(a[0], q.hi, a[1]));
+        }
+        let mut left = [0usize; 32];
+        for (k, e) in left.iter_mut().enumerate() {
+            *e = k;
+        }
+        let mut m = n;
+        let turn = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        let mut tries = 0;
+        let mut k = 0;
+        while m > 2 && tries < 400 {
+            tries += 1;
+            let (i, j, l) = (left[(k + m - 1) % m], left[k % m], left[(k + 1) % m]);
+            let (a, c, d) = (at(i), at(j), at(l));
+            // An ear turns the way the outline does and holds no other corner. A bad outline is closed all the same.
+            let free = turn(a, c, d) < 0.0 && left[..m].iter().all(|e| {
+                let p = at(*e);
+                *e == i || *e == j || *e == l || !(turn(a, c, p) < 0.0 && turn(c, d, p) < 0.0 && turn(d, a, p) < 0.0)
+            });
+            if free || tries > 200 {
+                let e = |p: [f32; 2]| corner(v3(p[0], q.hi, p[1]), UP, 0.5, 0.5);
+                b.tri(e(a), e(c), e(d));
+                for e in k % m..m - 1 {
+                    left[e] = left[e + 1];
+                }
+                m -= 1;
+                k = 0;
+            } else {
+                k = (k + 1) % m;
+            }
+        }
+    }
     pub fn count(&self) -> usize {
         self.n
     }
 }
 
+/// The iron tower of Paris: four legs that lean together, two decks, and a mast, all of it lattice.
+fn iron(b: &mut Bench, foot: V3, c: f32, s: f32) {
+    // How far from the middle the outer edge of a leg is at a height, and how wide the leg.
+    let out = |y: f32| 62.0 * exp_neg(y / 92.0) * (1.0 - 0.12 * smooth(0.0, 60.0, y)) + 3.6 * (1.0 - y / 330.0);
+    let wide = |y: f32| 25.0 * exp_neg(y / 74.0) + 2.0;
+    let at = |a: f32, e: f32, y: f32| foot + v3(a * c - e * s, y, a * s + e * c);
+    b.ink(mat::STONE, 0x6b5641);
+    let bar = |b: &mut Bench, p: V3, q: V3, r: f32| b.rod(p, q, r, r, 3);
+    let steps = [0.0f32, 14.0, 28.0, 42.0, 57.0, 72.0, 87.0, 101.0, 116.0, 132.0, 150.0, 170.0, 192.0, 216.0, 243.0, 274.0];
+    for k in 0..steps.len() - 1 {
+        let (y0, y1) = (steps[k], steps[k + 1]);
+        let r = 1.15 - 0.0028 * y0;
+        for (sx, sz) in [(1.0f32, 1.0f32), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            // Each leg has four edges until they meet.
+            let one = y0 >= 116.0;
+            let p = |i: usize, y: f32| {
+                let (o, w) = (out(y), if one { 0.0 } else { wide(y) });
+                let (dx, dz) = ([0.0, w, w, 0.0][i], [0.0, 0.0, w, w][i]);
+                at(sx * (o - dx), sz * (o - dz), y)
+            };
+            for i in 0..if one { 1 } else { 4 } {
+                bar(b, p(i, y0), p(i, y1), r);
+                if !one {
+                    let j = (i + 1) % 4;
+                    bar(b, p(i, y0), p(j, y1), r * 0.55);
+                    bar(b, p(j, y0), p(i, y1), r * 0.55);
+                    bar(b, p(i, y1), p(j, y1), r * 0.6);
+                }
+            }
+        }
+        if y0 >= 116.0 {
+            let q = |k: usize, y: f32| at([1.0f32, 1.0, -1.0, -1.0][k] * out(y), [1.0f32, -1.0, -1.0, 1.0][k] * out(y), y);
+            for i in 0..4 {
+                bar(b, q(i, y0), q((i + 1) % 4, y1), r * 0.5);
+                bar(b, q((i + 1) % 4, y0), q(i, y1), r * 0.5);
+                bar(b, q(i, y1), q((i + 1) % 4, y1), r * 0.5);
+            }
+        }
+    }
+    // Arches between the feet, and the decks.
+    for i in 0..4 {
+        let turn = |a: f32, e: f32, y: f32| if i == 0 { at(a, e, y) } else if i == 1 { at(e, -a, y) } else if i == 2 { at(-a, -e, y) } else { at(-e, a, y) };
+        let mut last = turn(-37.0, 56.0, 14.0);
+        for k in 1..=10 {
+            let t = k as f32 / 10.0;
+            let p = turn(mix(-37.0, 37.0, t), mix(56.0, 40.0, sin(t * PI)), 14.0 + 36.0 * sin(t * PI));
+            bar(b, last, p, 0.9);
+            last = p;
+        }
+    }
+    for (y, h, o) in [(56.0f32, 5.0f32, 36.0f32), (115.0, 4.5, 21.0), (274.0, 5.0, 8.5)] {
+        let q = [at(-o, o, y), at(o, o, y), at(o, -o, y), at(-o, -o, y)];
+        for i in 0..4 {
+            let (p, n) = (q[i], q[(i + 1) % 4]);
+            b.flat(p, n, n + UP * h, p + UP * h);
+        }
+        b.flat(q[0] + UP * h, q[1] + UP * h, q[2] + UP * h, q[3] + UP * h);
+        b.flat(q[3], q[2], q[1], q[0]);
+    }
+    b.rod(at(0.0, 0.0, 279.0), at(0.0, 0.0, 330.0), 2.4, 0.4, 6);
+}
+/// A stretch of a bridge: the road, its sides with a rail, what is below, and a pier where it ends.
+fn span(b: &mut Bench, a: V3, e: V3, wide: f32, rail: bool, pier: f32) {
+    let d = e - a;
+    let side = v3(-d.z, 0.0, d.x).norm() * (wide * 0.5);
+    b.ink(if rail { mat::STONE } else { mat::ROAD }, if rail { 0x5f5448 } else { 0x4a4b4e });
+    b.flat(a + side, a - side, e - side, e + side);
+    b.ink(mat::STONE, 0x9d9a92);
+    let (up, down) = (UP * 1.0, UP * -1.9);
+    for s in [-1.0f32, 1.0] {
+        let k = side * s;
+        if s > 0.0 {
+            b.flat(e + k + down, a + k + down, a + k + up, e + k + up);
+            b.flat(a + k * 0.95, e + k * 0.95, e + k * 0.95 + up, a + k * 0.95 + up);
+        } else {
+            b.flat(a + k + down, e + k + down, e + k + up, a + k + up);
+            b.flat(e + k * 0.95, a + k * 0.95, a + k * 0.95 + up, e + k * 0.95 + up);
+        }
+    }
+    b.flat(a - side + down, a + side + down, e + side + down, e - side + down);
+    if pier < 9000.0 {
+        let (u, v) = (d * (1.6 / d.len()), side * 0.68);
+        let (lo, hi) = (UP * (pier - e.y), down);
+        let q = [e - u - v, e + u - v, e + u + v, e - u + v];
+        for k in 0..4 {
+            let (p, n) = (q[k], q[(k + 1) % 4]);
+            b.flat(n + lo, p + lo, p + hi, n + hi);
+        }
+    }
+}
 fn home(b: &mut Bench) {
     b.at(M34::at(-ORIGIN));
 }

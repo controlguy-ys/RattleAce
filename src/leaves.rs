@@ -56,7 +56,7 @@ pub fn canopy(w: &World, o: V3, d: V3, t: f32, fine: f32, r: f32, small: bool) -
         return none;
     }
     let (x, y, z) = (o.x + d.x * t, o.y + d.y * t + t * t * ROUND, o.z + d.z * t);
-    let thick = woods(x, z);
+    let thick = growth(land, x, z);
     if thick < 0.40 || y < 8.0 {
         return none;
     }
@@ -67,7 +67,8 @@ pub fn canopy(w: &World, o: V3, d: V3, t: f32, fine: f32, r: f32, small: bool) -
     let level = smooth(0.030, 0.010, steep) * smooth(190.0, 130.0, y) * smooth(3.0, 9.0, y);
     let mut part = near * smooth(0.515, 0.565, thick - level * 0.13 + smooth(0.02, 0.12, steep) * 0.10) * smooth(1200.0, 900.0, up) * smooth(0.25, 0.15, steep) * smooth(8.0, 18.0, y) * smooth(3.4, 2.2, size) * (1.0 - c.dry);
     if part > 0.0 && c.real != 0 {
-        part *= smooth(0.12, 0.05, wetness(land, x, z));
+        // In a park the map knows better than the picture of the town, which is coarse.
+        part *= if max(abs(x), abs(z)) < TOWN - 8.0 { smooth(0.5, 0.1, paved(land, x, z).0) } else { smooth(0.12, 0.05, wetness(land, x, z)) };
     }
     let mut k = 0;
     while k < w.live.n8 && part > 0.0 {

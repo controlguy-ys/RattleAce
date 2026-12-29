@@ -1,5 +1,5 @@
 // extras.mjs : in every mission something comes besides what is asked, and whoever takes it meets an enemy with a name. WORLD=name does the same for the missions of a real place
-import { makeSorties } from '../web/v18/sortie.js'; import { ACES } from '../web/v18/text.js'; import { core } from './core.mjs'; const g = await core(), r = g.report, I = g.input; let bad = 0;
+import { makeSorties } from '../web/v19/sortie.js'; import { ACES } from '../web/v19/text.js'; import { core } from './core.mjs'; const g = await core(), r = g.report, I = g.input; let bad = 0;
 const go = (s, until = () => false) => { for (let t = 0; t < s; t += 1 / 60) { I[17] = 1; g.call('step', 16667); if (Math.round(t * 60) % 10 === 0) g.call('stage', 64, 36, 64, 36, 32); if (until()) return true; } return until(); }, row = id => { for (let i = 0; i < r[119]; i++) if (r[127 + i * 10] === id) return [...r.subarray(120 + i * 10, 130 + i * 10)]; };
 for (const id of Object.keys(ACES).map(Number).filter(k => process.env.WORLD ? k > 20 || k === 1 || k === 3 : k < 20)) {
   I.fill(0); I[12] = 1; if (id > 20 && !makeSorties(g, g.names).lay(id, 0, 0)) continue; g.call('start', id, 0); if (id > 20) { g.call('command', 10, 0, 3500, 0); g.call('command', 11, 0, 240, 0); }

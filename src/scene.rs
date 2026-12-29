@@ -1174,7 +1174,7 @@ fn scatter(s: &mut Stage, eye: V3, land: &land::Land) {
             let h = hash2(i, j);
             let (x, z) = ((i as f32 + unit(h)) * STEP, (j as f32 + unit(h.wrapping_mul(0x9E37_79B1))) * STEP);
             // Woods and clearings, and now and then a tree by itself.
-            let thick = land::woods(x, z);
+            let thick = land::growth(land, x, z);
             // Where there are fields only a few are left, as the card paints it.
             let n = land::upward(land, x, z, 20.0);
             let g = height(land, x, z);
@@ -1185,7 +1185,7 @@ fn scatter(s: &mut Stage, eye: V3, land: &land::Land) {
             }
             let y = height(land, x, z);
             let (a, b) = (height(land, x + 9.0, z) - y, height(land, x, z + 9.0) - y);
-            if y < 5.0 || y > 1500.0 - 0.4 * c.cold || a * a + b * b > 40.0 || c.real == 0 && town::shore(x, z) < 60.0 || c.real != 0 && land::wetness(land, x, z) > 0.07 {
+            if y < 5.0 || y > 1500.0 - 0.4 * c.cold || a * a + b * b > 40.0 || c.real == 0 && town::shore(x, z) < 60.0 || c.real != 0 && (if max(abs(x), abs(z)) < land::TOWN - 8.0 { land::paved(land, x, z).0 > 0.2 || land::wetness(land, x, z) > 0.07 && thick < 0.5 } else { land::wetness(land, x, z) > 0.07 }) {
                 continue;
             }
             let free = |q: &Place, wide: f32| {
