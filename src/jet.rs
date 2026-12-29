@@ -79,7 +79,7 @@ pub struct Wing {
 }
 impl Wing {
     /// The point at `x` out and `q` of the chord, on top for a positive `q` and below for a negative one.
-    fn at(&self, x: f32, q: f32) -> V3 {
+    pub fn at(&self, x: f32, q: f32) -> V3 {
         let s = (x - self.a.0) / (self.b.0 - self.a.0);
         let (l, t) = (mix(self.a.1, self.b.1, s), mix(self.a.2, self.b.2, s));
         let c = abs(q);

@@ -7,6 +7,7 @@ use crate::frame::*;
 use crate::gpu::*;
 use crate::kern::*;
 use crate::math::*;
+use crate::smoke;
 
 pub mod puff {
     pub const SMOKE: u32 = 0;
@@ -163,7 +164,9 @@ pub fn puff_corner(w: &World, at: u32, nth: u32) {
             fade = (size / s) * (size / s);
             size = s;
         }
-        let (c, s) = (gpu_cos(q.spin), gpu_sin(q.spin));
+        // Smoke is solid enough to be seen from all around, so it does not turn with the eye.
+        let spin = if q.kind == puff::SMOKE || q.kind == puff::FIRE { 0.0 } else { q.spin };
+        let (c, s) = (gpu_cos(spin), gpu_sin(spin));
         p = q.p + l.cam.x * ((u * c - v * s) * size) + l.cam.y * ((u * s + v * c) * size);
     }
     let z = -l.cam.z.dot(p);
@@ -186,12 +189,12 @@ pub fn puff_corner(w: &World, at: u32, nth: u32) {
     gpu_out(12, p.len());
     gpu_out(13, q.size);
     gpu_out(14, q.heat);
-    // Flames are followed through, for which their number is needed.
-    gpu_out(15, if q.kind == puff::FLAME { fl(nth) } else if long { (q.to - q.p).len() } else { 0.0 });
+    // Some need more than fits here, and look themselves up by their number.
+    gpu_out(15, if q.kind == puff::VAPOR || q.kind == puff::MIST { (q.to - q.p).len() } else { fl(nth) });
 }
 /// The color of something as hot as `t`, from dull red to white.
 #[inline(always)]
-fn ember(t: f32) -> V3 {
+pub fn ember(t: f32) -> V3 {
     let t = max(t, 0.0);
     v3(t * 2.4, t * t * 1.15, t * t * t * 0.62)
 }
@@ -258,10 +261,17 @@ fn flame(w: &World, x: f32, y: f32, nth: u32, scene: f32, c: V3) -> [u32; 2] {
 /// One point of a square, dimmed by the clouds in front of it.
 pub fn puff_point(w: &World, p: &Pix, x: f32, y: f32, u: f32, v: f32, kind: f32, seed: f32, r: f32, g: f32, b: f32, alpha: f32, far: f32, size: f32, heat: f32, long: f32) -> [u32; 2] {
     let l = &w.live;
+    let ball = kind < 1.5;
+    let (x, y) = if ball { (min(x.floor() * 2.0 + 1.0, fl(l.w) - 0.5), min(y.floor() * 2.0 + 1.0, fl(l.h) - 0.5)) } else { (x, y) };
     let (c, a) = get(puff_light(w, p, x, y, u, v, kind, seed, r, g, b, alpha, far, size, heat, long));
     let q = p.drift[(l.count & 1) as usize][((y as i32 as u32 >> 1) * ((l.w + 1) >> 1) + (x as i32 as u32 >> 1)) as usize];
     let (_, left) = get([q[0], q[1]]);
     let k = mix(1.0, left, smooth(1.2, 2.2, far / max(f32::from_bits(q[2]), 1.0)) * smooth(120.0, 320.0, far));
+    if ball {
+        // The air before it.
+        let (e, t) = between(l, p, x, y, far);
+        return put((c * t + e * a) * k, a * k);
+    }
     put(c * k, a * k)
 }
 /// One point of a square: light in three numbers and how much it covers, as half floats.
@@ -300,45 +310,31 @@ fn puff_light(w: &World, p: &Pix, x: f32, y: f32, u: f32, v: f32, kind: f32, see
     if kind == puff::FLAME {
         return flame(w, x, y, (long + 0.5) as i32 as u32, scene, c);
     }
+    let nth = (long + 0.5) as i32 as u32;
+    if kind == puff::SMOKE || kind == puff::FIRE {
+        return smoke::billow(w, x, y, u, v, nth, scene, far, size, alpha, heat, c);
+    }
     let soft = sat((scene - far) / (size * 0.45) + 0.55);
     let near = smooth(0.4, 5.0, far);
-    if kind == puff::TRAIL || kind == puff::VAPOR || kind == puff::MIST {
-        let across = if kind == puff::TRAIL { u * u } else { round };
-        let along = v * 0.5 * long / size;
-        // Stretches of a trail lie over each other at their ends, where each fades as the next one grows.
-        let ends = if kind == puff::TRAIL { sat((1.0 - abs(v)) * (long * 0.5 / size + 0.5)) } else { 1.0 };
-        let (n, m) = cloud::noise(w, u * 0.11 + seed, along * 0.11 + seed * 1.7, seed * 0.7 + l.time * 0.006);
-        let edge = max(1.0 - across, 0.0);
-        let k = sat(edge * 1.5 - (1.0 - m) * 0.9 * (1.0 - edge * 0.4)) * (0.5 + 0.8 * n);
-        let a = sat(k * alpha) * ends * soft * near * if kind == puff::TRAIL { 1.0 } else { edge * edge };
-        let lit = 0.62 + 0.38 * n;
-        return put(c * (a * lit), a);
+    let trail = kind == puff::TRAIL;
+    let across = if trail { u * u } else { round };
+    let (mut long, mut lit) = (long, 1.0);
+    if trail {
+        // It is round, and brighter on the side of the sun.
+        let q = &l.puffs[nth as usize];
+        let e = q.to - q.p;
+        long = e.len();
+        let side = e.cross(q.p).norm();
+        lit = 0.70 + 0.55 * (side.dot(l.sun) * u + l.cam.z.dot(l.sun) * max(1.0 - across, 0.0).sqrt());
     }
-    // Smoke and fire: a ball of billows, lit from the side where the sun is.
-    if round >= 1.0 {
-        return [0, 0];
-    }
-    let h = (1.0 - round).sqrt();
-    let (cx, cy, cz) = (u * 0.13 + seed, v * 0.13 + seed * 2.3, h * 0.10 + seed * 0.61 + l.time * 0.010);
-    let (n, m) = cloud::noise(w, cx, cy, cz);
-    let (n2, m2) = cloud::noise(w, cx * 2.7, cy * 2.7, cz * 2.7);
-    let (e, _) = cloud::noise(w, cx + 0.016, cy, cz);
-    let (f, _) = cloud::noise(w, cx, cy + 0.016, cz);
-    let thick = m * 0.62 + m2 * 0.38;
-    let a = sat((h * 1.5 - 0.35 - (1.0 - thick) * 0.95) * 2.4);
-    let bump = 5.0;
-    let nn = (l.cam.x * (u + (n - e) * bump) + l.cam.y * (v + (n - f) * bump) + l.cam.z * (h * 0.8)).norm();
-    let face = 0.5 + 0.5 * nn.dot(l.sun);
-    let light = l.sunny * (face * face * 0.26 * (0.4 + 0.6 * thick)) + mix3(l.sky_low, l.sky_up, 0.5 + 0.5 * nn.y) * 0.75;
-    let mut k = c * light;
-    let mut a = a * alpha * soft * near;
-    if kind == puff::FIRE {
-        let t = heat * (0.45 + 1.1 * (1.0 - thick) + 0.5 * (n2 - 0.5)) * (0.5 + 0.6 * h);
-        let t = sat(t * 1.25 - 0.18);
-        k = k * (1.0 - sat(t * 1.5)) + ember(t) * (t * 13.0);
-        a = a * mix(1.0, 0.85, t);
-    }
-    put(k * a, a)
+    let along = v * 0.5 * long / size;
+    // Stretches of a trail lie over each other at their ends, where each fades as the next one grows.
+    let ends = if trail { sat((1.0 - abs(v)) * (long * 0.5 / size + 0.5)) } else { 1.0 };
+    let (n, m) = cloud::noise(w, u * 0.11 + seed, along * 0.11 + seed * 1.7, seed * 0.7 + l.time * 0.006);
+    let edge = max(1.0 - across, 0.0);
+    let k = sat(edge * 1.5 - (1.0 - m) * 0.9 * (1.0 - edge * 0.4)) * (0.5 + 0.8 * n);
+    let a = sat(k * alpha) * ends * soft * near * if trail { 1.0 } else { edge * edge };
+    put(c * (a * lit * (0.62 + 0.38 * n)), a)
 }
 
 // ---------------------------------------------------------------- all together
@@ -424,6 +420,7 @@ pub fn compose(w: &World, p: &mut Pix, x: u32, y: u32) {
     let (fx, fy) = ((fl(x) + 0.5) * 0.5 - 0.5, (fl(y) + 0.5) * 0.5 - 0.5);
     let (ix, iy) = (max(fx.floor(), 0.0), max(fy.floor(), 0.0));
     let (mut e, mut left, mut sum) = (ZERO, 0.0, 0.0);
+    let (mut smoke, mut thick) = (ZERO, 0.0);
     let t = if s.kind == VOID { 90000.0 } else { s.t };
     let mut far = 60000.0;
     let mut k = 0u32;
@@ -435,6 +432,9 @@ pub fn compose(w: &World, p: &mut Pix, x: u32, y: u32) {
         let s = (max(1.0 - abs(fx - ex), 0.02) * max(1.0 - abs(fy - ey), 0.02)) / (0.02 + near);
         e = e + c * s;
         left += a * s;
+        let (ex, ey) = (ex as i32 as u32, ey as i32 as u32);
+        smoke = smoke + v3(gpu_glow(4, ex, ey), gpu_glow(5, ex, ey), gpu_glow(6, ex, ey)) * s;
+        thick += gpu_glow(7, ex, ey) * s;
         sum += s;
         far = min(far, f32::from_bits(q[2]));
         k += 1;
@@ -451,6 +451,7 @@ pub fn compose(w: &World, p: &mut Pix, x: u32, y: u32) {
         let (px, py) = before(l, s.d * far + l.step);
         p.move_[i] = gpu_half(clamp(px - fl(x) - 0.5 - l.jx, -4000.0, 4000.0), clamp(py - fl(y) - 0.5 - l.jy, -4000.0, 4000.0));
     }
+    c = c * (1.0 - sat(thick * k)) + smoke * k;
     let a = gpu_glow(3, x, y);
     c = c * (1.0 - sat(a)) + v3(gpu_glow(0, x, y), gpu_glow(1, x, y), gpu_glow(2, x, y));
     if glass {

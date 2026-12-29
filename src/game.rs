@@ -563,7 +563,7 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
     l.wind = g.war.wind;
     l.haze = 1.0;
     l.night = 0.0;
-    l.sea_w = v3(0.7, 0.0, 0.0);
+    l.sea_w = v3(0.7, 0.60, 0.0);
     let mut sky = |e: f32, a: f32, cover: f32| {
         l.sun = v3(cos(e * DEG) * sin(a * DEG), sin(e * DEG), -cos(e * DEG) * cos(a * DEG));
         l.cover = cover;
@@ -883,6 +883,8 @@ pub fn weather(w: &mut World) {
     l.cover = w.game.cover + [0.0f32, 0.30, 0.36][sky.min(2) as usize];
     l.haze = [1.0f32, 3.0, 3.8][sky.min(2) as usize];
     l.sea_w.x = [0.7f32, 1.0, 1.25][sky.min(2) as usize];
+    // How high the swell runs.
+    l.sea_w.y = [0.60f32, 2.2, 6.0][sky.min(2) as usize];
     w.game.bolt_t = 4.0;
     w.game.war.wind = v3(6.0, 0.0, 3.0) * [1.0f32, 1.5, 2.4][sky.min(2) as usize];
     l.wind = w.game.war.wind;
@@ -1125,7 +1127,7 @@ pub fn say(w: &mut World, id: u32) {
 /// Things that happen once: 1 next target, 2 next camera, 3 gear, 4 weapon, 5 pause, 6 show the flow, 7 drones,
 /// 8 set the camera, 9 end the slow view, 12 go on from half way, 14 take a target by its number, 16 orders, 17 the weather,
 /// 18 friends beside the player, for tests, 19 on to the next step of a lesson.
-pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
+pub fn command(w: &mut World, what: u32, a: i32, b: i32, c: i32) -> i32 {
     behind(w);
     match what {
         1 => next_target(w, a != 0),
@@ -1171,6 +1173,14 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
             }
         }
         18 => w.net.parade = a as f32,
+        21 => {
+            // For pictures: something of the size b/10 blows up a metres ahead and c metres above, or on the ground.
+            let g = &mut w.game;
+            let ground = c <= -999;
+            let p = g.me.p - g.me.b.z * a as f32;
+            let p = if ground { v3(p.x, land::height(&w.land, p.x, p.z) + 1.0, p.z) } else { p + UP * c as f32 };
+            g.war.boom(p, ZERO, b as f32 * 0.1, ground);
+        }
         6 => w.game.flow = !w.game.flow,
         7 => {
             let (p, b) = (w.game.me.p, w.game.me.b);
@@ -1193,14 +1203,14 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
         10 => {
             // For tests: to a place in metres.
             let g = &mut w.game;
-            g.me.p = v3(a as f32, _b as f32, _c as f32);
+            g.me.p = v3(a as f32, b as f32, c as f32);
             g.reset = true;
         }
         11 => {
             // For tests: a heading in degrees and a speed.
             let g = &mut w.game;
             g.me.b = M34::yaw(-(a as f32) * DEG, ZERO);
-            g.me.v = -g.me.b.z * _b as f32;
+            g.me.v = -g.me.b.z * b as f32;
             g.me.w = ZERO;
             g.reset = true;
         }

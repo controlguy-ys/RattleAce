@@ -5,6 +5,7 @@ use crate::land::{Land, height};
 use crate::math::*;
 use crate::mesh::*;
 use crate::places::*;
+use crate::props;
 use crate::town::{Block, slab, walls};
 
 const FIRST: usize = 110;
@@ -459,7 +460,7 @@ impl Spots {
         // The carrier. Aircraft land from `+z` and leave towards `-z`.
         b.begin();
         let (deck, long, wide) = DECK;
-        b.ink(mat::HULL, 0x6d757a);
+        b.ink(mat::STEEL, 0x6d757a);
         b.twin = true;
         b.sheet(40, 5, true, |i, j| {
             let (z, t) = (-long - 6.0 + (2.0 * long + 8.0) * i as f32 / 40.0, j as f32 / 5.0);
@@ -467,7 +468,7 @@ impl Spots {
             v3(max(19.0 * bow.sqrt() * (0.72 + 0.28 * t), 0.1), mix(-6.0, deck - 3.0, t), z)
         }, |_| (0.0, 0.0));
         b.twin = false;
-        b.ink(mat::HULL, 0x5a6166);
+        b.ink(mat::STEEL, 0x5a6166);
         // The hull ends at a wall, and the deck reaches out over it.
         walls(b, v3(-18.0, -6.0, long - 4.0), v3(18.0, deck - 3.0, long + 1.0));
         b.ink(mat::ROAD, 0x3c3f41);
@@ -476,7 +477,7 @@ impl Spots {
             let (p, q) = (edge[k], edge[(k + 1) % edge.len()]);
             b.tri(corner(v3(0.0, deck, 0.0), UP, 0.0, 0.0), corner(v3(p.0, deck, p.1), UP, 0.0, 0.0), corner(v3(q.0, deck, q.1), UP, 0.0, 0.0));
         }
-        b.ink(mat::HULL, 0x6d757a);
+        b.ink(mat::STEEL, 0x6d757a);
         for k in 0..edge.len() {
             let (p, q) = (edge[k], edge[(k + 1) % edge.len()]);
             b.flat(v3(p.0, deck - 3.0, p.1), v3(q.0, deck - 3.0, q.1), v3(q.0, deck, q.1), v3(p.0, deck, p.1));
@@ -499,19 +500,55 @@ impl Spots {
             b.rod(v3(-16.0, y + 0.1, z), v3(16.0, y + 0.1, z), 0.12, 0.12, 4);
         }
         // The island.
-        b.ink(mat::HULL, 0x7d868b);
+        b.ink(mat::STEEL, 0x7d868b);
         for (lo, hi) in [(v3(22.0, deck, 2.0), v3(32.0, deck + 14.0, 40.0)), (v3(23.0, deck + 14.0, 5.0), v3(31.5, deck + 21.0, 30.0)), (v3(24.0, deck + 21.0, 8.0), v3(31.0, deck + 26.0, 22.0))] {
             walls(b, lo, hi);
         }
         b.ink(mat::METAL, 0x14181c);
         walls(b, v3(22.8, deck + 16.5, 4.8), v3(31.7, deck + 19.0, 30.2));
-        b.ink(mat::HULL, 0x8b9398);
+        b.ink(mat::STEEL, 0x8b9398);
         b.rod(v3(27.5, deck + 26.0, 15.0), v3(27.5, deck + 48.0, 15.0), 0.7, 0.25, 8);
         for h in [33.0f32, 38.0, 43.0] {
             b.rod(v3(23.5, deck + h, 15.0), v3(31.5, deck + h, 15.0), 0.18, 0.18, 5);
         }
         b.ink(mat::PLASTIC, 0xd8dcdc);
         b.ball(v3(27.5, deck + 29.0, 26.0), v3(2.4, 2.4, 2.4), 9);
+        // What makes an island of steel look lived in: lit windows, walks with rails, aerials and boxes.
+        b.ink(mat::LAMP, 0xffcf90);
+        for (lo, hi) in [(v3(21.95, deck + 8.2, 6.0), v3(32.05, deck + 8.7, 12.0)), (v3(21.95, deck + 8.2, 20.0), v3(32.05, deck + 8.7, 34.0)), (v3(23.95, deck + 23.4, 9.0), v3(31.05, deck + 24.4, 21.0))] {
+            walls(b, lo, hi);
+        }
+        b.ink(mat::STEEL, 0x6d757a);
+        for h in [6.0f32, 13.8, 20.8] {
+            walls(b, v3(20.6, deck + h, 1.0 + h * 0.14), v3(33.2, deck + h + 0.25, 41.0 - h * 0.5));
+        }
+        props::clutter(b, 61, 26, 0.6, |x, z| v3(mix(23.4, 31.4, x), deck + 14.0, mix(31.0, 39.0, z)));
+        props::clutter(b, 62, 14, 0.5, |x, z| v3(mix(25.0, 30.4, x), deck + 26.0, mix(9.0, 21.0, z)));
+        props::clutter(b, 63, 18, 0.7, |x, z| v3(mix(30.0, 33.2, x), deck, mix(44.0, 80.0, z)));
+        b.ink(mat::STEEL, 0x9aa3a8);
+        b.block(v3(27.5, deck + 45.0, 15.4), v3(3.6, 1.0, 0.25), 0.0);
+        b.block(v3(23.4, deck + 11.0, 40.6), v3(0.5, 2.4, 0.3), 0.0);
+        b.rod(v3(24.0, deck + 26.0, 9.4), v3(23.2, deck + 39.0, 9.0), 0.12, 0.05, 5);
+        b.rod(v3(31.0, deck + 26.0, 20.0), v3(32.0, deck + 37.0, 20.6), 0.12, 0.05, 5);
+        b.ink(mat::PLASTIC, 0x8a9298);
+        for k in 0..19 {
+            let z0 = 1.6 + 2.0 * k as f32;
+            for h in [6.25f32, 14.05] {
+                for x in [20.7f32, 33.1] {
+                    b.flat(v3(x, deck + h, z0), v3(x, deck + h, z0 + 0.08), v3(x, deck + h + 1.1, z0 + 0.08), v3(x, deck + h + 1.1, z0));
+                    b.flat(v3(x, deck + h + 1.0, z0), v3(x, deck + h + 1.0, z0 + 2.0), v3(x, deck + h + 1.08, z0 + 2.0), v3(x, deck + h + 1.08, z0));
+                }
+            }
+        }
+        // Boats and guns below the edge of the deck.
+        b.ink(mat::STEEL, 0x5d656a);
+        for z in [-70.0f32, 40.0, 96.0] {
+            props::quick_gun(b, v3(29.0, deck - 6.0, z), 0.9);
+        }
+        b.ink(mat::PLASTIC, 0xc8571e);
+        for z in [-20.0f32, -8.0, 60.0, 72.0] {
+            b.ball(v3(25.5, deck - 7.5, z), v3(1.2, 1.1, 3.6), 6);
+        }
         self.close(b, s, CARRIER, &[(v3(-24.0, -6.0, -long), v3(26.0, deck, long)), (v3(-36.0, deck - 3.0, -40.0), v3(34.0, deck, 110.0)), (v3(22.0, deck, 2.0), v3(32.0, deck + 26.0, 40.0)), (v3(27.0, deck + 26.0, 14.0), v3(28.0, deck + 48.0, 16.0))]);
 
         // Ice: a lump, and what the sea has cut from it.

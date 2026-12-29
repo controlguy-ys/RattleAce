@@ -8,6 +8,7 @@
 |---|---|
 | ![공중요새](docs/fortress.jpg) | ![장갑열차](docs/train.jpg) |
 | ![초대형 폭격기](docs/bombers.jpg) | ![폭풍 속의 전함](docs/battleship.jpg) |
+| ![폭격기의 최후](docs/explosion.jpg) | ![숲과 바다 사이의 도시](docs/forest.jpg) |
 | ![해 질 녘의 도시](docs/city.jpg) | ![빌딩 사이](docs/canyon.jpg) |
 | ![밤의 강](docs/neon.jpg) | ![조종석](docs/cockpit.jpg) |
 | ![고원 호수](docs/lake.jpg) | ![항공모함](docs/carrier.jpg) |
@@ -15,7 +16,7 @@
 
 ## 실행
 
-빌드한 파일이 `web/v16`에 들어 있어 Node.js만 있으면 된다.
+빌드한 파일이 `web/v17`에 들어 있어 Node.js만 있으면 된다.
 
 ```
 node tools/serve.mjs
@@ -191,7 +192,8 @@ src/*.rs ─ Rattle 컴파일러(WSL) ─ IR ─┬─ backend/ir2wasm.mjs ─ W
 | `net.rs` | 최대 8인이 함께 나는 엔진. **보류 중이라 게임에서는 쓰지 않는다**([설계와 상태](docs/multiplayer.md)) |
 | `jet.rs`, `pit.rs`, `props.rs`, `mesh.rs` | 기체, 조종석, 소품, 도형과 상자 나무 |
 | `kern.rs`, `film.rs` | 1차 광선 → 그림자 → 간접광 → 반사 → 누적·잡음 제거 → 구름 → 합성 → 업스케일 → 블룸 → 현상 |
-| `air.rs`, `cloud.rs`, `sea.rs`, `land.rs`, `shade.rs` | 대기 산란, 볼류메트릭 구름, FFT 파도, 지형 광선, 재질 |
+| `air.rs`, `cloud.rs`, `sea.rs`, `land.rs`, `shade.rs` | 대기 산란, 볼류메트릭 구름, FFT 파도와 높이가 있는 너울, 배의 항적, 지형 광선, 재질 |
+| `smoke.rs`, `leaves.rs` | 속까지 광선으로 따라가는 연기와 불, 서로 드리우는 그늘 / 땅 위로 솟은 숲 |
 | `rail.rs` | 장갑열차의 철로: 가장 완만한 길 찾기, 곡선, 다리와 절토 |
 | `spots.rs` | 도시 밖의 장소: 모델, 배치, 충돌용 상자, 배와 여객기의 길 |
 | `town.rs` | 도시: 거리, 탑, 간판, 다리와 충돌용 상자, 건물 사이에서 빠져나갈 길 찾기 |
@@ -200,7 +202,11 @@ src/*.rs ─ Rattle 컴파일러(WSL) ─ IR ─┬─ backend/ir2wasm.mjs ─ W
 
 거울은 `jet.rs`의 `bow()` 곡선을 따라 붙는다. 구름 잡음은 GPU가 한 번 굽고 `card.js`가 버퍼 끝에서부터 위치를 계산해 복사하므로 `cloud::Bake`의 크기와 패딩이 16바이트 배수여야 한다.
 
-가까운 것과 먼 것은 다르게 그린다. 눈에서 약 400m 안의 숲에는 나무와 바위가 입체로 서고, 130m 안에서는 가지까지 나온다. 그 밖은 땅의 무늬로 남는다. 화면의 점보다 작은 무늬는 계산하지 않고, 3km가 넘는 건물의 간접광과 4km가 넘는 건물, 16km가 넘는 바다의 반사는 광선 대신 하늘 그림으로 대신한다.
+가까운 것과 먼 것은 다르게 그린다. 눈에서 약 400m 안의 숲에는 나무와 바위가 입체로 서고, 130m 안에서는 가지까지 나온다. 잎 덩어리 사이의 틈으로는 광선이 지나간다. 그 밖의 숲은 약 3km까지 광선이 나무 지붕의 높이를 따라가며 그리고, 더 멀면 땅의 색으로만 남는다.
+
+연기와 불은 공 하나마다 3~7걸음으로 속을 따라가고, 공끼리의 그늘과 불빛은 프로세서가 칸을 나눠 미리 센다. 화면을 가득 채워도 버티도록 절반 해상도로 그린 뒤 뒤에 있는 것의 거리에 맞춰 키운다.
+
+화면의 점보다 작은 무늬는 계산하지 않고, 3km가 넘는 건물의 간접광과 4km가 넘는 건물, 16km가 넘는 바다의 반사는 광선 대신 하늘 그림으로 대신한다.
 
 ## 빌드
 
@@ -215,7 +221,7 @@ bash build.sh                                # 나머지
 
 `--unproved` 빌드이므로 Rattle의 안전성 증명은 적용되지 않는다.
 
-웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v16` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
+웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v17` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
 
 ## 시험
 
@@ -231,7 +237,8 @@ bash build.sh                                # 나머지
 | `node tools/lesson.mjs [-v]` | 두 훈련을 시키는 대로 해서 끝까지 마치기, 건너뛰기, 추락 뒤 재개 |
 | `node tools/extras.mjs` | 임무마다 보조 목표가 나오고 이름 있는 에이스가 오는지 확인. `WORLD=이름`이면 실제 장소의 임무 |
 | `node tools/rail.mjs [번호..] [-m]` | 그 섬들에 놓인 철로의 길이, 경사, 곡선, 다리 높이 |
-| `node tools/giants.mjs 포트 출력`, `node tools/gallery.mjs 포트 island\|giants\|earth` | 거대 병기를 가까이서 촬영 / 이 문서의 사진 다시 찍기 |
+| `node tools/giants.mjs 포트 출력`, `node tools/gallery.mjs 포트 island\|earth` | 거대 병기를 가까이서 촬영 / 이 문서의 사진 다시 찍기 |
+| `node tools/scenes.mjs 포트 서버포트 폴더 [장면,..]` | 폭발, 거대 병기, 숲, 바다를 늘 같은 장면으로 촬영. 옛 `web/`를 다른 포트에 띄우면 전후를 비교할 수 있다 |
 | `node tools/lineup.mjs 포트 출력 [기체..]` | 기체를 앞, 위, 뒤에서 찍어 한 장으로 |
 | `node tools/planes.mjs [기체..]` | 기종별 최고 속도, 선회, 롤을 날려서 재고 표와 비교 |
 | `node tools/stall.mjs [기체..]` | 기종마다 수평과 수직으로 실속시켜 기수가 떨어지고 스스로 회복하는지 확인 |
@@ -248,7 +255,7 @@ bash build.sh                                # 나머지
 | `bash tools/same.sh 옛.wasm` | 혼자 하는 임무 31판이 옛 빌드와 모든 순간 같은지 비교 |
 | `node tools/crew.mjs 포트 W H 출력` | 친구 일곱과 편대로 나는 장면과 GPU 시간 |
 | `node tools/ground.mjs` | 활주로에서 속도별 러더 조향과 기울기 확인 |
-| `bash tools/check.sh [win half keys arms mouse pad padmap rudder touch thumbs city world hangar isle weather stall earth sortie crew lesson giants]` | 실제 페이지에서 승리, 중간 지점 재개, 키보드의 모든 키, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`), 기체 고르기(`hangar`), 섬 번호(`isle`), 날씨(`weather`), 실속(`stall`), 실제 장소(`earth`)와 그 임무(`sortie`, 둘 다 인터넷 필요), 도색과 계기와 편대(`crew`), 훈련(`lesson`), 거대 병기와 보조 목표와 별(`giants`) 확인 |
+| `bash tools/check.sh [win half keys arms mouse pad padmap rudder touch thumbs city world hangar isle weather stall earth sortie crew lesson giants besides]` | 실제 페이지에서 승리, 중간 지점 재개, 키보드의 모든 키, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`), 기체 고르기(`hangar`), 섬 번호(`isle`), 날씨(`weather`), 실속(`stall`), 실제 장소(`earth`)와 그 임무(`sortie`, 둘 다 인터넷 필요), 도색과 계기와 편대(`crew`), 훈련(`lesson`), 거대 병기와 보조 목표와 별(`giants`) 확인 |
 | `node tools/view.mjs 포트 JSON`, `node tools/fight.mjs 포트 W H 출력` | 장면 촬영, 미사일 격추 촬영 |
 | `node tools/cost.mjs 포트 W H 배율 임무:시점` | 패스별 GPU 시간(다른 것과 함께 돌리지 말 것) |
 | `node tools/ear.mjs 포트` | 소리 크기와 깨짐 |
@@ -256,4 +263,4 @@ bash build.sh                                # 나머지
 
 ## 다른 저작물
 
-`web/v16/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.
+`web/v17/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.

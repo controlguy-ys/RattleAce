@@ -99,21 +99,21 @@ fn ship(b: &mut Bench) {
         w * (0.72 + 0.28 * smooth(-3.0, 7.0, y) * (1.0 + 0.4 * (1.0 - bow)))
     };
     let deck = |z: f32| 6.6 + 3.4 * smooth(-25.0, -75.0, z) - 1.4 * smooth(38.0, 44.0, z);
-    b.ink(mat::HULL, 0x7f878c);
+    b.ink(mat::STEEL, 0x7f878c);
     b.twin = true;
     b.sheet(60, 6, true, |i, j| {
         let z = -75.0 + 150.0 * i as f32 / 60.0;
         let y = mix(-2.5, deck(z), j as f32 / 6.0);
         v3(max(half(z, y), 0.05), y, z + 4.0 * (1.0 - smooth(0.0, 0.2, (z + 75.0) / 150.0)) * (1.0 - j as f32 / 6.0))
     }, |_| (0.0, 0.0));
-    b.ink(mat::HULL, 0x4b5054);
+    b.ink(mat::STEEL, 0x4b5054);
     b.sheet(60, 1, false, |i, j| {
         let z = -75.0 + 150.0 * i as f32 / 60.0;
         v3(half(z, deck(z)) * j as f32, deck(z), z)
     }, |_| (0.0, 0.0));
     b.twin = false;
     b.flat(v3(-half(75.0, 0.0), -2.5, 75.0), v3(half(75.0, 0.0), -2.5, 75.0), v3(half(75.0, 5.0), deck(75.0), 75.0), v3(-half(75.0, 5.0), deck(75.0), 75.0));
-    b.ink(mat::HULL, 0x8b9398);
+    b.ink(mat::STEEL, 0x8b9398);
     // Walls that lean inwards.
     let mut slab = |b: &mut Bench, z0: f32, z1: f32, w: f32, y0: f32, y1: f32| {
         let k = (y1 - y0) * 0.16;
@@ -132,7 +132,7 @@ fn ship(b: &mut Bench) {
     slab(b, -13.0, -8.0, 2.4, 19.5, 33.0);
     b.ink(mat::METAL, 0x14181c);
     slab(b, -26.6, -24.5, 6.6, 16.3, 18.0);
-    b.ink(mat::HULL, 0x6e767b);
+    b.ink(mat::STEEL, 0x6e767b);
     b.at(M34::at(v3(0.0, 8.5, -47.0)));
     b.at(M34 { x: v3(1.0, 0.0, 0.0), y: v3(0.0, 0.0, -1.0), z: UP, t: v3(0.0, 8.0, -47.0) });
     b.lathe(&[(3.0, 0.0), (2.8, 1.6), (1.6, 3.0), (0.0, 3.2)], 14, false);
@@ -144,12 +144,31 @@ fn ship(b: &mut Bench) {
     }
     b.ink(mat::PLASTIC, 0xd8dcdc);
     b.ball(v3(0.0, 22.0, 11.0), v3(2.6, 2.6, 2.6), 12);
-    b.ink(mat::HULL, 0x565c60);
+    b.ink(mat::STEEL, 0x565c60);
     for x in 0..8 {
         for z in 0..4 {
             b.block(v3(-4.2 + 1.2 * x as f32, 7.35, -39.0 + 1.5 * z as f32), v3(0.5, 0.3, 0.65), 0.08);
         }
     }
+    clutter(b, 41, 46, 0.55, |x, z| {
+        let z = mix(-66.0, 70.0, z);
+        v3((x * 2.0 - 1.0) * (half(z, 6.0) - 1.4), deck(z), z)
+    });
+    clutter(b, 42, 16, 0.45, |x, z| v3((x * 2.0 - 1.0) * 5.4, 19.5, mix(-24.0, -12.0, z)));
+    clutter(b, 43, 18, 0.5, |x, z| v3((x * 2.0 - 1.0) * 5.6, 12.5, mix(18.0, 35.0, z)));
+    b.twin = true;
+    quick_gun(b, v3(5.6, 12.6, 30.0), 0.55);
+    quick_gun(b, v3(6.4, 13.0, -4.0), 0.55);
+    b.ink(mat::PLASTIC, 0xc8571e);
+    b.ball(v3(7.9, 11.0, 4.6), v3(0.8, 0.7, 2.4), 6);
+    b.ink(mat::PLASTIC, 0x9aa3a8);
+    for i in 0..36 {
+        let (z0, z1) = (-72.0 + 4.0 * i as f32, -68.0 + 4.0 * i as f32);
+        let at = |z: f32, h: f32| v3(half(z, deck(z)) - 0.15, deck(z) + h, z);
+        b.flat(at(z0, 1.0), at(z1, 1.0), at(z1, 1.07), at(z0, 1.07));
+        b.flat(at(z0, 0.0), at(z0 + 0.08, 0.0), at(z0 + 0.08, 1.05), at(z0, 1.05));
+    }
+    b.twin = false;
 }
 fn port(b: &mut Bench) {
     let mut r = Rng::new(31);
@@ -267,15 +286,19 @@ fn trees(b: &mut Bench, s: &mut Shapes) {
         let (a, t) = (2.4 * k as f32, k as f32 / 10.0);
         let out = 2.7 * (1.0 - (2.0 * t - 0.75) * (2.0 * t - 0.75) * 0.45) * r.range(0.62, 1.0);
         let c = mix_color(hex(0x33471f), hex(0x5a7434), r.f() * 0.6 + t * 0.4);
-        b.ink(mat::CLOTH, 0);
+        b.ink(mat::LEAF, 0);
         b.color = c;
-        let size = r.range(1.25, 2.05);
+        let size = r.range(1.45, 2.35);
         b.ball(v3(cos(a) * out, 3.9 + 5.4 * t, sin(a) * out), v3(size, size * 0.80, size), 4);
     }
     b.finish(s, OAK);
     b.begin();
-    b.ink(mat::CLOTH, 0x46602c);
-    b.ball(v3(0.0, 5.6, 0.0), v3(3.7, 4.6, 3.7), 4);
+    b.ink(mat::CLOTH, 0x4a3a28);
+    b.rod(v3(0.0, -0.8, 0.0), v3(0.0, 4.0, 0.0), 0.40, 0.26, 4);
+    for (k, (x, y, z, q)) in [(0.0f32, 7.6f32, 0.2f32, 2.6f32), (2.0, 5.6, 0.6, 2.3), (-1.5, 5.3, 1.6, 2.4), (-0.5, 5.0, -2.0, 2.4), (1.2, 4.6, -1.0, 2.0)].iter().enumerate() {
+        b.ink(mat::LEAF, [0x5c7434u32, 0x4c6630, 0x425c2a, 0x4a6430, 0x3c5426][k]);
+        b.ball(v3(*x, *y, *z), v3(*q, *q * 0.86, *q), 3);
+    }
     b.finish(s, OAK + 1);
     for (id, green, tip) in [(FIR, 0x2c4224u32, 0x35502cu32), (FIR_SNOW, 0x5c6a60, 0xe4eaee)] {
         let up = M34 { x: v3(1.0, 0.0, 0.0), y: v3(0.0, 0.0, -1.0), z: UP, t: ZERO };
@@ -283,17 +306,23 @@ fn trees(b: &mut Bench, s: &mut Shapes) {
         b.at(up);
         b.ink(mat::CLOTH, 0x3a2e22);
         b.lathe(&[(0.34, -0.8), (0.24, 3.0)], 6, false);
-        for (y, r, h) in [(1.6f32, 3.0f32, 4.6f32), (4.2, 2.4, 4.4), (6.9, 1.8, 4.0), (9.4, 1.1, 3.4)] {
-            b.ink(mat::CLOTH, green);
-            b.lathe(&[(0.0, y + 0.5), (r, y), (r * 0.52, y + h * 0.42)], 9, false);
-            b.ink(mat::CLOTH, tip);
-            b.lathe(&[(r * 0.52, y + h * 0.42), (0.0, y + h)], 9, false);
+        for k in 0..8 {
+            // Row over row of branches that hang a little, each turned against the one below.
+            let t = k as f32 / 7.0;
+            let (y, r, h) = (1.5 + 9.4 * t, 3.1 * (1.0 - 0.80 * t), 3.0 - 1.0 * t);
+            b.at(up.then(&M34::about(v3(0.0, 0.0, 1.0), 0.7 * k as f32)).then(&M34::at(v3(0.0, 0.0, y))));
+            b.ink(mat::LEAF, green);
+            b.lathe(&[(r * 0.35, 0.5), (r, -0.35), (r * 0.55, h * 0.40)], 7, false);
+            b.ink(mat::LEAF, tip);
+            b.lathe(&[(r * 0.55, h * 0.40), (0.0, h)], 7, false);
         }
         b.finish(s, id);
         b.begin();
         b.at(up);
-        b.ink(mat::CLOTH, if id == FIR { green } else { 0xb4bec2 });
-        b.lathe(&[(0.0, 1.2), (2.7, 1.3), (0.0, 12.8)], 6, false);
+        b.ink(mat::LEAF, if id == FIR { green } else { 0xb4bec2 });
+        for (y, r, h) in [(1.3f32, 2.9f32, 5.2f32), (4.6, 2.2, 5.0), (8.0, 1.4, 4.8)] {
+            b.lathe(&[(0.0, y + 0.2), (r, y), (0.0, y + h)], 6, false);
+        }
         b.finish(s, id + 1);
     }
     b.begin();
@@ -302,7 +331,7 @@ fn trees(b: &mut Bench, s: &mut Shapes) {
     b.ball(v3(1.5, 0.1, 0.9), v3(1.0, 0.8, 1.2), 4);
     b.finish(s, ROCK);
     b.begin();
-    b.ink(mat::CLOTH, 0x6a6a3c);
+    b.ink(mat::LEAF, 0x6a6a3c);
     b.ball(v3(0.0, 0.6, 0.0), v3(1.5, 1.0, 1.4), 4);
     b.ball(v3(1.3, 0.4, 0.6), v3(0.9, 0.7, 1.0), 4);
     b.finish(s, BUSH);
@@ -481,12 +510,29 @@ pub fn beam(z: f32) -> f32 {
     let t = z / KEEL + 0.5;
     27.0 * smooth(0.0, 0.46, t).sqrt() * (1.0 - 0.34 * smooth(0.72, 1.0, t))
 }
+/// Boxes of all sizes, strewn over a surface: lockers, vents and whatever else a crew leaves on a deck. They are what tells
+/// the eye how large the rest is.
+pub fn clutter(b: &mut Bench, seed: u32, n: i32, big: f32, at: impl Fn(f32, f32) -> V3) {
+    let mut r = Rng::new(seed);
+    for _ in 0..n {
+        let p = at(r.f(), r.f());
+        let (x, y, z) = (r.range(0.35, 1.0) * big, r.range(0.3, 0.9) * big, r.range(0.4, 1.6) * big);
+        b.block(p + UP * (y * 0.8), v3(x, y, z), 0.0);
+    }
+}
+/// A light gun with two barrels, that points to the right and up.
+pub fn quick_gun(b: &mut Bench, p: V3, k: f32) {
+    b.block(p + UP * (0.9 * k), v3(1.3, 0.9, 1.5) * k, 0.35 * k);
+    for z in [-0.5f32, 0.5] {
+        b.rod(p + v3(0.6, 1.2, z) * k, p + v3(4.6, 3.6, z * 1.2) * k, 0.16 * k, 0.11 * k, 5);
+    }
+}
 fn battleship(b: &mut Bench) {
     let (gray, dark, pale, red) = (0x69727a, 0x43494f, 0x818b92, 0x7a2a22);
     let deck = |z: f32| 16.0 + 7.5 * smooth(-60.0, -200.0, z) - 2.5 * smooth(110.0, 125.0, z);
     b.twin = true;
     for (y0, y1, c) in [(-7.0f32, 1.6f32, red), (1.6, 99.0, gray)] {
-        b.ink(mat::HULL, c);
+        b.ink(mat::STEEL, c);
         b.sheet(64, 4, true, |i, j| {
             let z = KEEL * (i as f32 / 64.0 - 0.5);
             let y = mix(y0, min(y1, deck(z)), j as f32 / 4.0);
@@ -494,22 +540,74 @@ fn battleship(b: &mut Bench) {
             v3(max(beam(z) * flare, 0.05), y, z + 16.0 * (1.0 - smooth(0.0, 0.16, i as f32 / 64.0)) * smooth(20.0, -6.0, y))
         }, |_| (0.0, 0.0));
     }
-    b.ink(mat::HULL, dark);
+    b.ink(mat::STEEL, dark);
     b.sheet(64, 1, false, |i, j| {
         let z = KEEL * (i as f32 / 64.0 - 0.5);
         v3(beam(z) * j as f32, deck(z), z)
     }, |_| (0.0, 0.0));
     // Belts of armour, and the small guns along the sides.
-    b.ink(mat::HULL, pale);
+    b.ink(mat::STEEL, pale);
     for k in 0..9 {
         let z = -64.0 + 16.0 * k as f32;
         b.block(v3(beam(z) - 3.0, deck(z) + 2.6, z), v3(3.2, 2.6, 5.4), 0.6);
         b.rod(v3(beam(z) - 0.5, deck(z) + 3.6, z), v3(beam(z) + 7.5, deck(z) + 6.4, z - 2.0), 0.42, 0.30, 8);
     }
+    // A belt along the side, that stands out a little.
+    b.sheet(40, 2, true, |i, j| {
+        let z = -128.0 + 262.0 * i as f32 / 40.0;
+        let y = 3.2 + 6.4 * j as f32 / 2.0;
+        v3(beam(z) * (0.80 + 0.20 * smooth(-8.0, 16.0, y)) + if j == 1 { 0.9 } else { 0.0 }, y, z)
+    }, |_| (0.0, 0.0));
+    // Railings.
+    b.ink(mat::PLASTIC, 0x9aa3a8);
+    for i in 0..50 {
+        let (z0, z1) = (-196.0 + 7.8 * i as f32, -196.0 + 7.8 * (i + 1) as f32);
+        let at = |z: f32, h: f32| v3(beam(z) - 0.35, deck(z) + h, z);
+        for h in [0.75f32, 1.45] {
+            b.flat(at(z0, h), at(z1, h), at(z1, h + 0.11), at(z0, h + 0.11));
+        }
+        for z in [z0, (z0 + z1) * 0.5] {
+            b.flat(at(z, 0.0), at(z + 0.12, 0.0), at(z + 0.12, 1.5), at(z, 1.5));
+        }
+    }
+    // Boats in their davits, and light guns on the decks above.
+    for z in [-8.0f32, 7.0, 22.0] {
+        b.ink(mat::PLASTIC, 0xd8d4c8);
+        b.ball(v3(18.6, 29.4, z), v3(1.7, 1.5, 5.2), 7);
+        b.ink(mat::PLASTIC, 0xc8571e);
+        b.block(v3(18.6, 30.3, z), v3(1.25, 0.6, 4.2), 0.3);
+        b.ink(mat::STEEL, pale);
+        for e in [-4.0f32, 4.0] {
+            b.rod(v3(16.4, 27.5, z + e), v3(18.8, 33.0, z + e), 0.24, 0.20, 5);
+        }
+    }
+    b.ink(mat::STEEL, 0x586067);
+    for z in [-46.0f32, -38.0, 38.0, 47.0] {
+        quick_gun(b, v3(14.0, 27.3, z), 1.25);
+    }
+    for z in [-14.0f32, 20.0, 40.0] {
+        quick_gun(b, v3(10.8, 34.0, z), 1.1);
+    }
+    quick_gun(b, v3(7.0, 40.5, 47.0), 1.0);
+    // The wings of the bridge.
+    b.ink(mat::STEEL, pale);
+    b.block(v3(12.6, 47.6, -34.0), v3(3.4, 0.35, 2.2), 0.0);
+    b.block(v3(15.8, 48.6, -34.0), v3(0.2, 1.1, 2.2), 0.0);
+    b.rod(v3(11.0, 58.0, -30.0), v3(14.5, 58.0, -30.0), 0.3, 0.3, 6);
+    b.ball(v3(15.4, 58.4, -30.0), v3(1.5, 1.7, 1.5), 6);
+    // Anchors and their chains.
+    b.ink(mat::METAL, 0x2c3033);
+    b.rod(v3(4.5, 23.8, -190.0), v3(6.5, 21.7, -160.0), 0.40, 0.40, 5);
+    b.block(v3(beam(-184.0) + 0.5, 14.0, -184.0), v3(0.7, 2.6, 0.7), 0.2);
+    b.block(v3(beam(-184.0) + 0.5, 11.6, -184.0), v3(0.7, 0.7, 2.4), 0.2);
+    // A crane beside the funnels.
+    b.ink(mat::STEEL, gray);
+    b.rod(v3(13.5, 27.0, 62.0), v3(13.5, 45.0, 62.0), 0.8, 0.6, 7);
+    b.rod(v3(13.5, 34.0, 62.0), v3(17.0, 47.0, 88.0), 0.5, 0.3, 6);
     b.twin = false;
     b.flat(v3(-beam(202.0), -7.0, 202.5), v3(beam(202.0), -7.0, 202.5), v3(beam(202.0), 13.5, 202.5), v3(-beam(202.0), 13.5, 202.5));
     // What the raised guns stand on.
-    b.ink(mat::HULL, gray);
+    b.ink(mat::STEEL, gray);
     b.block(v3(0.0, 20.0, -76.0), v3(13.0, 6.0, 22.0), 1.5);
     b.block(v3(0.0, 19.0, 78.0), v3(12.5, 5.5, 20.0), 1.5);
     b.block(v3(0.0, 21.0, 4.0), v3(16.0, 6.5, 58.0), 1.8);
@@ -517,12 +615,12 @@ fn battleship(b: &mut Bench) {
     // The tower, deck upon deck, each leaning over the one below.
     for (k, (w, l)) in [(11.0f32, 13.0f32), (9.0, 11.0), (10.4, 11.5), (7.6, 9.0), (8.8, 9.6), (6.0, 7.0), (7.2, 7.4)].iter().enumerate() {
         let y = 37.0 + 7.0 * k as f32;
-        b.ink(mat::HULL, if k & 1 == 0 { pale } else { gray });
+        b.ink(mat::STEEL, if k & 1 == 0 { pale } else { gray });
         b.block(v3(0.0, y, -30.0), v3(*w, 3.5, *l), 0.9);
         b.ink(mat::LAMP, 0xffc070);
         b.block(v3(0.0, y + 1.3, -30.0), v3(*w + 0.08, 0.35, *l + 0.08), 0.02);
     }
-    b.ink(mat::HULL, dark);
+    b.ink(mat::STEEL, dark);
     b.block(v3(0.0, 87.0, -30.0), v3(12.0, 1.4, 2.6), 0.6);
     b.rod(v3(0.0, 84.0, -28.0), v3(0.0, 112.0, -26.0), 0.9, 0.25, 8);
     for y in [94.0f32, 101.0] {
@@ -530,12 +628,33 @@ fn battleship(b: &mut Bench) {
     }
     // Two funnels, and the tower at the back.
     for z in [8.0f32, 34.0] {
-        b.ink(mat::HULL, gray);
+        b.ink(mat::STEEL, gray);
         b.at(M34 { x: v3(1.0, 0.0, 0.0), y: v3(0.0, 0.0, -1.0), z: v3(0.0, 0.97, 0.24), t: v3(0.0, 32.0, z) }.scaled(v3(0.8, 1.3, 1.0)));
         b.lathe(&[(7.4, 0.0), (6.6, 24.0), (7.1, 25.0), (7.1, 29.0), (5.6, 29.0), (5.2, 20.0), (0.0, 20.0)], 20, false);
         b.at(IDENT);
     }
-    b.ink(mat::HULL, pale);
+    // What lies about on the decks, and wires from mast to mast.
+    b.ink(mat::STEEL, 0x565e65);
+    clutter(b, 5, 70, 1.1, |x, z| {
+        let z = mix(-176.0, 190.0, z);
+        v3((x * 2.0 - 1.0) * (beam(z) - 4.0), deck(z), z)
+    });
+    clutter(b, 6, 54, 1.0, |x, z| v3((x * 2.0 - 1.0) * 14.5, 27.4, mix(-50.0, 58.0, z)));
+    clutter(b, 7, 34, 0.9, |x, z| v3((x * 2.0 - 1.0) * 11.0, 33.9, mix(-46.0, 42.0, z)));
+    b.ink(mat::METAL, 0x202326);
+    for x in [-7.6f32, 7.6] {
+        b.rod(v3(x, 101.0, -27.0), v3(x * 0.4, 66.0, 56.0), 0.09, 0.09, 4);
+        b.rod(v3(x, 94.0, -27.0), v3(x * 0.3, 25.0, -190.0), 0.09, 0.09, 4);
+    }
+    for z in [8.0f32, 34.0] {
+        for a in 0..5 {
+            let a = a as f32 * 1.256 + 0.4;
+            b.rod(v3(5.4 * cos(a), 33.0, z + 8.8 * sin(a)), v3(5.0 * cos(a), 58.0, z + 6.0 + 7.6 * sin(a)), 0.35, 0.35, 5);
+        }
+    }
+    b.ink(mat::STEEL, pale);
+    // The great radar.
+    b.block(v3(0.0, 92.0, -30.6), v3(9.0, 2.0, 0.4), 0.0);
     b.block(v3(0.0, 40.0, 56.0), v3(8.0, 8.0, 8.0), 1.2);
     b.block(v3(0.0, 51.0, 56.0), v3(9.4, 3.0, 7.0), 0.8);
     b.ink(mat::PLASTIC, 0xc9cfd2);
@@ -545,13 +664,13 @@ fn battleship(b: &mut Bench) {
 }
 /// A turret with three barrels, each as long as a fighter.
 fn great_gun(b: &mut Bench) {
-    b.ink(mat::HULL, 0x5a6269);
+    b.ink(mat::STEEL, 0x5a6269);
     b.at(M34 { x: v3(1.0, 0.0, 0.0), y: v3(0.0, 0.0, -1.0), z: UP, t: ZERO });
     b.lathe(&[(12.0, -6.0), (12.0, 1.0), (0.0, 1.0)], 24, true);
     b.at(IDENT);
-    b.ink(mat::HULL, 0x737d85);
+    b.ink(mat::STEEL, 0x737d85);
     b.block(v3(0.0, 5.0, 3.0), v3(11.5, 4.2, 14.0), 2.0);
-    b.ink(mat::HULL, 0x4b5258);
+    b.ink(mat::STEEL, 0x4b5258);
     for x in [-6.4f32, 0.0, 6.4] {
         b.block(v3(x, 5.6, -11.4), v3(2.0, 2.4, 1.6), 0.5);
         b.rod(v3(x, 5.6, -11.0), v3(x, 14.0, -41.0), 1.35, 0.85, 14);
@@ -580,17 +699,17 @@ fn train(b: &mut Bench, s: &mut Shapes) {
             b.at(IDENT);
         }
         b.twin = false;
-        b.ink(mat::HULL, dark);
+        b.ink(mat::STEEL, dark);
         b.block(v3(0.0, 4.4, 0.0), v3(6.8, 1.2, l), 0.4);
         b.ink(mat::METAL, 0x55595c);
         b.rod(v3(0.0, 4.2, -l - 1.6), v3(0.0, 4.2, l + 1.6), 0.6, 0.6, 8);
         if kind == 0 {
             // The engine: a plough, a long boiler behind plates, a cabin, and two stacks.
-            b.ink(mat::HULL, rust);
+            b.ink(mat::STEEL, rust);
             for x in [-1.0f32, 1.0] {
                 b.flat(v3(0.0, 0.6, -l - 7.0), v3(7.4 * x, 0.6, -l + 2.0), v3(7.4 * x, 9.0, -l + 1.0), v3(0.0, 6.0, -l - 4.0));
             }
-            b.ink(mat::HULL, green);
+            b.ink(mat::STEEL, green);
             b.at(M34::at(v3(0.0, 10.4, 0.0)));
             b.lathe(&[(0.0, -l + 0.5), (3.6, -l + 0.8), (5.4, -l + 3.0), (5.8, -l + 8.0), (5.8, 10.0), (0.0, 10.0)], 22, false);
             b.at(IDENT);
@@ -605,6 +724,29 @@ fn train(b: &mut Bench, s: &mut Shapes) {
                 b.lathe(&[(1.9, 0.0), (1.7, 4.4), (2.3, 5.0), (2.3, 6.2), (1.5, 6.2), (1.3, 3.0), (0.0, 3.0)], 16, false);
                 b.at(IDENT);
             }
+            // Pipes along the boiler, a dome, and a walk with a rail.
+            b.ink(mat::METAL, 0x6a4a30);
+            for x in [-1.0f32, 1.0] {
+                b.rod(v3(3.6 * x, 15.3, -l + 5.0), v3(3.6 * x, 15.3, 9.0), 0.26, 0.26, 6);
+                b.rod(v3(5.9 * x, 12.4, -l + 7.0), v3(5.9 * x, 12.4, 9.0), 0.20, 0.20, 6);
+                b.rod(v3(7.3 * x, 13.2, -l + 10.0), v3(7.3 * x, 13.2, 9.0), 0.10, 0.10, 4);
+                for k in 0..7 {
+                    let z = -l + 10.0 + 4.6 * k as f32;
+                    b.rod(v3(7.3 * x, 11.2, z), v3(7.3 * x, 13.2, z), 0.08, 0.08, 4);
+                    b.rod(v3(5.4 * x, 13.0, z), v3(3.6 * x, 15.3, z), 0.10, 0.10, 4);
+                }
+            }
+            b.ink(mat::STEEL, dark);
+            b.ball(v3(0.0, 15.8, -3.0), v3(2.1, 2.4, 2.1), 9);
+            b.ball(v3(0.0, 15.8, 4.0), v3(1.7, 1.9, 1.7), 8);
+            for k in 0..8 {
+                // Bands around the boiler.
+                b.at(M34::at(v3(0.0, 10.4, -l + 8.5 + 4.4 * k as f32)));
+                b.lathe(&[(5.75, -0.25), (6.0, -0.2), (6.0, 0.2), (5.75, 0.25)], 22, true);
+                b.at(IDENT);
+            }
+            clutter(b, 3, 14, 0.6, |x, z| v3((x * 2.0 - 1.0) * 4.0, 19.7, mix(12.0, 20.0, z)));
+            clutter(b, 4, 12, 0.7, |x, z| v3((x * 2.0 - 1.0) * 6.0, 17.3, mix(23.0, 30.0, z)));
             b.ink(mat::LAMP, 0xfff0c8);
             b.ball(v3(0.0, 14.0, -l + 1.0), v3(1.6, 1.6, 0.9), 8);
             for x in [-4.6f32, 4.6] {
@@ -614,14 +756,14 @@ fn train(b: &mut Bench, s: &mut Shapes) {
             b.block(v3(0.0, 14.4, 20.0), v3(7.46, 0.6, 8.0), 0.02);
         } else {
             // Walls that lean in, with slits that glow.
-            b.ink(mat::HULL, green);
+            b.ink(mat::STEEL, green);
             let (w0, w1, y0, y1) = (CAR_W, CAR_W - 1.8, 5.4, if kind == 3 { 15.0 } else { 11.5 });
             for x in [-1.0f32, 1.0] {
                 b.flat(v3(w0 * x, y0, -l * x), v3(w0 * x, y0, l * x), v3(w1 * x, y1, l * x), v3(w1 * x, y1, -l * x));
                 b.flat(v3(-w0 * x, y0, l * x), v3(w0 * x, y0, l * x), v3(w1 * x, y1, l * x), v3(-w1 * x, y1, l * x));
             }
             b.flat(v3(-w1, y1, l), v3(w1, y1, l), v3(w1, y1, -l), v3(-w1, y1, -l));
-            b.ink(mat::HULL, pale);
+            b.ink(mat::STEEL, pale);
             for k in 0..6 {
                 let z = (k as f32 / 5.0 - 0.5) * (2.0 * l - 5.0);
                 b.block(v3(0.0, 8.0, z), v3(w0 - 0.1, 2.9, 0.5), 0.15);
@@ -631,11 +773,29 @@ fn train(b: &mut Bench, s: &mut Shapes) {
                 let z = (k as f32 / 4.0 - 0.5) * (2.0 * l - 14.0);
                 b.block(v3(0.0, 8.8, z), v3(w0 - 0.74, 0.22, 2.0), 0.02);
             }
-            b.ink(mat::HULL, rust);
+            b.ink(mat::STEEL, rust);
             b.block(v3(0.0, 6.0, 0.0), v3(w0 + 0.05, 0.5, l + 0.05), 0.1);
+            // Ladders, rails along the roof, and boxes and hatches on it.
+            b.ink(mat::PLASTIC, 0x8a8f80);
+            for x in [-1.0f32, 1.0] {
+                b.rod(v3((w1 - 0.3) * x, y1 + 1.1, -l + 0.6), v3((w1 - 0.3) * x, y1 + 1.1, l - 0.6), 0.07, 0.07, 4);
+                for k in 0..9 {
+                    let z = (k as f32 / 8.0 - 0.5) * (2.0 * l - 1.4);
+                    b.rod(v3((w1 - 0.3) * x, y1, z), v3((w1 - 0.3) * x, y1 + 1.1, z), 0.07, 0.07, 4);
+                }
+                for z in [-l + 2.2, l - 2.2] {
+                    for k in 0..7 {
+                        let t = (k as f32 + 0.5) / 7.0;
+                        let (w, y) = (mix(w0, w1, t) + 0.16, mix(y0, y1, t));
+                        b.block(v3(w * x, y, z), v3(0.08, 0.06, 0.55), 0.0);
+                    }
+                }
+            }
+            b.ink(mat::STEEL, dark);
+            clutter(b, 10 + kind as u32, if kind == 3 { 26 } else { 18 }, 0.7, |x, z| v3((x * 2.0 - 1.0) * (w1 - 1.4), y1, (z - 0.5) * (2.0 * l - 4.0)));
             if kind == 1 {
                 // A gun that would do for a ship, and small ones at the ends.
-                b.ink(mat::HULL, 0x5a624e);
+                b.ink(mat::STEEL, 0x5a624e);
                 b.at(M34 { x: v3(1.0, 0.0, 0.0), y: v3(0.0, 0.0, -1.0), z: UP, t: v3(0.0, y1, 2.0) });
                 b.lathe(&[(6.6, 0.0), (6.6, 1.4), (0.0, 1.4)], 20, true);
                 b.at(IDENT);
@@ -654,7 +814,7 @@ fn train(b: &mut Bench, s: &mut Shapes) {
             } else if kind == 2 {
                 // Boxes of missiles, raised.
                 for z in [-14.0f32, 0.0, 14.0] {
-                    b.ink(mat::HULL, 0x5a624e);
+                    b.ink(mat::STEEL, 0x5a624e);
                     b.at(M34 { t: v3(0.0, y1 + 3.4, z), ..M34::pitch(0.55) });
                     b.block(v3(0.0, 0.0, 0.0), v3(5.2, 2.2, 5.6), 0.3);
                     b.ink(mat::METAL, 0x15181a);
@@ -667,7 +827,7 @@ fn train(b: &mut Bench, s: &mut Shapes) {
                 }
             } else {
                 // Tanks and crates under nets: what blows up best.
-                b.ink(mat::HULL, 0x8a4a2a);
+                b.ink(mat::STEEL, 0x8a4a2a);
                 for z in [-12.0f32, 0.0, 12.0] {
                     b.at(M34::at(v3(0.0, y1 + 0.4, z)));
                     b.lathe(&[(0.0, -5.4), (2.8, -5.0), (3.2, -4.0), (3.2, 4.0), (2.8, 5.0), (0.0, 5.4)], 16, false);
@@ -711,7 +871,7 @@ fn train(b: &mut Bench, s: &mut Shapes) {
 /// made as large as a block of houses.
 fn bomber(b: &mut Bench) {
     let (gray, red) = (0x6a7580, 0x9a3428);
-    b.ink(mat::HULL, gray);
+    b.ink(mat::ALLOY, gray);
     b.lathe(&[(0.0, -24.0), (0.75, -23.4), (1.35, -21.6), (1.75, -18.0), (1.85, -12.0), (1.85, 10.0), (1.45, 16.0), (0.75, 21.5), (0.25, 23.4), (0.0, 23.5)], 22, false);
     b.ink(mat::GLASS, 0x20303a);
     b.block(v3(0.0, 1.42, -19.2), v3(1.0, 0.42, 1.1), 0.18);
@@ -722,13 +882,13 @@ fn bomber(b: &mut Bench) {
         b.rod(v3(x, 0.25, 23.0), v3(x, 0.30, 25.4), 0.07, 0.06, 6);
     }
     b.twin = true;
-    b.ink(mat::HULL, 0x626d78);
+    b.ink(mat::ALLOY, 0x626d78);
     let w = Wing { a: (1.0, -6.5, 3.6), b: (26.0, 10.5, 14.0), thick: (0.13, 0.10), y: 0.75, droop: -0.035 };
     slab(b, &w, 1.0, 26.0, 0.0, 1.0, 8, 7);
     let t = Wing { a: (0.6, 15.5, 20.6), b: (9.4, 21.0, 23.8), thick: (0.09, 0.08), y: 0.55, droop: 0.03 };
     slab(b, &t, 0.6, 9.4, 0.0, 1.0, 4, 5);
     // Turrets on its back and rows of windows, small against the rest.
-    b.ink(mat::HULL, 0x555f69);
+    b.ink(mat::ALLOY, 0x555f69);
     for z in [-9.5f32, 7.0] {
         b.ball(v3(0.95, 1.55, z), v3(0.42, 0.42, 0.6), 7);
         b.rod(v3(0.95, 1.75, z), v3(1.05, 2.05, z - 1.3), 0.06, 0.045, 6);
@@ -739,7 +899,7 @@ fn bomber(b: &mut Bench) {
     }
     for (x, z) in [(6.0f32, -5.4f32), (10.6, -2.3), (15.2, 0.9), (19.8, 4.1)] {
         let y = 0.75 - 0.035 * (x - 1.0) - 1.55;
-        b.ink(mat::HULL, gray);
+        b.ink(mat::ALLOY, gray);
         b.at(M34::at(v3(x, y, z)));
         b.lathe(&[(0.86, -3.6), (1.12, -3.0), (1.18, -0.5), (0.95, 2.6), (0.66, 4.0)], 16, false);
         b.ink(mat::METAL, 0x2a2d31);
@@ -747,11 +907,31 @@ fn bomber(b: &mut Bench) {
         b.ink(mat::PIPE, 0x4a423c);
         b.lathe(&[(0.0, 3.6), (0.60, 3.7), (0.66, 4.0)], 16, false);
         b.at(IDENT);
-        b.ink(mat::HULL, gray);
+        b.ink(mat::ALLOY, gray);
         b.block(v3(x, y + 1.35, z + 1.2), v3(0.16, 0.7, 2.6), 0.08);
     }
+    // Fences and fairings on the wing, and what sticks out of the body.
+    b.ink(mat::ALLOY, 0x59636d);
+    for x in [4.2f32, 8.4, 12.9, 17.4, 22.4] {
+        let (p, q) = (w.at(x, 0.16), w.at(x, 0.86));
+        b.block((p + q) * 0.5 + UP * 0.05, v3(0.035, 0.15, 1.9), 0.0);
+        let q = w.at(x, -0.84);
+        b.block(q - UP * 0.06, v3(0.13, 0.12, 1.1), 0.05);
+    }
+    clutter(b, 21, 26, 0.13, |x, z| w.at(mix(2.4, 24.5, x), mix(0.25, 0.8, z)));
+    b.ink(mat::METAL, 0x23282c);
+    for z in [-14.0f32, -5.0, 4.0, 11.0] {
+        b.rod(v3(0.42, 1.74, z), v3(0.42, 2.45, z + 0.35), 0.030, 0.014, 4);
+        b.rod(v3(0.8, -1.60, z + 1.6), v3(0.8, -2.15, z + 1.9), 0.035, 0.016, 4);
+    }
     b.twin = false;
-    b.ink(mat::HULL, red);
+    b.ink(mat::ALLOY, 0x59636d);
+    b.ball(v3(0.0, 1.85, -13.0), v3(0.62, 0.42, 1.3), 8);
+    b.ball(v3(0.0, -1.80, -14.5), v3(0.95, 0.62, 1.7), 9);
+    b.ball(v3(0.0, 1.70, 12.5), v3(0.45, 0.34, 0.9), 7);
+    clutter(b, 22, 22, 0.12, |x, z| v3((x * 2.0 - 1.0) * 0.8, 1.68, mix(-17.0, 9.5, z)));
+    b.block(v3(0.0, -1.84, -1.0), v3(1.1, 0.10, 5.6), 0.05);
+    b.ink(mat::ALLOY, red);
     let f = Wing { a: (0.0, 11.5, 20.8), b: (9.6, 19.4, 23.6), thick: (0.09, 0.07), y: 0.0, droop: 0.0 };
     b.at(M34 { t: v3(0.0, 1.0, 0.0), ..M34::about(v3(0.0, 0.0, 1.0), 0.5 * PI) });
     slab(b, &f, 0.0, 9.6, 0.0, 1.0, 5, 5);
@@ -772,22 +952,49 @@ pub const REACTOR: V3 = V3 { x: 0.0, y: -9.5, z: 2.0 };
 fn fort(b: &mut Bench) {
     let (dark, light, red) = (0x434a50, 0x5c656c, 0x8a2f26);
     b.twin = true;
-    b.ink(mat::HULL, dark);
+    b.ink(mat::ALLOY, dark);
     let w = Wing { a: (0.0, -38.0, 30.0), b: (SPAN, 26.0, 44.0), thick: (0.215, 0.130), y: 0.0, droop: 0.0 };
     slab(b, &w, 0.0, SPAN, 0.0, 1.0, 14, 9);
     // Bands of armour along the leading edge, and hatches.
-    b.ink(mat::HULL, light);
+    b.ink(mat::ALLOY, light);
     for k in 0..7 {
         let x = 8.0 + 11.5 * k as f32;
         let (a, _, h) = fort_edge(x);
         b.block(v3(x, h * 0.72, a + 17.0), v3(3.6, 0.8, 6.0), 0.4);
         b.block(v3(x, -h * 0.72, a + 18.0), v3(3.0, 0.8, 5.0), 0.4);
     }
+    // Streets of pipes, vents and houses on its back, and more below.
+    b.ink(mat::ALLOY, 0x4d555b);
+    clutter(b, 31, 90, 1.0, |x, z| w.at(mix(7.5, 80.0, x * x), mix(0.16, 0.90, z)));
+    clutter(b, 32, 26, 2.1, |x, z| w.at(mix(9.0, 62.0, x), mix(0.24, 0.80, z)));
+    clutter(b, 33, 44, 1.2, |x, z| w.at(mix(4.0, 70.0, x), -mix(0.16, 0.86, z)) - UP * 1.4);
+    b.ink(mat::METAL, 0x5a4a3c);
+    for c in [0.34f32, 0.37, 0.72] {
+        for k in 0..6 {
+            let x = |k: i32| 10.0 + 11.0 * k as f32;
+            b.rod(w.at(x(k), c) + UP * 0.45, w.at(x(k + 1), c) + UP * 0.45, 0.42, 0.42, 6);
+        }
+    }
+    b.ink(mat::ALLOY, light);
+    for (x, c) in [(18.0f32, 0.46f32), (40.0, 0.36), (68.0, 0.5)] {
+        // Domes, each with a dish in it.
+        b.ball(w.at(x, c), v3(2.6, 2.4, 2.6), 9);
+    }
+    for (x, c) in [(33.0f32, 0.62f32), (48.0, 0.60), (74.0, 0.42), (12.0, 0.80)] {
+        quick_gun(b, w.at(x, c), 1.3);
+    }
+    // Lamps along both edges.
+    b.ink(mat::LAMP, 0xffd9a0);
+    for k in 0..14 {
+        let x = 7.0 + 6.0 * k as f32;
+        b.block(w.at(x, 0.022) + v3(0.0, 0.0, -0.1), v3(0.5, 0.12, 0.3), 0.0);
+        b.block(w.at(x, 0.985), v3(0.5, 0.12, 0.3), 0.0);
+    }
     // Engines over the back edge.
     for k in 0..4 {
         let x = 20.0 + 15.0 * k as f32;
         let (_, e, h) = fort_edge(x);
-        b.ink(mat::HULL, light);
+        b.ink(mat::ALLOY, light);
         b.at(M34::at(v3(x, h * 0.35 + 3.0, e - 9.0)));
         b.lathe(&[(2.5, -9.5), (3.3, -8.0), (3.5, -1.0), (3.0, 7.0), (2.4, 11.0)], 18, false);
         b.ink(mat::METAL, 0x1e2124);
@@ -797,7 +1004,7 @@ fn fort(b: &mut Bench) {
         b.at(IDENT);
     }
     // Fins.
-    b.ink(mat::HULL, red);
+    b.ink(mat::ALLOY, red);
     b.at(M34 { t: v3(66.0, 1.5, 0.0), ..M34::about(v3(0.0, 0.0, 1.0), 0.5 * PI - 0.30) });
     let f = Wing { a: (0.0, 20.0, 41.0), b: (17.0, 33.0, 45.0), thick: (0.08, 0.06), y: 0.0, droop: 0.0 };
     slab(b, &f, 0.0, 17.0, 0.0, 1.0, 4, 5);
@@ -806,11 +1013,11 @@ fn fort(b: &mut Bench) {
     b.ball(v3(SPAN, 0.0, 35.0), v3(0.7, 0.7, 0.9), 6);
     b.twin = false;
     // The spine, the bridge and its masts.
-    b.ink(mat::HULL, light);
+    b.ink(mat::ALLOY, light);
     b.at(M34 { t: v3(0.0, 4.6, 0.0), ..IDENT }.scaled(v3(1.25, 0.8, 1.0)));
     b.lathe(&[(0.0, -47.0), (2.4, -44.0), (5.2, -34.0), (6.4, -20.0), (6.4, 14.0), (4.6, 28.0), (2.0, 37.0), (0.0, 38.0)], 20, false);
     b.at(IDENT);
-    b.ink(mat::HULL, dark);
+    b.ink(mat::ALLOY, dark);
     b.block(v3(0.0, 12.0, 2.0), v3(4.2, 3.4, 8.5), 0.8);
     b.block(v3(0.0, 16.6, -0.5), v3(5.6, 1.5, 3.6), 0.5);
     b.ink(mat::LAMP, 0xffc878);
@@ -822,7 +1029,7 @@ fn fort(b: &mut Bench) {
     b.rod(v3(-2.0, 18.0, 1.0), v3(-2.0, 27.0, 1.5), 0.25, 0.08, 6);
     b.rod(v3(2.4, 18.0, 0.0), v3(2.4, 24.0, 0.4), 0.22, 0.08, 6);
     // Below hangs the cage of its heart.
-    b.ink(mat::HULL, red);
+    b.ink(mat::ALLOY, red);
     for (x, z) in [(-6.0f32, -5.0f32), (6.0, -5.0), (-6.0, 9.0), (6.0, 9.0)] {
         b.rod(v3(x, -4.5, z), v3(x * 0.55, -14.5, 2.0 + (z - 2.0) * 0.5), 0.8, 0.5, 8);
     }

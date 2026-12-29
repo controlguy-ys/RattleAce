@@ -26,7 +26,8 @@ export async function makeCard({ call, memory, base, canvas, kernels, progress =
   for (const [name, turns] of [['sky'], ['env'], ['haze'], ['roll', 4], ['see'], ['sun'], ['soft'], ['shine'], ['blend'], ['calm', 3], ['clouds'], ['drift'], ['compose'], ['steady'], ['shrink', 6], ['spread', 5], ['meter'], ['develop'], ['carve'], ['gather']]) {
     const k = kernels['k_' + name], code = `${M}@group(0) @binding(1) var<storage, read_write> P: array<u32>;
 @group(1) @binding(0) var gtex: texture_2d<f32>;
-fn glow(n: u32, x: u32, y: u32) -> f32 { return textureLoad(gtex, vec2u(x, y), 0)[n]; }
+@group(1) @binding(1) var stex: texture_2d<f32>;
+fn glow(n: u32, x: u32, y: u32) -> f32 { if (n > 3u) { return textureLoad(stex, vec2u(x, y), 0)[n - 4u]; } return textureLoad(gtex, vec2u(x, y), 0)[n]; }
 override N: u32 = 0u;
 ${k.code}
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) { ${['see', 'sun', 'soft', 'shine', 'blend', 'calm', 'compose', 'steady', 'develop'].includes(name) ? `if (id.x >= S${/steady|develop/.test(name) ? 'O' : 'I'}.x || id.y >= S${/steady|develop/.test(name) ? 'O' : 'I'}.y) { return; }` : ''} ${use(k, ['u', '0u'], ['u', '0u'], ['u', 'id.x'], ['u', 'id.y'], ...(turns ? [['u', 'N']] : []))}; }
@@ -53,13 +54,13 @@ ${own(kv, 'v')}\n${own(kf, 'f')}
   await Promise.all(jobs);
 
   const sizes = dev.createBuffer({ size: 16, usage: U.UNIFORM | U.COPY_DST }), scale = dev.createBuffer({ size: 16, usage: U.UNIFORM | U.COPY_DST });
-  const groups = new Map(); let W = 0, H = 0, OW = 0, OH = 0, gtex = null;
+  const groups = new Map(); let W = 0, H = 0, OW = 0, OH = 0, gtex = null, stex = null;
   // Pipelines have layouts of their own, since not every kernel reads every buffer.
   const bind = (p, target = pix) => {
     const key = p.label + (target === pix ? '' : '*'); if (groups.has(key)) return groups.get(key);
     const name = p.label.replace(/\d$/, ''), code = kernels['k_' + name].code, e = []; if (/\bM\[/.test(code)) e.push({ binding: 0, resource: { buffer: world } }); if (/\bP\[/.test(code)) e.push({ binding: 1, resource: { buffer: target } });
     if (['see', 'sun', 'soft', 'shine', 'blend', 'calm', 'compose', 'steady', 'develop'].includes(name)) e.push({ binding: 2, resource: { buffer: sizes } });
-    const g = [dev.createBindGroup({ layout: p.getBindGroupLayout(0), entries: e })]; if (name === 'compose') g.push(dev.createBindGroup({ layout: p.getBindGroupLayout(1), entries: [{ binding: 0, resource: gtex.createView() }] })); groups.set(key, g); return g;
+    const g = [dev.createBindGroup({ layout: p.getBindGroupLayout(0), entries: e })]; if (name === 'compose') g.push(dev.createBindGroup({ layout: p.getBindGroupLayout(1), entries: [{ binding: 0, resource: gtex.createView() }, { binding: 1, resource: stex.createView() }] })); groups.set(key, g); return g;
   };
   const step = (pass, p, x, y, target) => { pass.setPipeline(p); bind(p, target).forEach((g, i) => pass.setBindGroup(i, g)); pass.dispatchWorkgroups(x, y); };
   const groupDraw = dev.createBindGroup({ layout: layDraw, entries: [{ binding: 0, resource: { buffer: world } }, { binding: 1, resource: { buffer: pix } }] });
@@ -75,7 +76,7 @@ ${own(kv, 'v')}\n${own(kf, 'f')}
     const e = dev.createCommandEncoder(); for (const k of ['carve', 'gather']) { const p = e.beginComputePass(); step(p, work[k][0], 256, 130, bake); p.end(); }
     e.copyBufferToBuffer(bake, volAt, world, skyAt, end - skyAt); dev.queue.submit([e.finish()]); await dev.queue.onSubmittedWorkDone(); bake.destroy(); groups.delete('carve*'); groups.delete('gather*');
   };
-  const NAMES = ['air', 'sea', 'see', 'sun', 'soft', 'shine', 'calm', 'clouds', 'puff', 'compose', 'steady', 'halo', 'develop', 'show'], N2 = NAMES.length * 2;
+  const NAMES = ['air', 'sea', 'see', 'sun', 'soft', 'shine', 'calm', 'clouds', 'smoke', 'puff', 'compose', 'steady', 'halo', 'develop', 'show'], N2 = NAMES.length * 2;
   const qs = timing ? dev.createQuerySet({ type: 'timestamp', count: N2 }) : null, qb = timing ? dev.createBuffer({ size: N2 * 8, usage: U.QUERY_RESOLVE | U.COPY_SRC }) : null, spare = []; let made = 0;
   const stamp = n => timing ? { querySet: qs, beginningOfPassWriteIndex: NAMES.indexOf(n) * 2, endOfPassWriteIndex: NAMES.indexOf(n) * 2 + 1 } : undefined;
   let last = []; const note = t => { last.push(t); if (last.length > 9) last.shift(); card.total = [...last].sort((p, q) => p - q)[last.length >> 1]; card.seen = last.length; }; card.forget = () => { last = []; card.seen = 0; };
@@ -83,7 +84,7 @@ ${own(kv, 'v')}\n${own(kf, 'f')}
   // Looks at w by h points and finishes a picture of ow by oh. Bits of `mode`: 1 forget the last pictures, 2 fewer rays.
   card.draw = (w, h, ow, oh, mode) => {
     if (card.lost) return;
-    if (w !== W || h !== H || ow !== OW || oh !== OH) { mode |= ow !== OW || oh !== OH ? 1 : 16; [W, H, OW, OH] = [w, h, ow, oh]; gtex?.destroy(); gtex = dev.createTexture({ size: [w, h], format: 'rgba16float', usage: T.RENDER_ATTACHMENT | T.TEXTURE_BINDING }); for (const k of [...groups.keys()]) if (k.startsWith('compose')) groups.delete(k); }
+    if (w !== W || h !== H || ow !== OW || oh !== OH) { mode |= ow !== OW || oh !== OH ? 1 : 16; [W, H, OW, OH] = [w, h, ow, oh]; gtex?.destroy(); stex?.destroy(); [gtex, stex] = [[w, h], [(w + 1) >> 1, (h + 1) >> 1]].map(size => dev.createTexture({ size, format: 'rgba16float', usage: T.RENDER_ATTACHMENT | T.TEXTURE_BINDING })); for (const k of [...groups.keys()]) if (k.startsWith('compose')) groups.delete(k); }
     dev.queue.writeBuffer(sizes, 0, new Uint32Array([w, h, ow, oh])); dev.queue.writeBuffer(scale, 0, new Float32Array([ow / canvas.width, oh / canvas.height, 0, 0]));
     const t0 = performance.now(); call('stage', w, h, ow, oh, mode); dev.queue.writeBuffer(world, 0, memory.buffer, base, card.screens ? still : screensAt); card.screens = false; card.cpu = (card.cpu ?? 2) * .9 + (performance.now() - t0) * .1;
     const e = dev.createCommandEncoder(), g = n => Math.ceil(n / 8), pass = (name, f) => { const p = e.beginComputePass({ timestampWrites: stamp(name) }); f(p); p.end(); };
@@ -92,7 +93,8 @@ ${own(kv, 'v')}\n${own(kf, 'f')}
     const pit = span(21) !== 0, half = n => g((n + 1) >> 1); pass('see', p => step(p, work.see[0], g(w), g(h))); pass('sun', p => step(p, work.sun[0], g(w), g(h))); pass('soft', p => step(p, work.soft[0], half(w), half(h))); pass('shine', p => step(p, work.shine[0], half(w), pit ? half(h) : g(h)));
     pass('calm', p => { step(p, work.blend[0], g(w), g(h)); for (const q of mode & 2 ? work.calm.slice(0, 1) : work.calm) step(p, q, g(w), g(h)); });
     pass('clouds', p => { step(p, work.clouds[0], g((w + 1) >> 1), g((h + 1) >> 1)); step(p, work.drift[0], g((w + 1) >> 1), g((h + 1) >> 1)); });
-    { const n = span(11), p = e.beginRenderPass({ colorAttachments: [{ view: gtex.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }], timestampWrites: stamp('puff') }); if (n) { p.setPipeline(work.puff); p.setBindGroup(0, groupDraw); p.draw(6, n); } p.end(); }
+    // Balls of smoke come first, and are drawn at half the size.
+    { const balls = span(52), draw = (tex, name, from, n) => { const p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }], timestampWrites: stamp(name) }); if (n) { p.setPipeline(work.puff); p.setBindGroup(0, groupDraw); p.draw(6, n, 0, from); } p.end(); }; draw(stex, 'smoke', 0, balls); draw(gtex, 'puff', balls, span(11) - balls); }
     pass('compose', p => step(p, work.compose[0], g(w), g(h)));
     pass('steady', p => step(p, work.steady[0], g(ow), g(oh)));
     pass('halo', p => { work.shrink.forEach((q, i) => step(p, q, g(ow >> (i + 1)), g(oh >> (i + 1)))); step(p, work.meter[0], 1, 1); [...work.spread].map((q, i) => [q, i]).reverse().forEach(([q, i]) => step(p, q, g(ow >> (i + 1)), g(oh >> (i + 1)))); });

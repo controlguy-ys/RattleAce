@@ -194,10 +194,13 @@ pub fn stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode: u32
         (l.n4, l.n8, l.n16, l.n64) = (4, 8, 16, 64);
         l.nthings = 0;
         l.npuffs = 0;
+        l.nballs = 0;
+        l.nwakes = 0;
     }
     if mode & 1 != 0 {
         w.game.reset = true;
     }
+    sea::heave(&mut w.live);
     game::draw(w);
     // Tests that only fly ask for no light.
     if mode & 32 != 0 {
@@ -795,10 +798,14 @@ pub fn place(w: &mut World) {
         // The guns of the battleship go down with it.
         let lost = if q.kind == props::GUN { gone } else { q.down };
         let sink = if q.kind == props::SHIP { min(q.down * 0.55, 13.0) } else if q.kind == props::BATTLE || q.kind == props::GUN { min(max(lost - 3.0, 0.0) * 2.2, 90.0) } else if q.kind == props::CORE { HEART } else { 0.0 };
-        let p = q.p - UP * sink;
+        let ride = if q.kind == props::SHIP { sea::swell(&s.live, q.p.x, q.p.z, 60.0).0 * 0.8 } else { 0.0 };
+        let p = q.p + UP * (ride - sink);
         let (mut m, mut o) = still(p, q.yaw);
         if q.kind == props::SHIP {
-            let sway = M34::roll(0.018 * sin(time * 0.6) + min(q.down * 0.02, 0.35)).then(&M34::pitch(0.007 * sin(time * 0.43)));
+            // It rides the swell.
+            let (_, sx, sz) = sea::swell(&s.live, p.x, p.z, 60.0);
+            let (fx, fz) = (sin(q.yaw), -cos(q.yaw));
+            let sway = M34::roll(0.018 * sin(time * 0.6) + min(q.down * 0.02, 0.35) - 0.6 * (sz * fx - sx * fz)).then(&M34::pitch(0.007 * sin(time * 0.43) + 0.7 * (sx * fx + sz * fz)));
             m = m.then(&sway);
             o = M34 { t: old(q.drawn_p), ..m };
         }
@@ -840,6 +847,14 @@ pub fn place(w: &mut World) {
                 };
                 s.put(mesh, &m.then(&at(time)), &o.then(&at(time - s.live.dt)), flag::GROUND, 0, 0.0);
             }
+        }
+        let fast = v3(q.v.x, 0.0, q.v.z).len();
+        if (q.kind == props::SHIP || q.kind == props::BATTLE) && q.down <= 0.0 && fast > 1.0 && (s.live.nwakes as usize) < WAKES {
+            let n = s.live.nwakes as usize * 2;
+            let (half, wide) = if q.kind == props::SHIP { (75.0, 9.2) } else { (0.5 * props::KEEL, 27.0) };
+            s.live.wakes[n] = [q.p.x, q.p.z, q.v.x / fast, q.v.z / fast];
+            s.live.wakes[n + 1] = [half, wide, fast, min(fast * 0.12, 1.0)];
+            s.live.nwakes += 1;
         }
         q.drawn_yaw = q.yaw;
         q.drawn_p = p;
@@ -938,7 +953,14 @@ pub fn place(w: &mut World) {
     let last = time - s.live.dt;
     let island = !w.town.real;
     for k in 0..if island { 5 } else { 0 } {
-        moves(&mut s, spots::CARGO, 24_000.0, spots::freighter(k, time), spots::freighter(k, last));
+        let (p, yaw) = spots::freighter(k, time);
+        moves(&mut s, spots::CARGO, 24_000.0, (p, yaw), spots::freighter(k, last));
+        if (p - eye).len() < 7000.0 && (s.live.nwakes as usize) < WAKES {
+            let n = s.live.nwakes as usize * 2;
+            s.live.wakes[n] = [p.x, p.z, sin(yaw), -cos(yaw)];
+            s.live.wakes[n + 1] = [100.0, 14.0, 9.0, 0.9];
+            s.live.nwakes += 1;
+        }
     }
     for k in 0..3 {
         moves(&mut s, spots::LINER, 30_000.0, spots::liner(k, time), spots::liner(k, last));
@@ -1509,6 +1531,10 @@ fn smoke(w: &mut World) {
         let (mut fade, mut heat) = (1.0, b.heat);
         if b.kind == puff::SMOKE {
             fade = smooth(0.0, 0.08, u) * (1.0 - u) * (1.0 - 0.3 * u) * 1.25;
+        } else if b.kind == puff::FIRE && b.life > 3.0 {
+            // The fire of a blast burns out soon, and what is left of it is smoke.
+            heat = b.heat * exp_neg(b.age * 5.2 / b.life) - 0.10;
+            fade = min((1.0 - u) * (1.0 - 0.3 * u) * 1.35, 1.0);
         } else if b.kind == puff::FIRE {
             heat = b.heat * (1.0 - u) * (1.0 - 0.4 * u);
             fade = smooth(1.0, 0.45, u);
@@ -1522,7 +1548,9 @@ fn smoke(w: &mut World) {
         } else {
             fade = 1.0 - u;
         }
-        add(puffs, Puff { p, to: p + b.v * 0.030, size, kind: b.kind, color: b.color, alpha: b.alpha * fade, seed: b.seed * 7.0, heat, spin: b.spin, ..blank }, far);
+        // Soot is never quite black in the sun.
+        let color = if b.kind == puff::SMOKE || b.kind == puff::FIRE { b.color * 0.75 + v3(0.085, 0.082, 0.080) } else { b.color };
+        add(puffs, Puff { p, to: p + b.v * 0.030, size, kind: b.kind, color, alpha: b.alpha * fade, seed: b.seed * 7.0, heat, spin: b.spin, ..blank }, far);
     }
     for r in &g.war.rounds {
         if !r.on || !r.bright {
@@ -1535,17 +1563,21 @@ fn smoke(w: &mut World) {
         let v = r.v - if r.mine { g.me.v } else { ZERO };
         add(puffs, Puff { p: p - v * 0.012, to: p + v * 0.004, size: 0.09, kind: puff::TRACER, color: if r.mine { v3(46.0, 24.0, 8.0) } else { v3(12.0, 40.0, 14.0) }, alpha: 1.0, ..blank }, p.len());
     }
+    w.murk.shade(&mut puffs[..n], l.cam.t, l.sun);
     // From far to near.
     let most = 30000.0;
-    let mut count = [0u32; 1025];
+    let mut count = [0u32; 2049];
+    let mut balls = 0;
     // Near ones need finer slots than far ones.
     let slot = |far: f32| ((1.0 - (clamp(far, 0.0, most) / most).sqrt()) * 1023.0) as i32 as usize;
     for k in 0..n {
-        let s = slot(sort.lo[k].x);
+        let ball = puffs[k].kind == puff::SMOKE || puffs[k].kind == puff::FIRE;
+        balls += ball as usize;
+        let s = slot(sort.lo[k].x) + if ball { 0 } else { 1024 };
         sort.other[k] = s as u32;
         count[s + 1] += 1;
     }
-    for k in 0..1024 {
+    for k in 0..2048 {
         count[k + 1] += count[k];
     }
     for k in 0..n {
@@ -1557,6 +1589,7 @@ fn smoke(w: &mut World) {
         l.puffs[k] = puffs[sort.order[k] as usize];
     }
     l.npuffs = n;
+    l.nballs = balls;
     // Flashes light what is near them.
     for k in 0..2 {
         let f = g.war.flash[k];

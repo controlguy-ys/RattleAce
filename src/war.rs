@@ -540,21 +540,50 @@ impl War {
     }
     pub fn boom(&mut self, p: V3, v: V3, size: f32, ground: bool) {
         self.tell(event::BLAST, p, size);
+        // What a blast looks like has lots of its own, so that it never changes how the battle goes.
+        let luck = self.seed;
+        self.seed = luck ^ 0x5bd1_e995 | 1;
         let k = if self.flash[0].2 > self.flash[1].2 { 1 } else { 0 };
         self.flash[k] = (p, v3(1.0, 0.62, 0.30) * (2600.0 * size * size), 1.0);
-        let n = (16.0 + 10.0 * size) as i32;
-        for _ in 0..n {
-            let d = self.any();
-            let d = if ground { v3(d.x, abs(d.y) * 1.2, d.z) } else { d };
-            let (a, b, c, e, f) = (self.rnd(), self.rnd(), self.rnd(), self.rnd(), self.both());
-            self.bit(Bit { p: p + d * (2.2 * size), v: v * 0.55 + d * (15.0 * size * (0.4 + a)), age: -0.05 * a, life: 0.75 + 0.9 * b * size.sqrt(), s0: 2.2 * size, s1: (5.5 + 4.0 * c) * size, kind: puff::FIRE, color: v3(0.10, 0.09, 0.085), alpha: 1.0, seed: e, heat: 1.25, spin: f * 3.0, drag: 1.6, sink: -3.0 });
+        // Whatever blows up on the sea throws up a column of water.
+        let sea = ground && p.y < 2.1;
+        if sea {
+            for i in 0..34 {
+                let (a, b, c, d) = (self.rnd(), self.rnd(), self.rnd(), self.any());
+                let t = i as f32 / 34.0;
+                let low = i % 4 == 0;
+                let v = if low { v3(d.x, 0.10, d.z) * (22.0 * size.sqrt() * (0.6 + a)) } else { v3(d.x, 0.0, d.z) * (5.0 * size.sqrt()) + UP * ((16.0 + 34.0 * t) * size.sqrt()) };
+                self.bit(Bit { p: p + v3(d.x, 0.0, d.z) * (2.0 * size) + UP * size, v, age: -0.05 * a, life: 2.8 + 2.4 * b, s0: 1.5 * size, s1: if low { 7.0 * size } else { (6.5 - 3.5 * t + 1.5 * c) * size }, kind: puff::SMOKE, color: v3(0.95, 0.99, 1.02), alpha: if low { 0.5 } else { 0.85 }, seed: c, heat: 0.0, spin: 0.0, drag: if low { 1.8 } else { 0.35 }, sink: if low { 0.0 } else { 9.0 } });
+            }
         }
-        for _ in 0..n {
+        // Fire that rolls out, cools from the outside and is left as smoke.
+        for _ in 0..(13.0 + 7.0 * size) as i32 {
             let d = self.any();
-            let d = if ground { v3(d.x, abs(d.y) * 1.6, d.z) } else { d };
-            let (a, b, c, e, f) = (self.rnd(), self.rnd(), self.rnd(), self.rnd(), self.both());
-            let k = 0.05 + 0.08 * c;
-            self.bit(Bit { p: p + d * (3.0 * size), v: v * 0.45 + d * (9.0 * size * (0.4 + a)), age: -0.18 - 0.35 * b, life: 3.5 + 4.5 * b, s0: 3.0 * size, s1: (9.0 + 9.0 * c) * size, kind: puff::SMOKE, color: v3(k, k * 0.95, k * 0.9), alpha: 0.85, seed: e, heat: 0.0, spin: f * 3.0, drag: 1.2, sink: -2.2 });
+            let d = if ground { v3(d.x, abs(d.y) * 1.3, d.z) } else { d };
+            let (a, b, c, e) = (self.rnd(), self.rnd(), self.rnd(), self.rnd());
+            let k = 0.07 + 0.10 * c;
+            self.bit(Bit { p: p + d * (2.4 * size), v: v * 0.50 + d * (17.0 * size * (0.35 + a)), age: -0.05 * a, life: 3.3 + 3.6 * b + 0.5 * size, s0: 2.0 * size, s1: (6.0 + 5.5 * c) * size, kind: puff::FIRE, color: v3(k, k * 0.95, k * 0.9), alpha: 0.95, seed: e, heat: 1.25 + 0.35 * b, spin: 0.0, drag: 1.7, sink: -2.6 });
+        }
+        // Burning pieces shoot out of it, and each draws a finger of smoke behind it.
+        for _ in 0..4 + min(size, 4.0) as i32 {
+            let d = self.any().norm();
+            let d = if ground { v3(d.x, abs(d.y) + 0.35, d.z) } else { d };
+            let (a, e) = (self.rnd(), self.rnd());
+            for i in 0..13 {
+                let t = (i + 1) as f32 / 13.0;
+                let (j, r) = (self.any(), 0.80 + 0.45 * self.rnd());
+                self.bit(Bit { p: p + d * (2.0 * size), v: v * 0.50 + d * ((12.0 + (22.0 + 20.0 * a) * t) * (0.4 + 0.6 * size)) + j * (1.1 * size * (0.3 + t)), age: -0.01 * i as f32, life: 3.1 + 1.6 * (1.0 - t), s0: (1.2 - 0.8 * t) * size * r, s1: (4.2 - 2.9 * t) * size * r, kind: puff::FIRE, color: v3(0.11, 0.10, 0.095), alpha: 0.85, seed: e + r, heat: 1.0 + 0.4 * t, spin: 0.0, drag: 1.0, sink: 3.0 });
+            }
+        }
+        if ground && !sea {
+            // Dust runs along the ground, and earth is thrown up.
+            for i in 0..20 {
+                let (a, b, c) = (self.rnd(), self.rnd(), self.rnd());
+                let r = (i as f32 + a) * (PI * 2.0 / 14.0);
+                let (d, up) = (v3(cos(r), 0.0, sin(r)), i >= 14);
+                let v = if up { d * (5.0 * size) + UP * ((16.0 + 22.0 * b) * size.sqrt()) } else { d * ((20.0 + 9.0 * b) * size) + UP * 1.5 };
+                self.bit(Bit { p: p + d * (2.0 * size), v, age: -0.04 * a, life: 3.6 + 2.6 * b, s0: 1.6 * size, s1: (6.0 + 4.0 * c) * size, kind: puff::SMOKE, color: v3(0.44, 0.38, 0.30), alpha: 0.62, seed: c, heat: 0.0, spin: 0.0, drag: if up { 0.7 } else { 2.0 }, sink: if up { 7.0 } else { -0.2 } });
+            }
         }
         for _ in 0..(26.0 * size) as i32 {
             let d = self.any().norm();
@@ -566,6 +595,7 @@ impl War {
         if !ground {
             self.bit(Bit { p, v, age: 0.0, life: 0.30, s0: 4.0 * size, s1: 44.0 * size, kind: puff::RING, color: ONE, alpha: 0.20, seed: 0.0, heat: 0.0, spin: 0.0, drag: 0.0, sink: 0.0 });
         }
+        self.seed = luck;
     }
     pub fn chunk(&mut self, mesh: u32, b: &M34, p: V3, v: V3, rate: f32, fire: f32, mid: V3) {
         let axis = self.any().norm();

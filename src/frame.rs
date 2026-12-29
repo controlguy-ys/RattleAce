@@ -7,6 +7,7 @@ use crate::mesh::*;
 pub const MAX_THINGS: usize = 1536;
 pub const MAX_PUFFS: usize = 6144;
 pub const SCARS: usize = 12;
+pub const WAKES: usize = 5;
 
 /// Something with a mesh. `rx`, `ry` and `rz` take a point into its own space, and `was` to where it was,
 /// as the camera of the last picture saw it.
@@ -143,6 +144,13 @@ pub struct Live {
     pub sun_on: f32,
     /// How much of the sky rain clouds take away: none for whoever is above them.
     pub dull: f32,
+    /// How many of the puffs are balls of smoke. They come first, and are drawn with a quarter of the points.
+    pub nballs: usize,
+    /// The great waves: how far each turns in a metre to the east and to the south, how high it is, and where it stands.
+    pub swell: [[f32; 4]; 5],
+    /// Ships under way, two entries for each: place and heading, then half its length and width, speed, and how much it stirs.
+    pub wakes: [[f32; 4]; WAKES * 2],
+    pub nwakes: u32,
 }
 
 /// The way back from the world into a thing.

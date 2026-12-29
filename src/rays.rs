@@ -106,6 +106,18 @@ pub fn walk(shapes: &Shapes, live: &Live, o: V3, d: V3, far: f32, any: bool, ski
                     }
                     continue;
                 }
+                if t.mat == mat::LEAF {
+                    // Bunches of leaves with gaps between them, more of those where the crown turns away.
+                    let q = (ro + rd * z) * 2.3;
+                    let (i, j, l) = (q.x.floor(), q.y.floor(), q.z.floor());
+                    let h = hash2(i as i32 ^ (l as i32) << 8, j as i32);
+                    let c = v3(q.x - i - 0.32 - (h & 255) as i32 as f32 * 0.0014, q.y - j - 0.32 - (h >> 8 & 255) as i32 as f32 * 0.0014, q.z - l - 0.32 - (h >> 16 & 255) as i32 as f32 * 0.0014);
+                    let m = t.e.cross(t.f);
+                    let face = det * det / (m.dot(m) * rd.dot(rd));
+                    if c.dot(c) > 0.07 + 0.25 * min(face * 1.8, 1.0) {
+                        continue;
+                    }
+                }
                 (hit.t, hit.u, hit.v, hit.tri, hit.id) = (z, u, v, k, thing);
             }
             if any && hit.id != NONE {

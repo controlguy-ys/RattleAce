@@ -4,7 +4,7 @@
 use crate::gpu::*;
 use crate::math::*;
 
-pub const MAX_TRIS: usize = 840_000;
+pub const MAX_TRIS: usize = 872_000;
 pub const MAX_NODES: usize = 290_000;
 pub const MAX_MESHES: usize = 328;
 pub const SOUP: usize = 200_000;
@@ -45,6 +45,11 @@ pub mod mat {
     pub const SKIN3: u32 = 21;
     /// Those of friends who fly other types.
     pub const SKIN4: u32 = 22;
+    /// Riveted plates of ships and trains, and the skin of great aircraft.
+    pub const STEEL: u32 = 29;
+    pub const ALLOY: u32 = 30;
+    /// Leaves and needles, with gaps between them that rays go through.
+    pub const LEAF: u32 = 31;
     /// Whose paint goes with each kind of aircraft that is in the air.
     pub const SKINS: [u32; 10] = [PAINT, SKIN2, SKIN3, SKIN4, 23, 24, 25, 26, 27, 28];
 }

@@ -5,6 +5,7 @@ use crate::cloud::noise;
 use crate::frame::*;
 use crate::gpu::*;
 use crate::land::*;
+use crate::leaves::Crown;
 use crate::math::*;
 use crate::mesh::*;
 use crate::jet::MOST;
@@ -109,7 +110,7 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
     let pv = gpu_half_b(f.uv[0]) * c + gpu_half_b(f.uv[1]) * u + gpu_half_b(f.uv[2]) * v;
     let m = t.mat;
     // Pictures are read in one place, whichever it is.
-    let painted = m == mat::PAINT || m == mat::SKIN2 || m >= mat::SKIN3;
+    let painted = m == mat::PAINT || m == mat::SKIN2 || m >= mat::SKIN3 && m < mat::STEEL;
     if painted || m == mat::LABEL || m == mat::SCREEN {
         let mut at = (0u32, 0.0, 0.0);
         if painted {
@@ -179,6 +180,20 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
         s.rough = 0.92;
         s.color = s.color * (0.70 + 0.35 * e + 0.25 * b);
     }
+    if m == mat::LEAF {
+        let (e, b) = noise(w, p.x * 0.27, p.y * 0.27, p.z * 0.27);
+        s.rough = 0.80;
+        // Bunches lie every way, each with a green of its own, and the sun shines through them.
+        let q = p * 2.3;
+        let h = hash2(q.x.floor() as i32 ^ (q.z.floor() as i32) << 8, q.y.floor() as i32);
+        let k = smooth(0.50, 0.12, size);
+        let (r0, r1, r2) = ((h >> 24) as i32 as f32 * 0.0039 - 0.5, (h >> 4 & 255) as i32 as f32 * 0.0039 - 0.5, (h >> 12 & 255) as i32 as f32 * 0.0039 - 0.5);
+        s.color = s.color * ((0.50 + 0.70 * e + 0.40 * b) * (1.0 + 0.55 * k * r0));
+        s.n = (s.n + v3(e - 0.5, 0.35, b - 0.5) * 0.8 + v3(r1, r0, r2) * (1.1 * k)).norm();
+        let back = max(-n.dot(w.live.sun), 0.0) * max(d.dot(w.live.sun), 0.0);
+        s.glow = back * w.live.sunny.y * 0.22;
+        s.open = 0.55 + 0.45 * sat(ln.y * 0.5 + 0.5);
+    }
     if m == mat::LAMP {
         s.glow = 2.0 + 9.0 * w.live.night;
         s.rough = 0.2;
@@ -187,6 +202,12 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
         s.metal = 1.0;
         s.rough = 0.0;
         s.color = v3(0.86, 0.88, 0.88);
+    }
+    if m == mat::STEEL || m == mat::ALLOY {
+        let e = plates(w, &mut s, p, ln, size, m == mat::ALLOY);
+        if e.dot(e) > 1e-6 {
+            s.n = (s.n + turn(e) * e.len()).norm();
+        }
     }
     if m == mat::HULL {
         let (e, b) = noise(w, p.x * 0.05, p.y * 0.012 + 0.3, p.z * 0.05);
@@ -357,18 +378,103 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
     }
     if q.flags & flag::BURNT != 0 {
         let (e, b) = noise(w, p.x * 0.3, p.y * 0.3, p.z * 0.3);
-        let k = smooth(0.35, 0.6, e);
-        s.color = mix3(v3(0.012, 0.011, 0.010), s.color * 0.5, k);
+        let (e2, b2) = noise(w, p.x * 0.031, p.y * 0.031 + 0.4, p.z * 0.031);
+        let k = smooth(0.38, 0.62, e * 0.45 + e2 * 0.55);
+        s.color = mix3(v3(0.014, 0.013, 0.012), s.color * 0.55, k);
         s.rough = 0.85;
         s.metal = 0.0;
-        if b > 0.62 {
-            s.color = v3(1.0, 0.30, 0.05);
-            s.glow = q.glow * (b - 0.62) * 40.0;
+        // Embers in some places only, and the rest is soot.
+        let hot = smooth(0.72, 0.92, b * 0.50 + b2 * 0.62) * sat(q.glow * 1.5);
+        if hot > 0.0 {
+            s.color = mix3(s.color, v3(1.0, 0.27 + 0.20 * hot, 0.05), hot);
+            s.glow = hot * hot * 2.2;
         }
     }
     s
 }
 
+/// The skin of something huge: plate beside plate, each of a slightly different color, with seams, rivets and hatches, and
+/// the dirt of years drawn out along it. All of it has the size that it would have, so that one sees how large the rest
+/// is. Gives which way the surface leans, in the frame of the thing.
+#[inline(always)]
+fn plates(w: &World, s: &mut Spot, p: V3, ln: V3, size: f32, air: bool) -> V3 {
+    let (ax, ay, az) = (abs(ln.x), abs(ln.y), abs(ln.z));
+    let top = ay > max(ax, az) * 1.1;
+    let side = !top && ax > az;
+    // Along the plates and across them.
+    let (a, b) = if top { (p.z, p.x) } else if side { (p.z, p.y) } else { (p.x, p.y) };
+    let (la, lb) = if air { (5.6, 2.1) } else { (7.2, 2.6) };
+    let row = (b / lb).floor();
+    let r = hash2(row as i32, if top { 5 } else if side { 11 } else { 23 });
+    let a1 = a / la + unit(r);
+    let col = a1.floor();
+    let h = hash2(col as i32, row as i32 ^ 77);
+    let (u, v) = ((a1 - col - 0.5) * la, (b / lb - row - 0.5) * lb);
+    let one = unit(h);
+    // From far away all of this is one color.
+    let show = smooth(1.8, 0.5, size);
+    let mut k = 1.0 + (one - 0.5) * if air { 0.15 } else { 0.30 } * show;
+    if h & 31 == 7 {
+        k *= 1.0 + 0.32 * show;
+    }
+    let (du, dv) = (la * 0.5 - abs(u), lb * 0.5 - abs(v));
+    let e = max(size * 0.75, 0.035);
+    let thin = min(0.045 / e, 1.0);
+    let seam = (1.0 - smooth(0.4, 1.5, min(du, dv) / e)) * thin;
+    k *= 1.0 - 0.62 * seam;
+    // The rim of a plate is bent, and catches the light.
+    let bent = smooth(0.16, 0.04, size) * 0.20;
+    let lean = v3(if du < 0.14 { (if u > 0.0 { 1.0 } else { -1.0 }) * bent } else { 0.0 }, if dv < 0.14 { (if v > 0.0 { 1.0 } else { -1.0 }) * bent } else { 0.0 }, 0.0);
+    if size < 0.11 {
+        let (x, y) = if dv < du { (fract(u * 3.0) - 0.5, (dv - 0.15) * 3.0) } else { (fract(v * 3.0) - 0.5, (du - 0.15) * 3.0) };
+        let q = (x * x + y * y).sqrt();
+        k *= 1.0 + (0.30 * smooth(0.20, 0.10, q) - 0.34 * smooth(0.13, 0.0, abs(q - 0.22))) * smooth(0.11, 0.05, size);
+    }
+    // Some plates have a hatch, some a grating.
+    let kind = h >> 5 & 15;
+    if kind < 3 {
+        let (hu, hv) = (la * (0.16 + 0.12 * one), lb * 0.30);
+        let d = max(abs(u) - hu, abs(v) - hv);
+        let rim = (1.0 - smooth(0.4, 1.4, abs(d) / max(e, 0.05))) * min(0.07 / e, 1.0);
+        k *= 1.0 - 0.60 * rim;
+        if d < 0.0 {
+            if kind == 0 {
+                k *= mix(0.62, 0.30 + 0.70 * smooth(0.25, 0.75, abs(fract(v * 5.0) - 0.5) * 2.0), smooth(0.14, 0.06, size));
+            } else {
+                k *= 1.0 + 0.16 * show;
+            }
+        }
+    }
+    let (m, n) = noise(w, p.x * 0.013, p.y * 0.021 + 0.3, p.z * 0.013);
+    let mut c = s.color * (k * (0.80 + 0.28 * m + 0.12 * n));
+    s.rough = 0.40 + 0.22 * n + 0.10 * (one - 0.5);
+    if air {
+        // Soot and oil, drawn back by the wind.
+        let (g, q) = noise(w, p.x * 0.310, p.y * 0.310 + 0.7, p.z * 0.012);
+        let dirt = smooth(0.48, 0.82, g * 0.55 + q * 0.45);
+        c = c * (1.0 - 0.30 * dirt);
+        s.metal = 0.35;
+        s.rough = mix(s.rough * 0.85, 0.62, dirt);
+    } else {
+        // Rust that runs down, and salt on what lies flat.
+        let (g, q) = noise(w, a * 0.060, if top { b * 0.060 } else { b * 0.0065 }, 0.31);
+        let rust = smooth(0.50, 0.80, g * 0.60 + q * 0.42) * if top { 0.35 } else { 0.75 };
+        c = mix3(c, v3(0.105, 0.042, 0.018), rust * (0.55 + 0.45 * seam));
+        s.rough = mix(s.rough, 0.88, rust);
+        if side && row as i32 & 3 == 1 && h >> 9 & 3 != 0 && size < 0.6 {
+            // A porthole, with somebody behind it now and then.
+            let q = (u * u + v * v).sqrt();
+            let glass = smooth(0.36 + e, 0.36 - e * 0.2, q);
+            c = c * (1.0 - 0.45 * smooth(e + 0.09, 0.0, abs(q - 0.44)));
+            let on = h >> 12 & 1 == 0;
+            c = mix3(c, if on { v3(1.0, 0.62, 0.26) } else { v3(0.010, 0.013, 0.016) }, glass);
+            s.rough = mix(s.rough, 0.10, glass);
+            s.glow = if on { glass * (0.5 + 3.0 * w.live.night) } else { 0.0 };
+        }
+    }
+    s.color = c;
+    if top { v3(lean.y, 0.0, lean.x) } else if side { v3(0.0, lean.y, lean.x) } else { v3(lean.x, lean.y, 0.0) }
+}
 /// Where a place lies in the frame of an airfield: along the runway and across it, in metres.
 #[inline(always)]
 fn within(q: &Place, x: f32, z: f32) -> (f32, f32) {
@@ -543,7 +649,7 @@ fn strip(q: &Place, x: f32, z: f32, size: f32) -> (f32, V3, f32) {
 
 /// The ground at a place in the world, seen from `far` away; `size` is how large a point of the picture is there.
 #[inline(always)]
-pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
+pub fn ground(w: &World, p: V3, far: f32, size: f32, crown: &Crown) -> Spot {
     let land = &w.land;
     let (x, z) = (p.x, p.z);
     let wide = max(20.0, size * 1.5);
@@ -587,6 +693,18 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
     c = c * (0.72 + 0.35 * a3 + 0.30 * (b4 - 0.3) * near);
     let mut rough = 0.92;
     let mut glow = 0.0;
+    // Tufts, clods and pebbles, where the eye is near enough.
+    let (mut tuft, mut speck) = (0.5, 0.5);
+    let small = smooth(0.55, 0.16, size);
+    if small > 0.0 {
+        let k = 1.0 / 5.2;
+        let (e0, f0) = noise(w, x * k, y * k, z * k);
+        let (e1, _) = noise(w, (x + 0.10) * k, y * k, z * k);
+        let (e2, _) = noise(w, x * k, y * k, (z + 0.10) * k);
+        let (g0, _) = noise(w, x * 0.93, y * 0.93, z * 0.93);
+        (tuft, speck) = (mix(0.5, e0 * 0.7 + f0 * 0.3, small), mix(0.5, g0, small));
+        n = (n + v3(e0 - e1, 0.0, e0 - e2) * (2.6 * small)).norm();
+    }
 
     // Fields on level ground: strips with hedges between, turned a little from district to district.
     let level = smooth(0.030, 0.010, steep) * smooth(190.0, 130.0, y) * smooth(3.0, 9.0, y);
@@ -622,7 +740,7 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
         let leaf = mix3(h(0x485e27), h(0x24381f), smooth(350.0, 750.0, up + (a2 - 0.5) * 400.0));
         c = mix3(c, leaf * (0.62 * (0.80 + 0.4 * a3)), wood);
         rough = mix(rough, 0.98, wood);
-    } else if wood > 0.0 {
+    } else if wood > 0.0 && crown.part < 0.5 {
         let k = 1.0 / 7.5;
         let (u, v) = (x * k, z * k);
         let (iu, iv) = (u.floor(), v.floor());
@@ -641,22 +759,47 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
         // Close by, real trees stand there, and the ground between them is moss and old leaves.
         let show = smooth(9.0, 2.5, size) * smooth(0.10, 0.42, size);
         let floor = mix3(h(0x3c4424), h(0x5a5434), b4) * (0.55 + 0.5 * a4);
-        let crown = sat(1.0 - best * 1.5);
+        let dome = sat(1.0 - best * 1.5);
         let firs = smooth(350.0, 750.0, up + (a2 - 0.5) * 400.0);
         let leaf = mix3(mix3(h(0x3a5122), h(0x566b2c), (pick >> 16 & 255) as i32 as f32 * 0.0039), h(0x24381f), firs);
-        let leaf = leaf * mix(0.62, 0.35 + 0.85 * crown, show) * (0.80 + 0.4 * a3);
+        let leaf = leaf * mix(0.62, 0.35 + 0.85 * dome, show) * (0.80 + 0.4 * a3);
         let leaf = mix3(floor, leaf, smooth(0.10, 0.42, size));
         c = mix3(c, leaf, wood);
-        n = (n + v3(-to.0, 0.0, -to.1) * (0.85 * wood * show)).norm();
+        n = (n + v3(-to.0, 0.0, -to.1) * (0.85 * wood * show * (1.0 - crown.part))).norm();
         rough = mix(rough, 0.98, wood);
     }
+    if crown.part > 0.0 {
+        // Crowns that stand up, light on top and dark between them, or the floor below.
+        let tone = (crown.pick >> 16 & 255) as i32 as f32 * 0.0039;
+        let firs = smooth(350.0, 750.0, up);
+        let leaf = mix3(mix3(h(0x2f4a1f), h(0x587230), tone * 0.8 + a3 * 0.2), mix3(h(0x1f3320), h(0x3a4f2c), tone), firs);
+        let leaf = leaf * (0.30 + 0.95 * crown.lift) * (0.70 + 0.6 * b4);
+        let leaf = if crown.lift >= 0.0 { leaf } else { mix3(h(0x2c3318), h(0x413a24), b4) * 0.42 };
+        c = mix3(c, leaf, min(crown.part * 2.0, 1.0));
+        if crown.lift >= 0.0 {
+            n = crown.n;
+            if size < 1.2 {
+                // Branches and bunches of leaves on it.
+                let k = 1.0 / 9.0;
+                let (e, f) = noise(w, x * k, y * k, z * k);
+                let (e1, _) = noise(w, (x + 0.3) * k, y * k, z * k);
+                let (e2, _) = noise(w, x * k, (y + 0.3) * k, z * k);
+                let on = smooth(1.2, 0.4, size);
+                n = (n + v3(e - e1, e - e2, e1 - e2) * (5.0 * on)).norm();
+                c = c * mix(1.0, 0.45 + 0.85 * e + 0.25 * f, on);
+            }
+        }
+        rough = 0.97;
+    }
 
+    c = c * ((0.42 + 1.16 * tuft) * (0.70 + 0.60 * speck));
     // Rock where it is steep or high, in layers.
     let stone = max(smooth(0.17, 0.33, steep + (a2 - 0.5) * 0.12), smooth(1050.0, 1500.0, up + (a1 - 0.5) * 500.0) * 0.85);
+    let stone = stone * (1.0 - crown.part);
     let seam = noise(w, x * (1.0 / 900.0), y * (1.0 / 95.0), z * (1.0 / 900.0)).0;
     let rock = mix3(h(0x6d665d), h(0x9a9084), seam) * (0.55 + 0.45 * a3 + 0.40 * (b4 - 0.35) * near);
     let rock = mix3(rock, h(0x4d4a47), smooth(0.45, 0.75, b2) * 0.6);
-    let rock = rock * mix3(ONE, v3(1.45, 0.92, 0.62), dry);
+    let rock = rock * mix3(ONE, v3(1.45, 0.92, 0.62), dry) * ((0.55 + 0.90 * tuft) * (0.80 + 0.40 * speck));
     c = mix3(c, rock, stone);
     // Gravel and water where streams run.
     let bed = smooth(0.66, 0.80, wet + (b3 - 0.5) * 0.10) * smooth(0.20, 0.08, steep) * if real { 0.0 } else { 1.0 };

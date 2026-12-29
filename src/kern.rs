@@ -6,6 +6,7 @@ use crate::cloud;
 use crate::frame::*;
 use crate::gpu::*;
 use crate::land;
+use crate::leaves::*;
 use crate::math::*;
 use crate::mesh::*;
 use crate::rays::*;
@@ -289,9 +290,24 @@ pub fn see(w: &World, p: &mut Pix, x: u32, y: u32) {
     let d = ray(l, fl(x) + 0.5 + l.jx, fl(y) + 0.5 + l.jy);
     let fine = 2.0 * l.tall / fl(l.h);
     let hit = walk(&w.shapes, l, ZERO, d, 90000.0, false, flag::UNSEEN);
-    let water = land::sea_at(l.cam.t.y, d, 90000.0);
+    let mut water = land::sea_at(l.cam.t.y, d, 90000.0);
+    let mut high = 0.0;
+    if water < 7000.0 && l.cam.t.y < 1500.0 {
+        // Close by, the waves have a height. They get lower where the water is shallow.
+        let (ax, az) = (l.cam.t.x + d.x * water, l.cam.t.z + d.z * water);
+        let shoal = if max(abs(ax), abs(az)) < 24500.0 { smooth(-1.0, -26.0, land::height(&w.land, ax, az)) } else { 1.0 };
+        high = l.sea_w.y * shoal * smooth(7000.0, 4500.0, water);
+        if high > 0.12 && shoal > 0.9 {
+            water = sea::meet(l, d, water, fine, dice(x, y, l.count, 7).0, l.sea_w.y);
+        }
+    }
     let near = min(hit.t, water);
-    let earth = land::march(&w.land, l.cam.t, ZERO, d, 1.0, near, fine, false);
+    let mut earth = land::march(&w.land, l.cam.t, ZERO, d, 1.0, near, fine, false);
+    let mut crown = Crown { t: earth, n: UP, lift: -1.0, part: 0.0, pick: 0 };
+    if earth < near {
+        crown = canopy(w, l.cam.t, d, earth, fine, dice(x, y, l.count, 3).0, l.mode & 2 != 0);
+        earth = crown.t;
+    }
     let mut t = near;
     let mut kind = if near >= 90000.0 { VOID } else if hit.t <= water { THING } else { SEA };
     if earth < near {
@@ -310,7 +326,7 @@ pub fn see(w: &World, p: &mut Pix, x: u32, y: u32) {
         let r = |r: [f32; 4]| r[0] * z.x + r[1] * z.y + r[2] * z.z + r[3];
         then = v3(r(o.was[0]), r(o.was[1]), r(o.was[2]));
     } else if kind == LAND {
-        s = ground(w, l.cam.t + v3(q.x, q.y + t * t * land::ROUND, q.z), t, t * fine);
+        s = ground(w, l.cam.t + v3(q.x, q.y + t * t * land::ROUND, q.z), t, t * fine, &crown);
     } else if kind == SEA {
         let at = l.cam.t + q;
         let size = t * fine / max(-d.y, 0.02);
@@ -318,6 +334,10 @@ pub fn see(w: &World, p: &mut Pix, x: u32, y: u32) {
         // A long view over the water shows the sides of waves that face the eye.
         let gust = 0.42 + 0.55 * cloud::noise(w, at.x * (1.0 / 5200.0) + l.time * 0.0015, 0.4, at.z * (1.0 / 3700.0)).0;
         let (sx, sz, rough) = (sx * gust, sz * gust, rough * gust * gust);
+        let (up, ex, ez) = if high > 0.0 { sea::swell(l, at.x, at.z, size) } else { (0.0, 0.0, 0.0) };
+        let k = high / max(l.sea_w.y, 0.01);
+        let (stir, wx, wz) = sea::wake(l, at.x, at.z, size);
+        let (sx, sz) = (sx + ex * k + wx, sz + ez * k + wz);
         s.n = v3(-sx, 1.0, -sz).norm();
         s.rough = clamp((rough * 2.0).sqrt().sqrt() + 0.10 * l.wet, 0.05, 0.6);
         // Shallows shine through, and waves break on the shore.
@@ -332,7 +352,13 @@ pub fn see(w: &World, p: &mut Pix, x: u32, y: u32) {
         let lap = smooth(5.0, 0.0, deep + (a - 0.5) * 7.0 + (e - 0.5) * 4.0) * inside * smooth(0.25, 0.55, f);
         let steep = (sx * sx + sz * sz).sqrt();
         let crest = smooth(0.97, 1.16, b * 0.36 + f * 0.46 + g1 * 0.16 + steep * 1.0) * l.sea_w.x * smooth(20.0, 1.5, size);
-        s.open = 1.0 - sat(max(lap, crest)) * smooth(60.0, 6.0, size);
+        // The tops of high waves break, and the wind draws their foam out.
+        let top = smooth(0.35, 1.0, up * k / max(l.sea_w.y, 0.5)) * smooth(1.0, 3.5, l.sea_w.y);
+        let torn = smooth(1.02 - 0.42 * top, 1.24 - 0.42 * top, e * 0.55 + f * 0.62) * top;
+        let churn = smooth(1.05 - 0.85 * stir, 1.42 - 0.85 * stir, e * 0.60 + f * 0.62 + 0.10 * b) * smooth(0.0, 0.15, stir);
+        // Light comes through where a wave is thin.
+        s.color = s.color * (1.0 + 1.1 * smooth(0.2, 1.0, up * k / max(l.sea_w.y, 0.5)) * smooth(0.8, 3.0, l.sea_w.y));
+        s.open = 1.0 - max(sat(max(max(lap, crest), torn)) * smooth(60.0, 6.0, size), sat(churn) * smooth(110.0, 15.0, size));
     }
     let (px, py) = before(l, if kind == VOID { d } else { then });
     p.move_[i] = gpu_half(clamp(px - fl(x) - 0.5 - l.jx, -4000.0, 4000.0), clamp(py - fl(y) - 0.5 - l.jy, -4000.0, 4000.0));
@@ -586,6 +612,11 @@ pub fn blend(w: &World, p: &mut Pix, x: u32, y: u32) {
     let q = p.seen[i];
     let kind = q[3] & 15;
     let t = f32::from_bits(q[0]);
+    if (kind == VOID || kind == LAND) && p.glass[i][0] == 0 {
+        // Neither has light that has to be gathered over time, except for what glass before it mirrors.
+        p.was[now][i] = [(1e9f32).to_bits(), 0];
+        return;
+    }
     p.was[now][i] = [q[0], q[1]];
     let (soft, _) = get([p.raw[i][0], p.raw[i][1]]);
     let (shine, dist) = get([p.raw[i][2], p.raw[i][3]]);
@@ -644,8 +675,12 @@ pub fn calm(w: &World, p: &mut Pix, x: u32, y: u32, turn: u32) {
     let i = (y * l.w + x) as usize;
     let (from, to) = ((turn & 1) as usize, (turn + 1 & 1) as usize);
     let q = p.seen[i];
+    let kind = q[3] & 15;
+    if (kind == VOID || kind == LAND) && p.glass[i][0] == 0 {
+        return;
+    }
     let here = p.calm[from][i];
-    if q[3] & 15 != THING {
+    if kind != THING {
         p.calm[to][i] = here;
         return;
     }

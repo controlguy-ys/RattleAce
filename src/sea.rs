@@ -3,7 +3,9 @@
 
 use crate::gpu::*;
 use crate::World;
+use crate::frame::*;
 use crate::kern::Pix;
+use crate::land::ROUND;
 use crate::math::*;
 
 pub const M: usize = 128;
@@ -141,4 +143,98 @@ pub fn slope(sea: &Sea, p: &Pix, x: f32, z: f32, size: f32) -> (f32, f32, f32) {
         t += 1;
     }
     (sx, sz, rough)
+}
+
+/// Which way the great waves run, how long they are, and what part each has in the height of all.
+const RUN: [(f32, f32, f32, f32); 5] = [(0.82, 0.57, 171.0, 0.38), (0.97, 0.24, 113.0, 0.27), (0.55, 0.83, 74.0, 0.18), (0.99, -0.12, 47.0, 0.10), (0.71, 0.70, 31.0, 0.07)];
+/// Where each of them stands now.
+pub fn heave(l: &mut Live) {
+    for (k, (x, z, long, part)) in RUN.iter().enumerate() {
+        let q = TAU / long;
+        let t = (9.81 * q).sqrt() * l.time / TAU;
+        l.swell[k] = [x * q, z * q, part * l.sea_w.y, (t - t.floor()) * TAU];
+    }
+}
+/// How high the swell stands at a place, and its slope. Waves shorter than what a point of the picture shows are left out.
+#[inline(always)]
+pub fn swell(l: &Live, x: f32, z: f32, size: f32) -> (f32, f32, f32) {
+    let (mut h, mut sx, mut sz) = (0.0, 0.0, 0.0);
+    let mut k = 0;
+    while k < 5 {
+        let q = l.swell[k as usize];
+        let a = q[0] * x + q[1] * z - q[3];
+        let keep = q[2] * sat(1.6 - size * (abs(q[0]) + abs(q[1])) * 0.55);
+        let (s, c) = (gpu_sin(a), gpu_cos(a));
+        // Crests are sharper than troughs.
+        h += keep * (s - 0.20 * (1.0 - 2.0 * s * s));
+        let e = keep * (c + 0.80 * s * c);
+        sx += e * q[0];
+        sz += e * q[1];
+        k += 1;
+    }
+    (h, sx, sz)
+}
+/// Where a ray that meets the flat sea at `t` meets the swell.
+#[inline(always)]
+pub fn meet(l: &Live, d: V3, t: f32, fine: f32, r: f32, high: f32) -> f32 {
+    let fall = max(-d.y, 0.010);
+    let (o, bend, size) = (l.cam.t, ROUND * (1.0 - d.y * d.y), t * fine / fall);
+    let from = max(t - min(high * 1.15 / fall, 460.0), t * 0.35);
+    let step = (t + min(high / fall, 300.0) - from) * (1.0 / 13.0);
+    let above = |t: f32| o.y + d.y * t + t * t * bend - swell(l, o.x + d.x * t, o.z + d.z * t, size).0;
+    let (mut a, mut ha) = (from, above(from));
+    let mut k = 0;
+    while k < 13 {
+        let b = from + step * (k as f32 + 0.5 + 0.5 * r);
+        let hb = above(b);
+        if hb < 0.0 {
+            let m = a + (b - a) * (max(ha, 0.0) / (max(ha, 0.0) - hb));
+            let hm = above(m);
+            return if hm < 0.0 { a + (m - a) * (max(ha, 0.0) / max(max(ha, 0.0) - hm, 1e-4)) } else { m + (b - m) * (hm / (hm - hb)) };
+        }
+        (a, ha) = (b, hb);
+        k += 1;
+    }
+    a
+}
+/// The water that ships have stirred up: how much foam lies there, and the slopes of the waves that spread from them.
+#[inline(always)]
+pub fn wake(l: &Live, x: f32, z: f32, size: f32) -> (f32, f32, f32) {
+    let (mut foam, mut sx, mut sz) = (0.0, 0.0, 0.0);
+    let mut k = 0;
+    while k < l.nwakes {
+        let (a, b) = (l.wakes[(k * 2) as usize], l.wakes[(k * 2 + 1) as usize]);
+        k += 1;
+        let (dx, dz) = (x - a[0], z - a[1]);
+        let along = dx * a[2] + dz * a[3];
+        let over = dz * a[2] - dx * a[3];
+        let side = abs(over);
+        // Counted from the bow backwards.
+        let back = b[0] - along;
+        if back < -12.0 || back > 4200.0 || side > 40.0 + back * 0.42 {
+            continue;
+        }
+        let gone = back - 2.0 * b[0];
+        let hull = b[1] * if gone < 0.0 { smooth(0.0, 0.90 * b[0], back).sqrt() } else { 0.7 };
+        let near = side - hull;
+        let mut f = 0.0;
+        if gone < 0.0 {
+            f = smooth(b[1] * 0.42 + 3.0, 0.0, near) * (0.45 + 0.55 * smooth(b[0], 0.0, back));
+        } else {
+            let wide = b[1] * 0.9 + gone * 0.040;
+            f = smooth(wide, wide * 0.40, side) * gpu_exp(-gone * (1.0 / 900.0));
+        }
+        let arm = abs(side - 2.0 - back * 0.30);
+        let strong = gpu_exp(-back * (1.0 / 620.0));
+        f = max(f, smooth(5.0 + back * 0.035 + size, 0.0, arm) * strong * 0.85);
+        foam = max(foam, f * b[3]);
+        // Waves across its way and along the arms.
+        let q = 9.81 / max(b[2] * b[2], 20.0);
+        let inside = smooth(back * 0.36 + 6.0, back * 0.26, side) * smooth(0.0, 40.0, back) * b[3] * sat(1.4 - size * q) * gpu_exp(-back * (1.0 / 1500.0));
+        let (e, g) = (0.085 * inside * gpu_cos(back * q), 0.12 * inside * strong * gpu_cos((back * 0.62 + side * 2.0) * q * 1.5));
+        let across = if over > 0.0 { g } else { -g };
+        sx += -(e + g * 0.3) * a[2] - across * a[3];
+        sz += -(e + g * 0.3) * a[3] + across * a[2];
+    }
+    (foam, sx, sz)
 }
