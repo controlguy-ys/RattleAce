@@ -21,7 +21,7 @@ export function wrap(x, base, land) {
   };
   return g;
 }
-export async function load({ dir = 'v18/', progress = () => {} } = {}) {
+export async function load({ dir = 'v19/', progress = () => {} } = {}) {
   const get = async (f, kind) => { const r = await fetch(dir + f); if (!r.ok) throw new Error('missing ' + f); return r[kind](); };
   const [bytes, kernels, land] = await Promise.all([get('ace.wasm', 'arrayBuffer'), get('kernels.json', 'json'), get('land.png', 'blob').then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }))]);
   progress('files');
