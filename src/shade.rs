@@ -502,6 +502,28 @@ fn airfield(q: &Place, x: f32, z: f32, size: f32) -> (f32, V3) {
     (on, mix3(c, h(0xd8a020), yellow * 0.8))
 }
 
+/// The runway of a real airport: how much of it there is, its color, and its lamps.
+#[inline(always)]
+fn strip(q: &Place, x: f32, z: f32, size: f32) -> (f32, V3, f32) {
+    let (a, b) = within(q, x, z);
+    let half = q.long * 1000.0;
+    let e = max(size * 0.7, 0.08);
+    let on = band(a, half, e) * band(b, 26.0, e);
+    if on <= 0.0 {
+        return (0.0, ZERO, 0.0);
+    }
+    let touch = smooth(260.0, 0.0, abs(abs(a) - half + 420.0)) * band(b, 9.0, 5.0);
+    let c = h(0x56585a) * (1.0 - 0.5 * touch);
+    let middle = band(b, 0.45, e) * band(fract(a * 0.0166) - 0.5, 0.30, e * 0.0166) * band(a, half - 90.0, e);
+    let sides = band(abs(b) - 22.5, 0.45, e) * band(a, half - 6.0, e);
+    let bars = band(abs(a) - half + 28.0, 15.0, e) * band(fract(b * 0.2778) - 0.5, 0.25, e * 0.2778) * band(b, 20.0, e);
+    let aim = band(abs(a) - half + 330.0, 25.0, e) * band(abs(b) - 9.0, 3.0, e);
+    // A lamp every sixty metres along both sides.
+    let r = max(0.5, size * 0.7);
+    let lamp = band(abs(b) - 24.5, r, e) * band((fract(a * (1.0 / 60.0)) - 0.5) * 60.0, r, e) * min(1.0, 1.6 / r);
+    (on, mix3(c, h(0xe8e8e2), max(max(middle, sides), max(bars, aim)) * 0.9), lamp)
+}
+
 /// The ground at a place in the world, seen from `far` away; `size` is how large a point of the picture is there.
 #[inline(always)]
 pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
@@ -568,7 +590,7 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
         let e = max(size * 0.5, 0.4);
         let hedge = max(smooth(3.4 + e, 3.4 - e, min(fu, 1.0 - fu) * 235.0), smooth(3.0 + e, 3.0 - e, min(fv, 1.0 - fv) * 128.0)) * smooth(26.0, 5.0, size);
         f = mix3(f, h(0x2c3d1e), hedge * smooth(0.25, 0.45, b3));
-        let farm = level * smooth(0.36, 0.46, b1 + (a2 - 0.5) * 0.3 - 0.22 * dry);
+        let farm = level * if real { smooth(600.0, 100.0, cold) } else { 1.0 } * smooth(0.36, 0.46, b1 + (a2 - 0.5) * 0.3 - 0.22 * dry);
         c = mix3(c, f, farm);
         // Lanes between districts.
         let lane = max(smooth(4.0 + e, 4.0 - e, abs(x - (dx + 0.5) * 1900.0 + (a1 - 0.5) * 220.0)), smooth(4.0 + e, 4.0 - e, abs(z - (dz + 0.5) * 1700.0 + (b1 - 0.5) * 180.0))) * smooth(30.0, 6.0, size);
@@ -712,6 +734,19 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
             let (on, flat) = airfield(q, x, z, size);
             c = mix3(c, flat * (0.86 + 0.18 * a4 + 0.10 * a3), on);
             rough = mix(rough, 0.75, on);
+            n = mix3(n, UP, on).norm();
+        }
+        k += 1;
+    }
+    let mut k = if real { 0 } else { 8 };
+    while k < 8 {
+        let q = &w.land.chart.places[k as usize];
+        if q.long > 0.0 {
+            let (on, flat, lamp) = strip(q, x, z, size);
+            let lit = lamp * w.live.night;
+            c = mix3(c, mix3(flat * (0.86 + 0.18 * a4 + 0.10 * a3), v3(1.0, 0.85, 0.6), lit), on);
+            rough = mix(rough, 0.75, on);
+            glow = mix(glow, lit * 3.0, on);
             n = mix3(n, UP, on).norm();
         }
         k += 1;

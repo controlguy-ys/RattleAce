@@ -146,6 +146,9 @@ pub fn api_real(w: &mut World, n: u32, cold: i32, dry: i32, seed: u32) {
     for q in c.famous.iter_mut() {
         *q = (900.0, 900.0, 0.0);
     }
+    for q in c.places.iter_mut() {
+        q.long = 0.0;
+    }
     w.town.nplots = (n as usize).min(town::PLOTS);
 }
 /// Goes on by `dt` millionths of a second, and gets everything ready for a picture of the given size.
@@ -162,7 +165,7 @@ pub fn api_stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode:
 pub fn api_dress(w: &mut World, mine: u32, mission: u32) -> u32 {
     scene::dress(w, mine, mission)
 }
-/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v11/core.js for the order.
+/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v12/core.js for the order.
 #[inline(never)]
 pub fn api_type(_w: &mut World, k: u32, what: u32) -> i32 {
     let (p, s) = (hangar::plan(k), hangar::spec(k));

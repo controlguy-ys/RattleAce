@@ -325,8 +325,18 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
         g.me.place(p, turn, if mission == 0 { 210.0 } else { 235.0 });
         (g.me.gear, g.me.gear_down) = (0.0, false);
         (g.me.throttle, g.me.core) = (0.6, 0.75);
+        g.phase = 1;
     }
-    if mission != 0 || w.land.chart.real != 0 {
+    let q = w.land.chart.places[HOME];
+    let runway = w.land.chart.real != 0 && mission == 0 && q.long > 0.0;
+    if runway {
+        // Where there is an airport, one takes off from it.
+        let p = on(&q, 70.0 - q.long * 1000.0, 0.0);
+        g.me.place(v3(p.x, height(&w.land, p.x, p.z) + 2.33, p.z), q.turn, 0.5);
+        (g.me.gear, g.me.gear_down, g.me.throttle, g.me.core) = (1.0, true, 0.0, 0.1);
+        g.phase = 0;
+    }
+    if mission != 0 || w.land.chart.real != 0 && !runway {
         let (p, v) = (g.me.p, g.me.v);
         let over = |t: f32| height(&w.land, p.x + v.x * t, p.z + v.z * t);
         g.me.p.y = max(p.y, max(over(0.0), max(over(4.0), over(9.0))) + if w.land.chart.real == 0 { 230.0 } else if mission == 9 { 1380.0 } else { 480.0 });
@@ -354,7 +364,7 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
         }
         w.game.cover = w.live.cover;
         weather(w);
-        say(w, if mission == 0 || mission == 5 { 3 } else { mission * 10 + 1 });
+        say(w, if runway { 1 } else if mission == 0 || mission == 5 { 3 } else { mission * 10 + 1 });
         return;
     }
     // People live here in every mission; whom they fight for differs.
@@ -1033,9 +1043,9 @@ fn script(w: &mut World, dt: f32) {
     }
     match (g.mission, g.phase) {
         (0, 0) => {
-            if !g.me.ground && g.me.p.y > 120.0 {
+            if !g.me.ground && g.me.p.y - if w.town.real { g.floor - 60.0 } else { 0.0 } > 120.0 {
                 next(g);
-                talk = if w.town.real { 0 } else { 2 };
+                talk = 2;
             }
         }
         (1, 0) => {

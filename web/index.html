@@ -8,7 +8,7 @@
 <meta name="claude:search" content="A ray-traced jet fighter action game in the browser. The player picks one of ten fighters, from the F-14 to the Su-57, and an island by its number, flies missions, courses or free flight in clear skies, rain or a storm, dogfights enemy aces, strikes ships and bases, and can ride along with missiles. The cockpit, control surfaces, clouds, sea and mountains are all simulated and rendered by path-following kernels on WebGPU. Korean interface. Also: flight combat game, air combat, 전투기 게임, 비행 슈팅.">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=Saira+Condensed:wght@400;600;700;800&display=swap">
-<link rel="stylesheet" href="v11/style.css">
+<link rel="stylesheet" href="v12/style.css">
 </head>
 <body>
 <main id="root">
@@ -33,7 +33,7 @@
     <div id="missions"></div>
     <div id="hangar" hidden><div id="jets"></div><dl id="spec"></dl></div>
     <div class="row"><button id="settings-open">설정</button><button id="keys-open">조작</button><button id="full" hidden>전체 화면</button>
-      <span id="where"><label for="place">장소</label><select id="place"></select><input id="spot" maxlength="40" placeholder="위도, 경도" autocomplete="off" aria-label="위도, 경도" hidden><input id="isle" inputmode="numeric" maxlength="6" placeholder="기본" autocomplete="off" aria-label="섬 번호"><button id="dice" aria-label="아무 섬이나" title="아무 섬이나"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.5"/><circle cx="15.5" cy="8.5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="8.5" cy="15.5" r="1.5"/><circle cx="15.5" cy="15.5" r="1.5"/></svg></button><button id="home">기본</button><i id="climate"></i></span>
+      <span id="where"><label for="place">장소</label><select id="place"></select><input id="spot" maxlength="40" placeholder="위도, 경도" autocomplete="off" aria-label="위도, 경도" hidden><input id="isle" inputmode="numeric" maxlength="6" placeholder="기본" autocomplete="off" aria-label="섬 번호"><button id="globe-open">지도</button><button id="dice" aria-label="아무 섬이나" title="아무 섬이나"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.5"/><circle cx="15.5" cy="8.5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="8.5" cy="15.5" r="1.5"/><circle cx="15.5" cy="15.5" r="1.5"/></svg></button><button id="home">기본</button><i id="climate"></i></span>
       <span id="air"><label for="sky">날씨</label><select id="sky"><option value="0">임무대로</option><option value="1">맑음</option><option value="2">비</option><option value="3">뇌우</option></select></span></div>
   </section>
   <section id="pause" class="sheet" hidden><h2>일시정지</h2><div class="col"><button data-go="resume" class="main">계속</button><button data-go="again">다시 시작</button><button data-go="settings">설정</button><button data-go="keys">조작</button><button data-go="title">임무 선택</button></div></section>
@@ -58,10 +58,11 @@
     <label>성능 표시<input type="checkbox" id="s-stats"></label>
     <div class="row"><button data-close class="main">닫기</button></div></dialog>
   <dialog id="keys"><h2>조작</h2><dl id="key-list"></dl><div class="row"><button data-close class="main">닫기</button></div></dialog>
+  <dialog id="globe"><div class="sea"><canvas aria-label="세계 지도"></canvas><div class="zoom"><button id="globe-in" aria-label="확대" title="확대">+</button><button id="globe-out" aria-label="축소" title="축소">−</button></div><small id="globe-credit"></small></div><div class="row"><b id="globe-name"></b><button id="globe-go" class="main">여기로 이동</button><button data-close>닫기</button></div></dialog>
   <dialog id="map"><canvas width="900" height="900" aria-label="섬 지도"></canvas><div class="row"><b id="map-name"></b><button id="map-go" class="main" hidden>여기로 이동</button><button data-close>닫기</button></div></dialog>
   <div id="load"><h1>RATTLER</h1><div class="bar"><i></i></div><p id="load-text">불러오는 중</p></div>
   <output id="stats" hidden></output>
 </main>
-<script type="module" src="v11/main.js"></script>
+<script type="module" src="v12/main.js"></script>
 </body>
 </html>

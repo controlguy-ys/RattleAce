@@ -40,7 +40,7 @@ pub fn build(w: &mut World, step: u32) -> u32 {
         }
         ISLAND => {
             (bench.nnodes, bench.ntris) = bench.marks[0];
-            if land.chart.places[HOME].long == 0.0 {
+            if land.chart.real == 0 && land.chart.places[HOME].long == 0.0 {
                 land.chart.first();
             }
             land.take(&picture[..]);
@@ -1028,6 +1028,12 @@ fn scatter(s: &mut Stage, eye: V3, land: &land::Land) {
                 let (dx, dz) = (x - q.x * 1000.0, z - q.z * 1000.0);
                 abs(dx * sn - dz * cs) > q.long * 1000.0 * wide || abs(dx * cs + dz * sn) > q.wide * 1000.0 * wide
             };
+            if c.real != 0 && y + c.cold > 850.0 {
+                continue;
+            }
+            if c.real != 0 && c.places.iter().any(|q| q.long > 0.0 && !free(q, 1.1)) {
+                continue;
+            }
             if c.real == 0 && (!free(&PLACES[HOME], 1.0) || !free(&PLACES[CITY], 1.0) || !free(&PLACES[BASE], 1.0) || !free(&PLACES[PORT], 1.0) || c.places[5..].iter().any(|q| !free(q, 1.05))) {
                 continue;
             }
@@ -1124,6 +1130,27 @@ fn smoke(w: &mut World) {
             if ahead.dot(a) > 0.4 {
                 add(puffs, Puff { p: a, to: a + s.b.z * 2.6, size: 0.30, kind: puff::FLAME, color: v3(1.0, 0.62, 0.30), alpha: 1.0, heat: 9.0, seed: 0.4, ..blank }, a.len());
                 add(puffs, Puff { p: a, size: 2.6, kind: puff::GLOW, color: v3(16.0, 9.0, 4.2), alpha: 1.0, ..blank }, a.len() - 0.1);
+            }
+        }
+    }
+    // Lamps along the runways of a real airport, green where they begin and red where they end.
+    if l.night > 0.1 && w.town.real {
+        for q in w.land.chart.places.iter() {
+            let (mid, half) = (v3(q.x * 1000.0, q.high + 0.8, q.z * 1000.0), q.long * 1000.0);
+            if half <= 0.0 || (mid - g.me.p).len() > 11_000.0 {
+                continue;
+            }
+            let (go, side) = (v3(sin(q.turn), 0.0, -cos(q.turn)), v3(cos(q.turn), 0.0, sin(q.turn)));
+            let n = (half / 45.0) as i32;
+            for k in -n..=n {
+                for s in [-1.0f32, 1.0] {
+                    let a = rel(mid + go * (half * k as f32 / n as f32) + side * (25.0 * s));
+                    if ahead.dot(a) > 1.0 {
+                        let end = k == n || k == -n;
+                        let color = if !end { v3(5.0, 4.2, 2.8) } else if (k > 0) == (ahead.dot(go) > 0.0) { v3(8.0, 0.6, 0.3) } else { v3(0.6, 7.0, 1.5) };
+                        add(puffs, Puff { p: a, size: 0.8 + a.len() * 0.0013, kind: puff::GLOW, color: color * l.night, alpha: 1.0, ..blank }, a.len() - 2.0);
+                    }
+                }
             }
         }
     }

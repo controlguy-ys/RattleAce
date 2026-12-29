@@ -37,10 +37,10 @@ export function box(r) {
 }
 // Where metres from the middle of the map are in the tiles, and back.
 export function frame(lat, lon) {
-  const mx = 111320 * Math.cos(lat * RAD), mz = 110940;
-  const tile = (x, z, zoom) => { const la = (lat - z / mz) * RAD, n = 2 ** zoom; return [(lon + x / mx + 180) / 360 * n, (1 - Math.asinh(Math.tan(la)) / Math.PI) / 2 * n]; };
+  const mx = 111320 * Math.cos(lat * RAD), mz = 110940, edge = 85.05;
+  const tile = (x, z, zoom) => { const la = clamp(lat - z / mz, -edge, edge) * RAD, n = 2 ** zoom; return [(lon + x / mx + 180) / 360 * n, (1 - Math.asinh(Math.tan(la)) / Math.PI) / 2 * n]; };
   const back = (u, v, zoom) => { const n = 2 ** zoom, la = Math.atan(Math.sinh(Math.PI * (1 - 2 * v / n))) / RAD; let lo = u / n * 360 - 180 - lon; if (lo > 180) lo -= 360; if (lo < -180) lo += 360; return [lo * mx, (lat - la) * mz]; };
-  const range = (half, zoom) => { const [a, b] = tile(-half, -half, zoom), [c, d] = tile(half, half, zoom), l = []; for (let y = Math.floor(b); y <= Math.floor(d); y++) for (let x = Math.floor(a); x <= Math.floor(c); x++) l.push([x, y]); return l; };
+  const range = (half, zoom) => { const [a, b] = tile(-half, -half, zoom), [c, d] = tile(half, half, zoom), l = []; for (let y = Math.max(0, Math.floor(b)); y <= Math.min(2 ** zoom - 1, Math.floor(d)); y++) for (let x = Math.floor(a); x <= Math.floor(c); x++) l.push([x, y]); return l; };
   return { tile, back, range };
 }
 // A few at a time, and once more what did not come.
@@ -56,10 +56,11 @@ export async function earth(g, { lat, lon }, { tell = () => {}, pixels = bitmap 
   // ---- what has to come
   const plan = await (await get(MAP)).json(), url = plan.tiles[0], tile = async (z, x, y, want) => { const r = await get(url.replace('{z}', z).replace('{x}', wrapped(x, z)).replace('{y}', y)); return r ? layers(new Uint8Array(await r.arrayBuffer()), want) : {}; };
   let a = 0, b = 0, c = 0; const say = () => tell('지형과 건물 받는 중', .55 * (a * .35 + b * .2 + c * .45));
-  const zh = Math.abs(lat) > 58 ? 11 : 12, hs = F.range(half + 60, zh), ms = F.range(half, 11), bs = F.range(REACH, 14);
+  // Towards the poles the tiles cover less and less, so larger ones do.
+  const small = Math.round(Math.log2(Math.cos(lat * RAD))), zh = clamp(12 + Math.min(0, small + (Math.abs(lat) > 58 ? 0 : 1)), 8, 12), zm = clamp(11 + Math.min(0, small + 1), 8, 11), reach = Math.min(REACH, 4 * 40075000 * Math.cos(lat * RAD) / 16384), hs = F.range(half + 60, zh), ms = F.range(half, zm), bs = F.range(reach, 14);
   const [H, M, B] = await Promise.all([
     all(hs, async ([x, y]) => { const r = await get(HEIGHTS(zh, wrapped(x, zh), y)); return r ? pixels(await r.blob()) : null; }, k => { a = k; say(); }),
-    all(ms, ([x, y]) => tile(11, x, y, ['water', 'landuse', 'landcover', 'place', 'mountain_peak']), k => { b = k; say(); }),
+    all(ms, ([x, y]) => tile(zm, x, y, ['aeroway', 'water', 'landuse', 'landcover', 'place', 'mountain_peak']), k => { b = k; say(); }),
     all(bs, ([x, y]) => tile(14, x, y, ['building']), k => { c = k; say(); }),
   ]);
   if (H.every(q => !q)) throw new Error('no heights here');
@@ -72,10 +73,18 @@ export async function earth(g, { lat, lon }, { tell = () => {}, pixels = bitmap 
     return q.getImageData(0, 0, N, N).data;
   };
   const kind = (layer, ...classes) => m => (m[layer] ?? []).filter(f => classes.includes(f.about.class));
-  const water = paint(ms, 11, m => (m.water ?? []).filter(f => !f.about.intermittent && f.about.brunnel !== 'tunnel')); await breathe();
-  const ocean = paint(ms, 11, kind('water', 'ocean')); await breathe();
-  const urban = paint(ms, 11, kind('landuse', 'residential', 'commercial', 'industrial', 'retail', 'suburb', 'quarter', 'neighbourhood', 'railway', 'school', 'university', 'hospital', 'stadium', 'military', 'garages')); await breathe();
-  const sand = paint(ms, 11, kind('landcover', 'sand', 'rock')), green = paint(ms, 11, kind('landcover', 'wood', 'grass', 'farmland', 'wetland')); await breathe();
+  const water = paint(ms, zm, m => (m.water ?? []).filter(f => !f.about.intermittent && f.about.brunnel !== 'tunnel')); await breathe();
+  const ocean = paint(ms, zm, kind('water', 'ocean')); await breathe();
+  const urban = paint(ms, zm, kind('landuse', 'residential', 'commercial', 'industrial', 'retail', 'suburb', 'quarter', 'neighbourhood', 'railway', 'school', 'university', 'hospital', 'stadium', 'military', 'garages')); await breathe();
+  const sand = paint(ms, zm, kind('landcover', 'sand', 'rock')), green = paint(ms, zm, kind('landcover', 'wood', 'grass', 'farmland', 'wetland')); await breathe();
+
+  // ---- runways: lines that the edges of tiles have cut are joined again
+  let strips = []; M.forEach((m, k) => { for (const f of m.aeroway ?? []) if (f.about.class === 'runway' && f.type === 2) for (const r of f.parts) { const a = F.back(ms[k][0] + r[0], ms[k][1] + r[1], zm), b = F.back(ms[k][0] + r.at(-2), ms[k][1] + r.at(-1), zm), l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > 40) strips.push({ a, b, l }); } });
+  strips.sort((p, q) => q.l - p.l);
+  for (let i = 0; i < strips.length; i++) for (let again = true; again;) { again = false; const p = strips[i], u = [(p.b[0] - p.a[0]) / p.l, (p.b[1] - p.a[1]) / p.l], on = e => (e[0] - p.a[0]) * u[0] + (e[1] - p.a[1]) * u[1], off = e => Math.abs((e[1] - p.a[1]) * u[0] - (e[0] - p.a[0]) * u[1]); for (let j = i + 1; j < strips.length; j++) { const q = strips[j]; if (off(q.a) > 26 || off(q.b) > 26) continue; const t = [on(q.a), on(q.b)], lo = Math.min(...t), hi = Math.max(...t); if (lo > p.l + 130 || hi < -130) continue; const s = Math.min(0, lo), e = Math.max(p.l, hi), at = d => [p.a[0] + u[0] * d, p.a[1] + u[1] * d]; strips[i] = { a: at(s), b: at(e), l: e - s }; strips.splice(j, 1); again = true; break; } }
+  const field = strips.filter(q => q.l > 650 && [q.a, q.b].every(e => Math.max(Math.abs(e[0]), Math.abs(e[1])) < 21600)).map(q => ({ x: (q.a[0] + q.b[0]) / 2, z: (q.a[1] + q.b[1]) / 2, half: Math.min(q.l, 5600) / 2, s: (q.b[0] - q.a[0]) / q.l, c: -(q.b[1] - q.a[1]) / q.l })).map(q => ({ ...q, score: Math.min(q.half * 2, 2600) - Math.hypot(q.x, q.z) * .06 })).sort((p, q) => q.score - p.score).slice(0, 8);
+  // Along the runway and across it, as `within` in src/shade.rs has it.
+  const beside = (q, x, z) => [Math.abs((x - q.x) * q.s - (z - q.z) * q.c), Math.abs((x - q.x) * q.c + (z - q.z) * q.s)];
 
   // ---- houses, each as one box
   const plots = []; let seen = 0;
@@ -87,7 +96,7 @@ export async function earth(g, { lat, lon }, { tell = () => {}, pixels = bitmap 
         if (r.length < 6) continue; const way = Math.sign(area(r)); sign ||= way; if (way !== sign) continue; // a yard
         let cx = 0, cy = 0; for (let i = 0; i < r.length; i += 2) { cx += r[i]; cy += r[i + 1]; } cx /= r.length / 2; cy /= r.length / 2; if (cx < 0 || cy < 0 || cx >= 1 || cy >= 1) continue;
         const m = new Array(r.length); for (let i = 0; i < r.length; i += 2) [m[i], m[i + 1]] = F.back(tx + r[i], ty + r[i + 1], 14);
-        const q = box(m); if (!q || Math.abs(q.x) > REACH - 20 || Math.abs(q.z) > REACH - 20) continue; seen++;
+        const q = box(m); if (!q || Math.abs(q.x) > REACH - 20 || Math.abs(q.z) > REACH - 20 || field.some(e => { const [a, b] = beside(e, q.x, q.z), r = Math.hypot(q.hx, q.hz); return a < e.half + 350 + r && b < 75 + r; })) continue; seen++;
         q.high = clamp(tall > 2 ? tall : 5 + Math.min(9, Math.sqrt(q.area) * .28), 4, 840); plots.push(q);
       }
     }
@@ -112,12 +121,26 @@ export async function earth(g, { lat, lon }, { tell = () => {}, pixels = bitmap 
   for (let j = 0; j < N; j++) { const v = F.tile(0, (j - N / 2) * CELL, zh)[1] * 256 - .5, y = Math.floor(v), fy = v - y; for (let i = 0; i < N; i++) { const x = Math.floor(cols[i]), fx = cols[i] - x; h[j * N + i] = (at(x, y) * (1 - fx) + at(x + 1, y) * fx) * (1 - fy) + (at(x, y + 1) * (1 - fx) + at(x + 1, y + 1) * fx) * fy; } if (j % 256 === 255) { tell('지형 만드는 중', .68 + .07 * j / N); await breathe(); } }
   // Far from the sea the land is let down, and mountains too high for the game are made a little lower.
   let low = 1e9, top = -1e9, wet = 0, dry = 0, lush = 0; for (let k = 0; k < N * N; k++) { if (ocean[k * 4] > 127) { wet++; continue; } const q = h[k]; if (q < low) low = q; if (q > top) top = q; if (sand[k * 4] > 127) dry++; if (green[k * 4] > 127) lush++; }
-  if (top < low) low = top = 0; const down = wet > 400 || low < 60 ? 0 : low - 25, tight = Math.min(1, 2780 / Math.max(top - down, 1));
-  const px = new Uint8ClampedArray(g.memory.buffer, g.at(5), N * N * 4);
+  if (top < low) low = top = 0;
+  // One wrong point says nothing about how low the land is. Basins below the sea, far from it, are lifted.
+  if (wet <= 400) { const q = new Float32Array(16384); for (let k = 0; k < 16384; k++) q[k] = h[k * 256 + 97]; q.sort(); low = q[24]; }
+  const down = wet > 400 || low < 60 && low > -4 ? 0 : low - 25, tight = Math.min(1, 2780 / Math.max(top - down, 1));
+  const F0 = new Uint8ClampedArray(N * N), px = new Uint8ClampedArray(g.memory.buffer, g.at(5), N * N * 4);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const k = j * N + i, w = water[k * 4] / 255, x = (i - N / 2) * CELL, z = (j - N / 2) * CELL; let y = (h[k] - down) * tight, f = 0;
     // Low water is the sea, which mirrors and has waves. Higher up it is painted.
     if (w > .5 && (ocean[k * 4] > 127 || y < 10)) y = clamp(y - 6, -280, -6); else { y = Math.max(y, 0) + 5; const e = Math.floor((x + REACH) / 48), d = Math.floor((z + REACH) / 48), n = e >= 0 && d >= 0 && e < 299 && d < 299 ? Math.min(1, near[d * 299 + e] * 9) : 0; f = Math.max(150 * Math.max(urban[k * 4] / 255, n), w * 255); }
+    h[k] = y; F0[k] = f;
+  }
+  // An airport lies on one level, and the land around it comes up or down to that.
+  const crowd = []; for (const q of field) { const c = crowd.find(c => Math.hypot(c[0].x - q.x, c[0].z - q.z) < 5000); if (c) c.push(q); else crowd.push([q]); }
+  for (const c of crowd) {
+    const l = []; for (const q of c) for (let t = -1; t <= 1; t += .05) { const i = Math.round((q.x + q.s * q.half * t) / CELL + N / 2), j = Math.round((q.z - q.c * q.half * t) / CELL + N / 2); l.push(h[j * N + i]); } l.sort((a, b) => a - b); const level = Math.max(l[l.length >> 1], 7), far = new Map();
+    for (const q of c) { q.level = level; const r = q.half + 700, i0 = Math.max(0, Math.floor((q.x - r) / CELL + N / 2)), i1 = Math.min(N - 1, Math.ceil((q.x + r) / CELL + N / 2)), j0 = Math.max(0, Math.floor((q.z - r) / CELL + N / 2)), j1 = Math.min(N - 1, Math.ceil((q.z + r) / CELL + N / 2)); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const [a, b] = beside(q, (i - N / 2) * CELL, (j - N / 2) * CELL), d = Math.max(a - q.half - 140, b - 110, 0); if (d < 520) { const k = j * N + i; far.set(k, Math.min(far.get(k) ?? 1e9, d)); } } }
+    for (const [k, d] of far) { const t = smooth(520, 0, d); if (h[k] < 0 && d > 70) continue; h[k] += (level - h[k]) * t; if (d < 1) F0[k] = 0; }
+  }
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const k = j * N + i, x = (i - N / 2) * CELL, z = (j - N / 2) * CELL; let y = h[k], f = F0[k];
     // The piece ends in the sea.
     const edge = smooth(24300, 22300, Math.max(Math.abs(x), Math.abs(z)) + 260 * Math.sin(x * .0013 + z * .0021)); if (edge < 1) { y = y > 0 ? y * edge - 30 * (1 - edge) : y; f *= edge > .5 ? 1 : 0; }
     h[k] = y; const v = clamp((y + LOW) * (65535 / HIGH), 0, 65535) | 0; px[k * 4] = v >> 8; px[k * 4 + 1] = v & 255; px[k * 4 + 2] = f; px[k * 4 + 3] = 255;
@@ -128,12 +151,14 @@ export async function earth(g, { lat, lon }, { tell = () => {}, pixels = bitmap 
   for (const q of list) { const foot = ground(q.x, q.z); let least = foot; for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) least = Math.min(least, ground(q.x + a * q.hx * q.c - b * q.hz * q.s, q.z + a * q.hx * q.s + b * q.hz * q.c)); if (foot < 0) continue; out.set([q.x, q.z, q.hx, q.hz, q.c, q.s, least - 6, foot + q.high], n++ * 8); }
 
   // ---- names: peaks and towns, not too close to each other
-  const names = []; M.forEach((m, k) => { for (const f of [...m.place ?? [], ...m.mountain_peak ?? []]) { if (f.type !== 1) continue; const [x, z] = F.back(ms[k][0] + f.parts[0][0], ms[k][1] + f.parts[0][1], 11), s = f.about['name:ko'] ?? f.about['name:en'] ?? f.about['name:latin'] ?? f.about.name, ele = f.about.ele; if (!s || Math.max(Math.abs(x), Math.abs(z)) > 21500 || ground(x, z) < 0) continue; const order = { city: 0, town: 2, suburb: 3, borough: 3, village: 4, quarter: 5, neighbourhood: 6 }[f.about.class] ?? (ele !== undefined ? 2.6 - Math.min(1.5, ele / 2000) : 7); if (order < 7) names.push({ s, x: x / 1000, z: z / 1000, order: order + (f.about.rank ?? 10) * .04 }); } });
+  const names = []; M.forEach((m, k) => { for (const f of [...m.place ?? [], ...m.mountain_peak ?? []]) { if (f.type !== 1) continue; const [x, z] = F.back(ms[k][0] + f.parts[0][0], ms[k][1] + f.parts[0][1], zm), s = f.about['name:ko'] ?? f.about['name:en'] ?? f.about['name:latin'] ?? f.about.name, ele = f.about.ele; if (!s || Math.max(Math.abs(x), Math.abs(z)) > 21500 || ground(x, z) < 0) continue; const order = { city: 0, town: 2, suburb: 3, borough: 3, village: 4, quarter: 5, neighbourhood: 6 }[f.about.class] ?? (ele !== undefined ? 2.6 - Math.min(1.5, ele / 2000) : 7); if (order < 7) names.push({ s, x: x / 1000, z: z / 1000, order: order + (f.about.rank ?? 10) * .04 }); } });
   names.sort((a, b) => a.order - b.order); const spots = []; for (const q of names) if (spots.length < 16 && spots.every(e => e.s !== q.s && Math.hypot(e.x - q.x, e.z - q.z) > 3.2)) spots.push(q);
   // How far down snow lies here, and whether it is a desert.
-  const line = clamp(5300 - Math.max(0, Math.abs(lat) - 18) * 82, 150, 5300), cold = clamp(1400 - (line - down) * tight, -4000, 1700), arid = clamp((dry / Math.max(1, dry + lush) - .35) * 2, 0, 1);
+  const line = lat < -62 ? -700 : clamp(5300 - Math.max(0, Math.abs(lat) - 18) * 82, -500, 5300), cold = clamp(1400 - (line - down) * tight, -4000, 1700), arid = clamp((dry / Math.max(1, dry + lush) - .35) * 2, 0, 1);
   const seed = 1e6 + (Math.round((lat + 90) * 1e3) * 7919 + Math.round((lon + 180) * 1e3)) % 9e8;
   g.call('real', n, cold, arid * 1000, seed);
   const chart = new Float32Array(g.memory.buffer, g.at(23), 300); spots.forEach((q, k) => chart.set([q.x, q.z, 1.5], 170 + k * 3));
-  return { names: spots.map(q => q.s), houses: n, seen, top: Math.round(top), down: Math.round(down), tight, cold, arid };
+  // One starts towards the lower land.
+  field.forEach((q, k) => { const rise = w => { let m = -1e9; for (let d = 300; d < 7000; d += 100) m = Math.max(m, (ground(clamp(q.x + w * q.s * (q.half + d), -24000, 24000), clamp(q.z - w * q.c * (q.half + d), -24000, 24000)) - q.level) / (d + 600)); return m; }, w = rise(1) <= rise(-1) ? 1 : -1; chart.set([q.x / 1000, q.z / 1000, Math.atan2(q.s * w, q.c * w), q.half / 1000, .075, 0, q.level], 114 + k * 7); });
+  return { names: spots.map(q => q.s), houses: n, runways: field.length, seen, top: Math.round(top), down: Math.round(down), tight, cold, arid };
 }
