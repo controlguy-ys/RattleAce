@@ -72,12 +72,12 @@ export function makeHud(canvas) {
   }
   // The next gate of a course, or the seconds until the tunnel falls in.
   function course(r, q, on, fast, opt) {
-    const left = r[968] === 2, t = left ? Math.max(0, r[963]) : r[963] + r[964], y = (opt.touch ? 118 : 104) * S; text(left ? t.toFixed(1) : `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`, W / 2, y, left ? 40 : 30, left && on ? R : WHT, 'center', 700); if (left) return; text(`${r[961]} / ${r[962]}`, W / 2, y + 20 * S, 16, '#7fe8ff', 'center'); if (fast || r[961] >= r[962]) return;
+    const home = r[968] === 3, left = r[968] === 2, t = left ? Math.max(0, r[963]) : r[963] + r[964], y = (opt.touch ? 118 : 104) * S; text(home ? `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}` : left ? t.toFixed(1) : `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`, W / 2, y, left ? 40 : 30, left && on ? R : WHT, 'center', 700); if (left) return; text(home ? '귀환 · 착륙 +2000' : `${r[961]} / ${r[962]}`, W / 2, y + 20 * S, 16, '#7fe8ff', 'center'); if (fast || !home && r[961] >= r[962]) return;
     const p = q.at([r[965], r[966], r[967]]), far = Math.hypot(r[965], r[966], r[967]), C = '#5fe6ff'; if (p.front && p.x > 0 && p.x < W && p.y > 0 && p.y < H) { const s = Math.max(9 * S, Math.min(60 * S, 46 / far / r[73] * W / 2)); c.strokeStyle = C; c.lineWidth = 1.8 * S; c.beginPath(); c.arc(p.x, p.y, s, 0, 7); c.stroke(); text(far > 950 ? (far / 1000).toFixed(1) : String(Math.round(far / 10) * 10), p.x, p.y + s + 17 * S, 15, C, 'center'); } else { const a = Math.atan2(-p.sy, p.sx), R0 = Math.min(W, H) * .30, x = W / 2 + Math.cos(a) * R0, z = H / 2 + Math.sin(a) * R0; c.save(); c.translate(x, z); c.rotate(a); line([[16 * S, 0], [-6 * S, 10 * S], [-1 * S, 0], [-6 * S, -10 * S]], C, 2.4, true); c.restore(); }
   }
   // How much is left of what the player guards.
   function guard(r, opt, compact, on) {
-    const w = 26 * S, x = (compact && opt.touch ? 150 : compact ? 34 : 34) * S, y = (compact && opt.touch ? 26 : 34) * S, low = r[117] <= 1; text('중앙 타워', x, y, 15, low && on ? R : G); for (let k = 0; k < r[118]; k++) { c.fillStyle = k < r[117] ? low ? R : G : 'rgba(141,255,176,.22)'; c.fillRect(x + k * (w + 4 * S), y + 7 * S, w, 6 * S); }
+    const w = 26 * S, x = (compact && opt.touch ? 150 : compact ? 34 : 34) * S, y = (compact && opt.touch ? 26 : 34) * S, low = r[117] <= 1; text(r[26] === 23 ? '방어 목표' : '중앙 타워', x, y, 15, low && on ? R : G); for (let k = 0; k < r[118]; k++) { c.fillStyle = k < r[117] ? low ? R : G : 'rgba(141,255,176,.22)'; c.fillRect(x + k * (w + 4 * S), y + 7 * S, w, 6 * S); }
   }
   function seeker(r, q, on, opt) {
     const s = 44 * S, x = W / 2, y = H / 2; for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) line([[x + a * s * 2.1, y + b * s * 1.3], [x + a * s * 2.1, y + b * s * 2.1], [x + a * s * 1.3, y + b * s * 2.1]], WHT, 1.6);
