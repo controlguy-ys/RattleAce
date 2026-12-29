@@ -19,7 +19,7 @@ const LOOKS = [
 ];
 export const fit = T => Math.min(1, 7.4 / (T.tx + .1), 9.85 / Math.max(-T.nose, T.tail, T.ft, T.pz + .9));
 function skin(type, foe, T) {
-  const P = LOOKS[type], kind = foe ? 1 : 0, F = fit(T); seed = type === 3 ? 11 : type === 10 ? 108 : 11 + type * 97; const c = make(W, H), r = make(W, H), line = kind ? 'rgba(12,18,24,.55)' : 'rgba(20,24,28,.50)', mix = (a, b, t) => a + (b - a) * t;
+  const P = LOOKS[type], kind = foe ? 1 : 0, F = fit(T); seed = type === 3 ? 11 : type === 10 ? 108 : 11 + type * 97; const c = make(W, H), r = make(W, H), mix = (a, b, t) => a + (b - a) * t;
   r.fillStyle = 'rgb(120,120,120)'; r.fillRect(0, 0, W, H);
   // Each view is drawn in metres; `at` moves into it.
   const views = { top: [0, 384, 768], low: [768, 384, 768], right: [1536, 1.2 * PX * F, 256], left: [1792, 1.2 * PX * F, 256] };
@@ -44,16 +44,25 @@ function skin(type, foe, T) {
   if (P.fin) for (const v of ['right', 'left']) at(v, g => { g.fillStyle = P.fin; g.fillRect(T.vy + .55, T.vl - .8, 6, T.wt - T.vl + 2); }, false);
   // Radome, and darker edges of the wings.
   for (const v in views) at(v, (g, color) => { g.fillStyle = color ? P.nose : 'rgb(150,150,150)'; g.fillRect(-3, -14, 7, 14 + T.nose + 1.80); });
-  // Panels: strips along the body cut into plates, some a shade off.
-  const panels = (g, color, x0, x1, z0, z1, nx, nz) => {
-    const xs = [...Array(nx + 1)].map((_, i) => x0 + (x1 - x0) * (i + (i && i < nx ? between(-.18, .18) : 0)) / nx);
-    for (let i = 0; i < nx; i++) { const zs = [z0]; while (zs.at(-1) < z1 - .5) zs.push(zs.at(-1) + between(.45, 1.7) * (z1 - z0) / nz * 1.0); zs.push(z1);
-      for (let k = 0; k + 1 < zs.length; k++) { const a = between(-.05, .05); g.fillStyle = color ? (a > 0 ? `rgba(255,255,255,${a})` : `rgba(0,0,0,${-a * 1.4})`) : `rgba(${a > 0 ? 255 : 0},${a > 0 ? 255 : 0},${a > 0 ? 255 : 0},${Math.abs(a) * 2.2})`; g.fillRect(xs[i], zs[k], xs[i + 1] - xs[i], zs[k + 1] - zs[k]);
-        if (color) { g.strokeStyle = line; g.lineWidth = .017; g.strokeRect(xs[i], zs[k], xs[i + 1] - xs[i], zs[k + 1] - zs[k]); g.fillStyle = 'rgba(20,24,28,.22)'; for (let z = zs[k] + .05; z < zs[k + 1]; z += .085) { g.fillRect(xs[i] + .035, z, .014, .014); } } } }
+  // Panels. A piece of skin is cut in two again and again, seldom in the middle, until the pieces are small enough. `m` lays
+  // them along the frames of the wing or the body, so that joints follow its edges. Left and right are alike, as they are built.
+  const cut = (g, color, m, u0, u1, v0, v1, least, deep = 9) => {
+    const len = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]), um = (u0 + u1) / 2, vm = (v0 + v1) / 2, lu = len(m(u0, vm), m(u1, vm)), lv = len(m(um, v0), m(um, v1)), big = Math.max(lu, lv), [stay, turn, part] = [between(0, 1), between(.65, 1.5), between(.26, .74)];
+    if (deep && big > least && (big > least * 3 || stay > .20)) { if (lu * turn > lv) { const u = mix(u0, u1, part); cut(g, color, m, u0, u, v0, v1, least, deep - 1); cut(g, color, m, u, u1, v0, v1, least, deep - 1); } else { const v = mix(v0, v1, part); cut(g, color, m, u0, u1, v0, v, least, deep - 1); cut(g, color, m, u0, u1, v, v1, least, deep - 1); } return; }
+    const p = [m(u0, v0), m(u1, v0), m(u1, v1), m(u0, v1)], [tone, ink, rivets, door, x, y, w, h] = [between(-.055, .055), between(.20, .58), between(0, 1), between(0, 1), between(.35, .65), between(.35, .65), between(.22, .5), between(.22, .5)];
+    const path = () => { g.beginPath(); p.forEach(([x, z], i) => { if (P.how === 'edges' && i % 2) { const [px, pz] = p[i - 1], n = Math.max(1, Math.round(len(p[i], p[i - 1]) / .34)); for (let k = 1; k <= n; k++) { g.lineTo(px + (x - px) * (k - .5) / n, pz + (z - pz) * (k - .5) / n - .09); g.lineTo(px + (x - px) * k / n, pz + (z - pz) * k / n); } } else i ? g.lineTo(x, z) : g.moveTo(x, z); }); g.closePath(); };
+    path(); g.fillStyle = color ? (tone > 0 ? `rgba(255,255,255,${tone})` : `rgba(0,0,0,${-tone * 1.4})`) : `rgba(${tone > 0 ? '255,255,255' : '0,0,0'},${Math.abs(tone) * 2.2})`; g.fill(); if (!color) return;
+    const dark = q => kind ? `rgba(12,18,24,${q})` : `rgba(20,24,28,${q})`, o = m(mix(u0, u1, x), mix(v0, v1, y)); g.strokeStyle = dark(ink); g.lineWidth = mix(.011, .019, ink); path(); g.stroke();
+    if (rivets < .34) { g.fillStyle = dark(.24); for (let i = 0; i < 4; i++) { const [q, r] = [p[i], p[(i + 1) % 4]], l = len(q, r); for (let s = .07; s < l; s += .095) g.fillRect(mix(q[0], r[0], s / l) + (o[0] - q[0]) * .05, mix(q[1], r[1], s / l) + (o[1] - q[1]) * .05, .014, .014); } }
+    const s = Math.min(lu, lv); if (door < .20 && s > .34) { // A hatch with round corners, or the cap of a tank.
+      const dw = Math.min(lu * w, .62), dh = Math.min(lv * h, .85); g.strokeStyle = dark(.62); g.lineWidth = .016; g.fillStyle = door < .10 ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.07)'; g.beginPath(); g.roundRect(o[0] - dw / 2, o[1] - dh / 2, dw, dh, Math.min(dw, dh) * .28); g.fill(); g.stroke();
+    } else if (door > .84 && s > .22) { g.strokeStyle = dark(.55); g.lineWidth = .014; g.beginPath(); g.arc(o[0], o[1], mix(.035, .085, w * 2 - .44), 0, 7); g.stroke(); }
   };
-  const [n0, end] = [T.nose + 1.85, Math.max(T.tail, T.pz) + .1], X = T.rx + .1;
-  for (const v of ['top', 'low']) at(v, (g, color) => { seed = 40 + (v === 'top') + type * 9; panels(g, color, -1.1, 1.1, n0, end, 6, 14); for (const s of [-1, 1]) { panels(g, color, s * 1.1, s * X, -4, T.pz + .6, 2, 11); panels(g, color, s * X, s * (T.tx + .05), T.rl + .2, Math.max(T.rt, T.tt) + .1, 7, 6); panels(g, color, s * T.ex, s * (T.fx + .25), Math.max(T.rt + .5, T.el - .15), T.ft + .1, 3, 4); } });
-  for (const v of ['right', 'left']) at(v, (g, color) => { seed = 77 + type * 5; panels(g, color, -1.15, 1.0, n0, end, 4, 13); panels(g, color, 1.0, finTop + .4, T.vl, T.wt + .4, 4, 4); });
+  const [n0, end] = [T.nose + 1.85, Math.max(T.tail, T.pz) + .1], X = T.rx + .1, flat = s => (x, z) => [x * s, z], lie = (s, a, b) => (t, q) => [mix(a[0], b[0], t) * s, mix(mix(a[1], b[1], t), mix(a[2], b[2], t), q)], W0 = [T.rx, T.rl, T.rt], W1 = [T.tx + .05, T.tl, T.tt];
+  for (const v of ['top', 'low']) at(v, (g, color) => { for (const s of [-1, 1]) { seed = 40 + (v === 'top') + type * 9; cut(g, color, flat(s), 0, 1.1, n0, end, .95); cut(g, color, flat(s), 1.1, X, -4, T.pz + .6, .80);
+    // The wing: what moves in front, the box behind it, and the flaps.
+    cut(g, color, lie(s, W0, W1), 0, 1, 0, .15, 2.4, 2); cut(g, color, lie(s, W0, W1), 0, 1, .15, .74, .92); cut(g, color, lie(s, W0, W1), 0, 1, .74, 1, 1.7, 3); cut(g, color, lie(s, [T.ex, T.el, T.et], [T.fx, T.fl, T.ft]), 0, 1, 0, 1, 1.0, 5); } });
+  for (const v of ['right', 'left']) at(v, (g, color) => { seed = 77 + type * 5; cut(g, color, flat(1), -1.15, 1.0, n0, end, .85); cut(g, color, lie(1, [Math.min(1.0, T.vy + .3), T.vl, T.vt], [finTop, T.wl, T.wt]), 0, 1, 0, .70, .80); cut(g, color, lie(1, [Math.min(1.0, T.vy + .3), T.vl, T.vt], [finTop, T.wl, T.wt]), 0, 1, .70, 1, 1.5, 2); });
   // Grime that the air has drawn out behind joints, and soot of the gun.
   for (const v in views) at(v, (g, color) => { for (let i = 0; i < 520; i++) { const x = between(-7, 7), z = between(-8, 8.5), l = between(.2, 1.3), a = between(.015, .07), q = g.createLinearGradient(0, z, 0, z + l); const t = color ? '16,15,14' : '255,255,255'; q.addColorStop(0, `rgba(${t},${a * (color ? 1 : 1.8)})`); q.addColorStop(1, `rgba(${t},0)`); g.fillStyle = q; g.fillRect(x, z, between(.02, .10), l); } });
   if (T.seen > .8) at('right', g => { const q = g.createLinearGradient(0, -3.6, 0, -1.0); q.addColorStop(0, 'rgba(10,9,8,.55)'); q.addColorStop(1, 'rgba(10,9,8,0)'); g.fillStyle = q; g.fillRect(.30, -3.6, .35, 2.6); }, false);
