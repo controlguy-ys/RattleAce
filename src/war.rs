@@ -189,6 +189,8 @@ pub mod event {
     pub const GATE: f32 = 11.0;
     pub const PAST: f32 = 12.0;
     pub const THUNDER: f32 = 13.0;
+    /// Home and standing on the runway.
+    pub const HOME: f32 = 14.0;
 }
 
 #[repr(C)]
@@ -229,6 +231,8 @@ pub struct War {
     pub nextscar: usize,
     /// How many of them came through to the tower.
     pub through: u32,
+    /// What cruise missiles go for in a real place, or nothing.
+    pub prey: V3,
     /// What the wingmen are told: 0 as they like, 1 the target of the player, 2 to cover him, 3 each another enemy.
     pub order: u32,
     /// Whether they may use their long missiles, and what the player aims at.
@@ -931,6 +935,29 @@ impl War {
 
     /// Moves something that is not an aircraft of its own will.
     fn travel(&mut self, s: &mut Site, dt: f32, land: &Land) {
+        if s.kind == props::CRUISE && self.prey.y > 0.0 {
+            // Straight there, over the hills and most roofs, and down at the end.
+            let r = self.prey - s.p;
+            let far = (r.x * r.x + r.z * r.z).sqrt();
+            let way = v3(r.x, 0.0, r.z) * (1.0 / max(far, 1.0));
+            let ahead = |d: f32| max(height(land, s.p.x + way.x * d, s.p.z + way.z * d), 0.0);
+            let y = if far > 1500.0 { max(max(ahead(0.0), ahead(500.0)), max(ahead(1100.0), ahead(1800.0))) + 150.0 } else { self.prey.y };
+            let to = s.p + way * min(far, 700.0);
+            let d = v3(to.x - s.p.x, y - s.p.y, to.z - s.p.z).norm();
+            let speed = s.v.len();
+            s.v = mix3(s.v.norm(), d, min(dt * 1.9, 1.0)).norm() * speed;
+            s.p = s.p + s.v * dt;
+            s.yaw = atan2(s.v.x, -s.v.z);
+            if far < 26.0 {
+                s.on = false;
+                self.through += 1;
+                let p = s.p;
+                self.boom(p, ZERO, 3.2, false);
+                self.strike(p, 3.4);
+                self.tell(event::TOWER, p, 3.0);
+            }
+            return;
+        }
         if s.kind == props::CRUISE {
             // Low over the bay, up the river between the bridges' gates, and then to the tower.
             let to = if s.p.x < town::TOWER.x - 520.0 {

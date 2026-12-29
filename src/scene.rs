@@ -1502,7 +1502,7 @@ fn report(w: &mut World) {
     r[116] = g.saving;
     // How much the tower still stands, when it has to be guarded.
     let most = if g.hard == 0 { 3.0 } else { 2.0 };
-    r[117] = if g.mission == 4 { max(most - g.war.through as f32, 0.0) } else { -1.0 };
+    r[117] = if g.mission == 4 || g.mission == 23 { max(most - g.war.through as f32, 0.0) } else { -1.0 };
     r[118] = most;
     r[960] = g.hidden as i32 as f32;
     // The course, or the time that is left.
@@ -1517,6 +1517,15 @@ fn report(w: &mut World) {
         (r[969], r[970], r[971]) = (q.x, q.y, q.z);
     }
     r[968] = if g.ngates > 0 { 1.0 } else if g.fuse > 0.0 { 2.0 } else { 0.0 };
+    if game::sortie(g.mission) && g.fuse > 0.0 {
+        // The way home: to the nearer end of the runway.
+        let q = &land.chart.places[HOME];
+        let end = v3(sin(q.turn), 0.0, -cos(q.turn)) * (q.long * 1000.0 - 250.0);
+        let mid = v3(q.x * 1000.0, q.high, q.z * 1000.0);
+        let to = if (mid + end - g.me.p).len() < (mid - end - g.me.p).len() { mid + end } else { mid - end };
+        let to = (to - g.anchor) - g.off;
+        (r[965], r[966], r[967], r[968]) = (to.x, to.y, to.z, 3.0);
+    }
     for (k, q) in land.chart.famous.iter().enumerate() {
         (r[976 + k * 2], r[977 + k * 2]) = (q.0, q.1);
     }

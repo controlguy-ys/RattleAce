@@ -16,7 +16,7 @@
 
 ## 실행
 
-빌드한 파일이 `web/v12`에 들어 있어 Node.js만 있으면 된다.
+빌드한 파일이 `web/v13`에 들어 있어 Node.js만 있으면 된다.
 
 ```
 node tools/serve.mjs
@@ -66,6 +66,18 @@ http://localhost:8795 를 연다.
 650m가 넘는 활주로는 실제 위치, 방향, 길이로 최대 여덟 개까지 놓인다. 자유 비행은 가운데에서 가깝고 긴 활주로에서 이륙하며 시작하고, 활주로가 없으면 공중에서 시작한다. 어느 활주로에나 내릴 수 있다. 공항 주변 땅은 평평하게 고른다. 밤에는 활주로에 불이 켜진다.
 
 새벽 초계, 맨티스, 자유 비행, 야간 비행을 할 수 있고, 탐험할 장소는 그 지역의 봉우리와 도시다.
+
+임무는 그곳의 지형을 보고 최대 네 가지가 만들어진다.
+
+| 임무 | 나오는 곳 | 할 일 |
+|---|---|---|
+| 함대 공격 | 바다 | 군함 격침 |
+| 레이더 파괴 | 산 | 능선의 레이더와 방공차량 파괴 |
+| 도시 방공 | 고층 빌딩이 있는 도시 | 가장 높은 빌딩으로 가는 순항 미사일 요격 |
+| 기지 방어 | 활주로 | 비행장 주변의 헬기 격추 |
+| 보급소 타격 | 평지 | 저장고, 격납고, 방공차량 파괴 |
+
+목표를 끝내면 증원 전투기가 오고, 그다음은 귀환이다. 3분 안에 활주로에 내리면 2000점을 더 받는다. 내리지 않아도, 돌아오다 추락해도 임무는 완료다. 이긴 임무를 다시 고르면 표적의 위치가 바뀐다.
 
 지형과 건물은 게임이 실행 중에 공개 서버에서 받으므로 인터넷이 필요하고, 고른 위치의 타일 번호가 그 서버에 전달된다.
 
@@ -176,7 +188,7 @@ bash build.sh                                # 나머지
 
 `--unproved` 빌드이므로 Rattle의 안전성 증명은 적용되지 않는다.
 
-웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v12` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
+웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v13` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
 
 ## 시험
 
@@ -191,11 +203,13 @@ bash build.sh                                # 나머지
 | `node tools/course.mjs [-v]` | 코스 완주, 항모 이착함, 터널 임무를 자동 비행으로 확인 |
 | `node tools/planes.mjs [기체..]` | 기종별 최고 속도, 선회, 롤을 날려서 재고 표와 비교 |
 | `node tools/stall.mjs [기체..]` | 기종마다 수평과 수직으로 실속시켜 기수가 떨어지고 스스로 회복하는지 확인 |
+| `node tools/world.mjs 9345 이름=위도,경도 ..` | 실제 장소를 `out/worlds`에 받아 두기. 그 뒤로 `WORLD=이름`을 붙이면 다른 시험도 그곳에서 돈다 |
+| `bash tools/abroad.sh [횟수] [난이도..]` | 받아 둔 장소마다 만들어진 임무를 자동 조종으로 돌려 승률 보기 |
 | `node tools/atlas.mjs 번호..` | 그 섬들에서 배는 물에, 차량과 마을은 땅에 있고 출발점이 산에 걸리지 않는지 확인 |
 | `node tools/isle.mjs 번호..` | 섬 지도를 그림으로 저장 (`out/isles`) |
 | `node tools/orders.mjs` | 편대 명령마다 편대기의 위치와 전과를 비교 |
 | `node tools/ground.mjs` | 활주로에서 속도별 러더 조향과 기울기 확인 |
-| `bash tools/check.sh [win half keys arms mouse pad padmap rudder touch thumbs city world hangar isle weather stall earth]` | 실제 페이지에서 승리, 중간 지점 재개, 키보드의 모든 키, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`), 기체 고르기(`hangar`), 섬 번호(`isle`), 날씨(`weather`), 실속(`stall`), 실제 장소(`earth`, 인터넷 필요) 확인 |
+| `bash tools/check.sh [win half keys arms mouse pad padmap rudder touch thumbs city world hangar isle weather stall earth sortie]` | 실제 페이지에서 승리, 중간 지점 재개, 키보드의 모든 키, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`), 기체 고르기(`hangar`), 섬 번호(`isle`), 날씨(`weather`), 실속(`stall`), 실제 장소(`earth`)와 그 임무(`sortie`, 둘 다 인터넷 필요) 확인 |
 | `node tools/view.mjs 포트 JSON`, `node tools/fight.mjs 포트 W H 출력` | 장면 촬영, 미사일 격추 촬영 |
 | `node tools/cost.mjs 포트 W H 배율 임무:시점` | 패스별 GPU 시간(다른 것과 함께 돌리지 말 것) |
 | `node tools/ear.mjs 포트` | 소리 크기와 깨짐 |
@@ -203,4 +217,4 @@ bash build.sh                                # 나머지
 
 ## 다른 저작물
 
-`web/v12/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.
+`web/v13/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.

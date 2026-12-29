@@ -1,11 +1,11 @@
 // bot.mjs MISSION HARD [SECONDS] [-v] : a pilot of modest skill flies a mission to its end. VARY=n starts it a little differently, HELP=0 without flight help, SEED=n on another island
-import { core } from './core.mjs'; const [mission, hard, most = 900] = process.argv.slice(2).map(Number), loud = process.argv.includes('-v'), g = await core(), r = g.report, I = g.input;
-g.input.fill(0); I[12] = +(process.env.HELP ?? 1); g.call('start', mission, hard); const v = k => [r[k], r[k + 1], r[k + 2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; const raw = new Uint32Array(g.memory.buffer, g.at(5), 2048 * 2048), H = (x, z) => { const i = Math.max(0, Math.min(2047, Math.round(x / 24 + 1024))), j = Math.max(0, Math.min(2047, Math.round(z / 24 + 1024))), k = raw[j * 2048 + i]; return ((k & 255) << 8 | k >> 8 & 255) / 65535 * 3700 - 300; };
+import { makeSorties } from '../web/v13/sortie.js'; import { core } from './core.mjs'; const [mission, hard, most = 900] = process.argv.slice(2).map(Number), loud = process.argv.includes('-v'), g = await core(), r = g.report, I = g.input;
+g.input.fill(0); I[12] = +(process.env.HELP ?? 1); if (mission > 20) { const m = makeSorties(g, g.names); if (!m.lay(mission, hard, +(process.env.VARY ?? 0))) { console.log('no such mission here'); process.exit(); } } g.call('start', mission, hard); const v = k => [r[k], r[k + 1], r[k + 2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; const raw = new Uint32Array(g.memory.buffer, g.at(5), 2048 * 2048), H = (x, z) => { const i = Math.max(0, Math.min(2047, Math.round(x / 24 + 1024))), j = Math.max(0, Math.min(2047, Math.round(z / 24 + 1024))), k = raw[j * 2048 + i]; return ((k & 255) << 8 | k >> 8 & 255) / 65535 * 3700 - 300; };
 let stalled = 0, slow = 1e9, crash = 0, saved = 0, said = 0, fire = 0, kills = 0, gk = 0, hits = 0, low = 1e9, maxg = 0, stuck = 0, t = 0, warned = 0, ev = {}; let run = {}; let nev = 0;
 for (; t < (most || 900); t += 1 / 60) {
   g.call('step', 16667); if (Math.round(t * 60) % 3 === 0) g.call('stage', 64, 36, 64, 36, 32); const X = v(76), Y = v(79), Z = v(82), off = v(88); let to = null, tg = null; for (let i = 0; i < r[119]; i++) { const k = 120 + i * 10; if (r[k + 8] & 1) { to = [r[k] + off[0], r[k + 1] + off[1], r[k + 2] + off[2]]; tg = { d: r[k + 3], kind: r[k + 4], goal: r[k + 8] & 4 }; } }
   // Goals first when there are some.
-  if (mission === 2 && (!tg || !tg.goal) && Math.round(t * 60) % 30 === 0) g.call('command', 1, 0, 0, 0);
+  if ((mission === 2 || mission > 20) && (!tg || !tg.goal) && Math.round(t * 60) % 30 === 0) g.call('command', 1, 0, 0, 0);
   let want = to ?? [-Z[0], 0, -Z[2]], n = Math.hypot(...want); want = want.map(q => q / n); if (tg && tg.kind >= 10 && tg.d > 2500) { want[1] = Math.max(want[1], (700 - r[2]) / 2500); }
   if (tg && tg.kind >= 10 && tg.d < 900) want = [-Z[0], .5, -Z[2]];
   // In the city it comes in along the street on which the target is: out to its end, down, and in between the houses.
@@ -19,6 +19,8 @@ for (; t < (most || 900); t += 1 / 60) {
   if (r[24] < 2500) { warned++; if (r[24] < 1300) I[6] = 1; const s = Math.sin(t * .8) > 0 ? 1 : -1; want = [X[0] * s, .1, X[2] * s]; } else I[6] = 0;
   const bx = dot(want, X), by = dot(want, Y), bz = -dot(want, Z), bank = Math.atan2(bx, Math.max(by, bz > .995 ? .15 : -9)), ang = Math.acos(Math.max(-1, Math.min(1, bz)));
   I[1] = ang > .03 ? Math.max(-1, Math.min(1, bank * 1.1)) : Math.max(-1, Math.min(1, -Math.atan2(-X[1], Y[1]) * .8)); I[0] = Math.abs(bank) < .9 ? Math.min(1, ang * 3.4) : .08; I[3] = mission === 4 ? (r[0] < 225 ? 1 : r[0] > 265 ? -1 : 0) : r[0] < 300 ? 1 : r[0] > 380 ? -1 : 0;
+  if (mission > 20 && r[27] === 0) { I[3] = 1; I[1] = 0; I[0] = r[0] > 76 ? .5 : 0; if (r[2] > 40) { I[0] = Z[1] > -.25 ? .3 : 0; if (r[53] > .5 && !globalThis.up) { globalThis.up = 1; g.call('command', 3, 0, 0, 0); } } }
+  if (mission > 20 && r[27] > 0 && r[2] < 900 && r[0] < 150) { I[3] = 1; I[0] = Z[1] > -.16 ? .3 : -.1; I[1] = Math.max(-1, Math.min(1, -Math.atan2(-X[1], Y[1]) * .8)); }
   fire -= 1 / 60; I[4] = 0; if (r[21] > 0 && fire < 0 && tg && tg.d < (tg.kind >= 10 ? 3300 : 2400)) { I[4] = 1; fire = 1.6; } I[5] = r[114] > 0 && ang < .03 ? 1 : 0;
   if (t < 2 && process.env.VARY) { I[1] = Math.sin(+process.env.VARY * 2.4) * .8; I[0] = .15 * (+process.env.VARY % 3); I[5] = 0; }
   low = Math.min(low, r[2]); if (r[2] < 3 && r[31] === 0) crash = 1; if (r[116] > 0) saved += 1 / 60; if (r[975] > .15) stalled += 1 / 60; slow = Math.min(slow, r[0] - r[1008]); maxg = Math.max(maxg, r[4]); for (; nev < r[49]; nev++) { const k = r[740 + (nev & 31) * 5]; ev[k] = (ev[k] ?? 0) + 1; }
