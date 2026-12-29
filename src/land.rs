@@ -220,6 +220,10 @@ impl Land {
         let (a, b) = (v3(TUBE_A.0, TUBE_A.1, TUBE_A.2), v3(TUBE_B.0, TUBE_B.1, TUBE_B.2));
         self.tube = M34 { t: a, ..M34::facing(b - a, UP) };
         self.long = (b - a).len();
+        if self.chart.real != 0 {
+            // Nowhere.
+            (self.tube.t.y, self.long) = (-90_000.0, 0.0);
+        }
         let h = |i: usize, j: usize| {
             let q = px[j.min(N - 1) * N + i.min(N - 1)];
             (q & 255) << 8 | q >> 8 & 255

@@ -134,8 +134,9 @@ pub fn light(w: &mut World) {
         (l.sky_up, l.sky_side, l.sky_low) = (gray(l.sky_up), gray(l.sky_side), gray(l.sky_low));
     }
     // A city at night lights whatever flies over it.
-    let far = (l.cam.t - town::ORIGIN).len();
-    let k = l.night * smooth(8000.0, 3800.0, far) * if l.sun.y < 0.0 { 2.2 } else { 1.0 };
+    let real = w.land.chart.real;
+    let far = (l.cam.t - if real != 0 { ZERO } else { town::ORIGIN }).len();
+    let k = l.night * if real != 0 { 0.6 * min(real as f32 / 9000.0, 1.0) } else { 1.0 } * smooth(8000.0, 3800.0, far) * if l.sun.y < 0.0 { 2.2 } else { 1.0 };
     if k > 0.0 {
         l.sky_up = l.sky_up + v3(0.045, 0.030, 0.070) * k;
         l.sky_low = l.sky_low + v3(0.120, 0.070, 0.115) * k;
@@ -759,11 +760,11 @@ pub fn place(w: &mut World) {
     }
     for k in 0..town::PARTS {
         // The earth is round, and each part of the city sinks as much as the ground under it.
-        let mid = town::ORIGIN + v3((k % 4) as f32 * 2176.0 - 3200.0, 0.0, (k / 4) as f32 * 3712.0 - 1824.0);
+        let mid = w.town.mids[k];
         let d = mid - eye;
         let at = town::ORIGIN - UP * ((d.x * d.x + d.z * d.z) * land::ROUND);
         let (a, b) = still(at, 0.0);
-        s.put(town::MESH + k, &a, &b, flag::GROUND | flag::TOWN, 0, 0.0);
+        s.put(town::MESH + k, &a, &b, if w.town.real { flag::GROUND } else { flag::GROUND | flag::TOWN }, 0, 0.0);
     }
     // Everything that stands or moves outside the city.
     for k in 0..w.town.out.n {
@@ -796,16 +797,19 @@ pub fn place(w: &mut World) {
         }
     };
     let last = time - s.live.dt;
-    for k in 0..5 {
+    let island = !w.town.real;
+    for k in 0..if island { 5 } else { 0 } {
         moves(&mut s, spots::CARGO, 24_000.0, spots::freighter(k, time), spots::freighter(k, last));
     }
     for k in 0..3 {
         moves(&mut s, spots::LINER, 30_000.0, spots::liner(k, time), spots::liner(k, last));
     }
-    moves(&mut s, spots::BLIMP, 20_000.0, spots::blimp(time), spots::blimp(last));
+    if island {
+        moves(&mut s, spots::BLIMP, 20_000.0, spots::blimp(time), spots::blimp(last));
+    }
     // Aircraft that wait on the carrier's deck.
     let m = spots::carrier();
-    if (m.t - eye).len() < 7000.0 {
+    if island && (m.t - eye).len() < 7000.0 {
         for (x, z, a) in [(-27.0f32, 62.0f32, 0.9f32), (-28.0, 40.0, 0.9), (-28.0, 18.0, 0.9), (26.0, 66.0, -0.9), (25.0, -24.0, -0.9), (24.0, -46.0, -0.9)] {
             let q = m.then(&M34::yaw(a, v3(x, spots::DECK.0 + 2.35, z)));
             let rest = Pose { slat: 0.0, flap: [0.3; 2], ail: [0.0; 2], tail: [0.12; 2], rud: [0.0; 2], brake: 0.0, nozzle: 0.5, gear: 1.0, burn: 0.0, sweep: 1.0 };
@@ -823,12 +827,19 @@ pub fn place(w: &mut World) {
     for (k, q) in g.war.scars.iter().enumerate() {
         s.live.scars[k] = [q.0.x, q.0.y, q.0.z, q.1];
     }
-    traffic(&mut s, eye, time, land);
+    if island {
+        traffic(&mut s, eye, time, land);
+    }
     scatter(&mut s, eye, land);
     let c = &PLACES[PORT];
     let (a, b) = still(v3(c.x * 1000.0, c.high, c.z * 1000.0), c.turn);
-    s.put(props::PORT_M, &a, &b, flag::GROUND, 0, 0.0);
-    for (k, n) in [(HOME, 5), (BASE, 0)] {
+    if island {
+        s.put(props::PORT_M, &a, &b, flag::GROUND, 0, 0.0);
+    }
+    for (k, n) in if island { [(HOME, 5), (BASE, 0)] } else { [(HOME, 0); 2] } {
+        if !island {
+            break;
+        }
         let q = &PLACES[k];
         let (sn, cs) = (sin(q.turn), cos(q.turn));
         let at = |a: f32, b: f32| {
@@ -1009,7 +1020,7 @@ fn scatter(s: &mut Stage, eye: V3, land: &land::Land) {
             }
             let y = height(land, x, z);
             let (a, b) = (height(land, x + 9.0, z) - y, height(land, x, z + 9.0) - y);
-            if y < 5.0 || y > 1500.0 - 0.4 * c.cold || a * a + b * b > 40.0 || town::shore(x, z) < 60.0 {
+            if y < 5.0 || y > 1500.0 - 0.4 * c.cold || a * a + b * b > 40.0 || c.real == 0 && town::shore(x, z) < 60.0 || c.real != 0 && land::wetness(land, x, z) > 0.07 {
                 continue;
             }
             let free = |q: &Place, wide: f32| {
@@ -1017,7 +1028,7 @@ fn scatter(s: &mut Stage, eye: V3, land: &land::Land) {
                 let (dx, dz) = (x - q.x * 1000.0, z - q.z * 1000.0);
                 abs(dx * sn - dz * cs) > q.long * 1000.0 * wide || abs(dx * cs + dz * sn) > q.wide * 1000.0 * wide
             };
-            if !free(&PLACES[HOME], 1.0) || !free(&PLACES[CITY], 1.0) || !free(&PLACES[BASE], 1.0) || !free(&PLACES[PORT], 1.0) || c.places[5..].iter().any(|q| !free(q, 1.05)) {
+            if c.real == 0 && (!free(&PLACES[HOME], 1.0) || !free(&PLACES[CITY], 1.0) || !free(&PLACES[BASE], 1.0) || !free(&PLACES[PORT], 1.0) || c.places[5..].iter().any(|q| !free(q, 1.05))) {
                 continue;
             }
             let p = v3(x, y, z);
@@ -1117,7 +1128,7 @@ fn smoke(w: &mut World) {
         }
     }
     // Red lights on the highest roofs, one after the other.
-    if l.night > 0.1 && (town::ORIGIN - g.me.p).len() < 14000.0 {
+    if l.night > 0.1 && (if w.town.real { ZERO } else { town::ORIGIN } - g.me.p).len() < 14000.0 {
         for (k, q) in w.town.tips[..w.town.ntips].iter().enumerate() {
             let a = rel(*q);
             let on = smooth(0.55, 0.75, sin(l.time * 2.6 + k as f32 * 1.7));
@@ -1148,7 +1159,7 @@ fn smoke(w: &mut World) {
     }
     // Lamps of the flying cars, as far as one can tell them apart.
     let eye = l.cam.t;
-    if l.night > 0.1 && eye.y < 2600.0 {
+    if l.night > 0.1 && eye.y < 2600.0 && !w.town.real {
         let time = l.time;
         flyers(eye, time, if l.mode & 2 != 0 { 1300.0 } else { 2300.0 }, |p, yaw, h| {
             let a = rel(p);

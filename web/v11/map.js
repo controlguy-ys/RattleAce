@@ -1,7 +1,6 @@
 // The map of the island: where the player is, which places have been found, and a way to go there at once.
-import { PLACES } from './text.js';
 const $ = i => document.getElementById(i), REACH = 28; // Kilometres from the middle to the edge.
-export function makeMap({ memory, at, chart, report, found, go, closed }) {
+export function makeMap({ memory, at, chart, report, names, found, go, closed }) {
   const box = $('map'), c = box.querySelector('canvas'), g = c.getContext('2d'), N = c.width; let land = null, chosen = -1;
   const px = km => (km / REACH + 1) * N / 2;
   // Drawn once, from the same heights as the land, with light from the north-west.
@@ -15,14 +14,14 @@ export function makeMap({ memory, at, chart, report, found, go, closed }) {
   function draw() {
     const seen = found(), u = N / (c.clientWidth || N), font = (w, s) => { g.font = `${w} ${s * u}px "IBM Plex Sans KR", sans-serif`; }; g.drawImage(land, 0, 0); g.textAlign = 'center'; g.lineJoin = 'round';
     for (let i = 0; i < report[119]; i++) { const k = 120 + i * 10; if (report[k + 5] <= 0) continue; const x = px((report[k] + report[88] + report[94]) / 1000), y = px((report[k + 2] + report[90] + report[96]) / 1000), s = 2.6 * u; g.fillStyle = '#ff3a2a'; g.fillRect(x - s, y - s, s * 2, s * 2); }
-    for (let k = 0; k < PLACES.length; k++) {
+    for (let k = 0; k < names().length; k++) {
       const [x, y] = spot(k), on = seen.has(k); g.beginPath(); g.arc(x, y, (k === chosen ? 10 : 7) * u, 0, 7); g.fillStyle = on ? '#ff6a2b' : 'rgba(10,17,24,.78)'; g.fill(); g.lineWidth = 1.5 * u; g.strokeStyle = on ? '#fff' : 'rgba(243,241,234,.75)'; g.stroke();
-      if (!on) { g.fillStyle = '#f3f1ea'; font(700, 10); g.fillText('?', x, y + 3.6 * u); continue; } font(600, 12.5); const w = g.measureText(PLACES[k]).width / 2, tx = Math.max(w + 6, Math.min(N - w - 6, x)), ty = y < 26 * u ? y + 22 * u : y - 12 * u; g.lineWidth = 3 * u; g.strokeStyle = 'rgba(6,11,16,.85)'; g.strokeText(PLACES[k], tx, ty); g.fillStyle = '#fff'; g.fillText(PLACES[k], tx, ty);
+      if (!on) { g.fillStyle = '#f3f1ea'; font(700, 10); g.fillText('?', x, y + 3.6 * u); continue; } font(600, 12.5); const w = g.measureText(names()[k]).width / 2, tx = Math.max(w + 6, Math.min(N - w - 6, x)), ty = y < 26 * u ? y + 22 * u : y - 12 * u; g.lineWidth = 3 * u; g.strokeStyle = 'rgba(6,11,16,.85)'; g.strokeText(names()[k], tx, ty); g.fillStyle = '#fff'; g.fillText(names()[k], tx, ty);
     }
     const x = px(report[94] / 1000), y = px(report[96] / 1000), s = .75 * u; g.save(); g.translate(Math.max(12, Math.min(N - 12, x)), Math.max(12, Math.min(N - 12, y))); g.rotate(report[6] / 57.29578); g.scale(s, s); g.beginPath(); g.moveTo(0, -17); g.lineTo(11, 13); g.lineTo(0, 6); g.lineTo(-11, 13); g.closePath(); g.fillStyle = '#8dffb0'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#06110a'; g.stroke(); g.restore();
-    $('map-name').textContent = chosen < 0 ? `찾은 장소 ${seen.size} / ${PLACES.length}` : seen.has(chosen) ? PLACES[chosen] : '아직 찾지 못한 곳'; $('map-go').hidden = chosen < 0 || !seen.has(chosen) || !go.can();
+    $('map-name').textContent = chosen < 0 ? `찾은 장소 ${seen.size} / ${names().length}` : seen.has(chosen) ? names()[chosen] : '아직 찾지 못한 곳'; $('map-go').hidden = chosen < 0 || !seen.has(chosen) || !go.can();
   }
-  c.addEventListener('click', e => { const r = c.getBoundingClientRect(), x = (e.clientX - r.x) / r.width * N, y = (e.clientY - r.y) / r.height * N; let best = 26 * N / r.width; chosen = -1; for (let k = 0; k < PLACES.length; k++) { const [a, b] = spot(k), d = Math.hypot(a - x, b - y); if (d < best) { best = d; chosen = k; } } draw(); });
+  c.addEventListener('click', e => { const r = c.getBoundingClientRect(), x = (e.clientX - r.x) / r.width * N, y = (e.clientY - r.y) / r.height * N; let best = 26 * N / r.width; chosen = -1; for (let k = 0; k < names().length; k++) { const [a, b] = spot(k), d = Math.hypot(a - x, b - y); if (d < best) { best = d; chosen = k; } } draw(); });
   $('map-go').onclick = () => { const k = chosen; box.close(); go(k); }; box.querySelector('[data-close]').onclick = () => box.close(); box.addEventListener('close', closed);
   return { fresh() { land = null; }, open() { if (!land) paint(); chosen = -1; box.showModal(); draw(); }, step(n) { const l = [...found()].sort((a, b) => a - b); if (!l.length) return; const i = l.indexOf(chosen); chosen = l[i < 0 ? (n > 0 ? 0 : l.length - 1) : (i + n + l.length) % l.length]; draw(); } };
 }

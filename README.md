@@ -12,10 +12,11 @@
 | ![산맥 관통 터널](docs/tunnel.jpg) | ![터널 입구](docs/fjord.jpg) |
 | ![고원 호수](docs/lake.jpg) | ![항공모함](docs/carrier.jpg) |
 | ![비 오는 날의 조종석](docs/rain.jpg) | ![숲 위 저공](docs/low.jpg) |
+| ![서울](docs/seoul.jpg) | ![뉴욕](docs/newyork.jpg) |
 
 ## 실행
 
-빌드한 파일이 `web/v10`에 들어 있어 Node.js만 있으면 된다.
+빌드한 파일이 `web/v11`에 들어 있어 Node.js만 있으면 된다.
 
 ```
 node tools/serve.mjs
@@ -55,6 +56,17 @@ http://localhost:8795 를 연다.
 ![번호마다 다른 섬](docs/islands.jpg)
 
 타이틀의 "섬"에 1부터 999999까지 번호를 넣거나 주사위를 누르면 그 번호의 섬이 만들어진다. 같은 번호는 누구에게나 같은 섬이다. 해안선, 산맥, 화산, 만, 마을과 도로, 도시의 건물, 기후(온대, 한랭, 겨울, 사막), 장소 16곳 가운데 10곳의 자리가 달라진다. 활주로, 도시, 호수와 협곡, 터널, 적 기지는 임무와 코스가 거기서 벌어지므로 모든 섬에서 같은 곳에 있다. 기록과 찾은 장소는 섬마다 따로 남는다. 주소 뒤에 `?map=번호`를 붙이면 그 섬으로 바로 열린다.
+
+## 실제 장소
+
+타이틀의 "장소"에서 서울, 부산, 뉴욕, 융프라우 같은 곳을 고르거나 "좌표 입력"에 위도와 경도를 적는다(예: `37.5512, 126.9882`). 주소에 `?at=37.5512,126.9882`를 붙여도 된다. 위도 72도까지 된다.
+
+그 자리를 가운데 둔 49km 사방의 지형, 강과 바다, 시가지가 실제 데이터로 만들어진다. 가장자리 2km는 바다로 내려간다. 건물은 가운데 14km 사방에 상자 모양으로 최대 2만 4천 채가 서며, 넘치면 작은 집들을 묶는다. 높은 산은 게임에 맞게 조금 낮춘다. 도로와 활주로는 없다. 새벽 초계, 맨티스, 자유 비행, 야간 비행을 할 수 있고, 탐험할 장소는 그 지역의 봉우리와 도시다.
+
+지형과 건물은 게임이 실행 중에 공개 서버에서 받으므로 인터넷이 필요하고, 고른 위치의 타일 번호가 그 서버에 전달된다.
+
+- 높이: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen, AWS 공개 데이터)
+- 물, 시가지, 건물, 지명: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, [OpenMapTiles](https://openmaptiles.org/), [OpenFreeMap](https://openfreemap.org/)
 
 ## 날씨
 
@@ -160,7 +172,7 @@ bash build.sh                                # 나머지
 
 `--unproved` 빌드이므로 Rattle의 안전성 증명은 적용되지 않는다.
 
-웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v10` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
+웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v11` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
 
 ## 시험
 
@@ -179,7 +191,7 @@ bash build.sh                                # 나머지
 | `node tools/isle.mjs 번호..` | 섬 지도를 그림으로 저장 (`out/isles`) |
 | `node tools/orders.mjs` | 편대 명령마다 편대기의 위치와 전과를 비교 |
 | `node tools/ground.mjs` | 활주로에서 속도별 러더 조향과 기울기 확인 |
-| `bash tools/check.sh [win half keys arms mouse pad padmap rudder touch thumbs city world hangar isle weather stall]` | 실제 페이지에서 승리, 중간 지점 재개, 키보드의 모든 키, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`), 기체 고르기(`hangar`), 섬 번호(`isle`), 날씨(`weather`), 실속(`stall`) 확인 |
+| `bash tools/check.sh [win half keys arms mouse pad padmap rudder touch thumbs city world hangar isle weather stall earth]` | 실제 페이지에서 승리, 중간 지점 재개, 키보드의 모든 키, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`), 기체 고르기(`hangar`), 섬 번호(`isle`), 날씨(`weather`), 실속(`stall`), 실제 장소(`earth`, 인터넷 필요) 확인 |
 | `node tools/view.mjs 포트 JSON`, `node tools/fight.mjs 포트 W H 출력` | 장면 촬영, 미사일 격추 촬영 |
 | `node tools/cost.mjs 포트 W H 배율 임무:시점` | 패스별 GPU 시간(다른 것과 함께 돌리지 말 것) |
 | `node tools/ear.mjs 포트` | 소리 크기와 깨짐 |
@@ -187,4 +199,4 @@ bash build.sh                                # 나머지
 
 ## 다른 저작물
 
-`web/v10/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.
+`web/v11/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.

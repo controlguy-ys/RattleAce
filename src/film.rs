@@ -472,7 +472,8 @@ pub fn compose(w: &World, p: &mut Pix, x: u32, y: u32) {
 #[inline(always)]
 fn smog(w: &World, d: V3, far: f32) -> (V3, f32) {
     let l = &w.live;
-    let o = l.cam.t - v3(1600.0, 0.0, 12000.0);
+    let real = w.land.chart.real;
+    let o = l.cam.t - if real != 0 { ZERO } else { v3(1600.0, 0.0, 12000.0) };
     let a = max(d.x * d.x + d.z * d.z, 1e-6);
     let b = o.x * d.x + o.z * d.z;
     let q = b * b - a * (o.x * o.x + o.z * o.z - 5000.0 * 5000.0);
@@ -496,6 +497,8 @@ fn smog(w: &World, d: V3, far: f32) -> (V3, f32) {
     let (n1, n2) = cloud::noise(w, p.x * (1.0 / 5200.0), 0.3, p.z * (1.0 / 5200.0));
     let hue = smooth(0.36, 0.64, n1 * 0.6 + n2 * 0.4);
     let c = mix3(v3(0.030, 0.085, 0.125), v3(0.130, 0.035, 0.115), hue);
+    // Real towns have warm lamps, and small ones hardly any mist.
+    let c = if real != 0 { v3(0.095, 0.062, 0.036) * min(real as i32 as f32 * (1.0 / 9000.0), 1.0) } else { c };
     (c * ((1.0 - clear) * l.night), clear)
 }
 #[inline(always)]

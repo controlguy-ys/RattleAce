@@ -1,6 +1,6 @@
 // Loads the game without a picture, for tests on the command line. SEED=n takes another island, and JET=n another
 // aircraft, counted as in src/hangar.rs. With `bare` only the land is made.
-import fs from 'node:fs'; import { wrap } from '../web/v10/core.js';
+import fs from 'node:fs'; import { wrap } from '../web/v11/core.js';
 export async function core({ seed = +(process.env.SEED ?? 0), jet = +(process.env.JET ?? 3), bare = false } = {}) {
   const x = (await WebAssembly.instantiate(fs.readFileSync('out/ace.wasm'), { env: { panic: i => { throw new Error('rattle panic ' + i); } } })).instance.exports, base = Math.ceil(x.heapBase.value / 4096) * 4096;
   x.memory.grow(Math.ceil((base + Number(x.size()) - x.memory.buffer.byteLength) / 65536) + 1);

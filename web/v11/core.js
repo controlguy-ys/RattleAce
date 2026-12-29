@@ -5,12 +5,12 @@ const TYPE = ['top', 'load', 'roll', 'angle', 'push', 'short', 'long', 'reach', 
 // Where things are on the island: `Chart` in src/places.rs.
 export function chart(memory, at) {
   const f = new Float32Array(memory.buffer, at, 300), u = new Uint32Array(memory.buffer, at, 2), rows = (a, n, w) => Array.from({ length: n }, (_, i) => [...f.subarray(a + i * w, a + i * w + w)]);
-  return { seed: u[0], roads: rows(2, u[1], 4), places: rows(114, 8, 7), famous: rows(170, 16, 3), villages: rows(218, 16, 2), mills: rows(250, 12, 2), cold: f[279], dry: f[280] };
+  return { seed: u[0], roads: rows(2, u[1], 4), places: rows(114, 8, 7), famous: rows(170, 16, 3), villages: rows(218, 16, 2), mills: rows(250, 12, 2), cold: f[279], dry: f[280], real: new Uint32Array(memory.buffer, at, 300)[281] };
 }
 export function wrap(x, base, land) {
   const big = v => BigInt(Math.trunc(v)), call = (name, ...a) => Number(x[name](big(base), ...a.map(big)) ?? 0n), at = n => base + call('span', n), memory = x.memory, span = n => call('span', n), types = new Map();
   const run = async (name, a, from, to, tell) => { let s = from; do { s = call(name, ...a, s); tell?.(s); await breathe(); } while (s && s !== to); };
-  const g = {
+  const g = { span,
     x, base, call, at, memory, input: new Float32Array(memory.buffer, at(9), 64), report: new Float32Array(memory.buffer, at(10), 1024), chart: () => chart(memory, at(23)),
     type(k) { if (!types.has(k)) types.set(k, Object.fromEntries(TYPE.map((n, i) => [n, (call('type', k, i) | 0) / 1000]))); return types.get(k); },
     // The land of the island with this number, out of the picture of the first one. `build` has to follow.
@@ -21,7 +21,7 @@ export function wrap(x, base, land) {
   };
   return g;
 }
-export async function load({ dir = 'v10/', progress = () => {} } = {}) {
+export async function load({ dir = 'v11/', progress = () => {} } = {}) {
   const get = async (f, kind) => { const r = await fetch(dir + f); if (!r.ok) throw new Error('missing ' + f); return r[kind](); };
   const [bytes, kernels, land] = await Promise.all([get('ace.wasm', 'arrayBuffer'), get('kernels.json', 'json'), get('land.png', 'blob').then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }))]);
   progress('files');

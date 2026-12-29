@@ -137,6 +137,9 @@ pub struct Chart {
     /// By how many metres the snow comes lower down, and how much of the land is desert.
     pub cold: f32,
     pub dry: f32,
+    /// Not nought where this is a piece of the earth, and more the more houses it has: then nothing of the island is there, and the channel of the
+    /// streams tells of towns, up to six tenths, and of water, above that.
+    pub real: u32,
 }
 impl Chart {
     pub fn first(&mut self) {
@@ -144,6 +147,6 @@ impl Chart {
         self.roads[..ROADS.len()].copy_from_slice(&ROADS);
         (self.places, self.famous, self.villages, self.mills) = (PLACES, FAMOUS, HAMLETS, MILLS);
         (self.brim, self.cape) = (520.0, (15.75, 10.4, -0.03, -0.006));
-        (self.cold, self.dry) = (0.0, 0.0);
+        (self.cold, self.dry, self.real) = (0.0, 0.0, 0);
     }
 }

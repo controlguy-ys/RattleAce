@@ -126,6 +126,9 @@ impl Spots {
         self.mountains(b, s);
         self.plains(b, s);
         self.place(land);
+        if land.chart.real != 0 {
+            self.n = 0;
+        }
         self.sort();
     }
     fn tunnel(&mut self, b: &mut Bench, s: &mut Shapes, long: f32) {

@@ -34,8 +34,33 @@ pub struct Block {
     pub lo: V3,
     pub hi: V3,
 }
+/// A house of a real town, as a box that is turned: its middle, half its size, which way it lies, from where to where it
+/// reaches, and a number of its own.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Plot {
+    pub x: f32,
+    pub z: f32,
+    pub hx: f32,
+    pub hz: f32,
+    pub c: f32,
+    pub s: f32,
+    pub lo: f32,
+    pub hi: f32,
+}
+pub const PLOTS: usize = 24_000;
+/// How far the houses of a real town reach from the middle, in metres, and the cells they are looked up in.
+pub const REACH: f32 = 7168.0;
+const SIDE: usize = 62;
 #[repr(C)]
 pub struct Town {
+    pub plots: [Plot; PLOTS],
+    pub nplots: usize,
+    refs: [u32; 90_000],
+    pub real: bool,
+    /// The middle of each part, and how high the highest roof is.
+    pub mids: [V3; PARTS],
+    top: f32,
     /// For each cell between streets: its first box, how many, and how high the highest reaches.
     cells: [(u32, u32, f32); NX * NZ],
     boxes: [Block; MOST],
@@ -90,6 +115,11 @@ fn centre(x: f32, z: f32) -> f32 {
 impl Town {
     // ------------------------------------------------------------ asking
     fn cell(&self, x: f32, z: f32) -> Option<usize> {
+        if self.real {
+            let k = SIDE as f32 / (2.0 * REACH);
+            let (i, j) = (((x + REACH) * k).floor() as i32, ((z + REACH) * k).floor() as i32);
+            return if i < 0 || j < 0 || i >= SIDE as i32 || j >= SIDE as i32 { None } else { Some(j as usize * SIDE + i as usize) };
+        }
         let (i, j) = ((x / BLOCK).floor() as i32 - WEST, (z / BLOCK).floor() as i32 - NORTH);
         if i < 0 || j < 0 || i >= NX as i32 || j >= NZ as i32 { None } else { Some(j as usize * NX + i as usize) }
     }
@@ -97,6 +127,13 @@ impl Town {
         let (first, n, top) = self.cells[at];
         if p.y > top + r {
             return false;
+        }
+        if self.real {
+            return self.refs[first as usize..(first + n) as usize].iter().any(|k| {
+                let q = &self.plots[*k as usize];
+                let (x, z) = (p.x - q.x, p.z - q.z);
+                p.y < q.hi + r && p.y > q.lo - r && abs(x * q.c + z * q.s) < q.hx + r && abs(z * q.c - x * q.s) < q.hz + r
+            });
         }
         for k in first..first + n {
             let q = &self.boxes[k as usize];
@@ -111,7 +148,7 @@ impl Town {
         if self.out.hits(p, r) {
             return true;
         }
-        if p.y > ROOF {
+        if p.y > self.top + r {
             return false;
         }
         let mut last = usize::MAX;
@@ -130,6 +167,16 @@ impl Town {
         let mut top = -1e9;
         if let Some(k) = self.cell(p.x, p.z) {
             let (first, n, _) = self.cells[k];
+            if self.real {
+                for k in &self.refs[first as usize..(first + n) as usize] {
+                    let q = &self.plots[*k as usize];
+                    let (x, z) = (p.x - q.x, p.z - q.z);
+                    if q.lo < p.y && abs(x * q.c + z * q.s) < q.hx && abs(z * q.c - x * q.s) < q.hz {
+                        top = max(top, q.hi);
+                    }
+                }
+                return top;
+            }
             for k in first..first + n {
                 let q = &self.boxes[k as usize];
                 if q.lo.y < p.y && p.x < q.hi.x && p.x > q.lo.x && p.z < q.hi.z && p.z > q.lo.z {
@@ -221,7 +268,7 @@ impl Town {
     /// What wheels stand on: the land, the tunnel's floor, or the deck of the carrier.
     pub fn stand(&self, land: &Land, p: V3) -> f32 {
         let y = crate::land::under(land, p);
-        if spots::deck(p).is_some() { max(y, spots::DECK.0) } else { y }
+        if !self.real && spots::deck(p).is_some() { max(y, spots::DECK.0) } else { y }
     }
 
     // ------------------------------------------------------------ building
@@ -648,6 +695,15 @@ impl Town {
         b.begin();
         home(b);
         if part == 0 {
+            (self.real, self.top) = (land.chart.real != 0, ROOF);
+        }
+        if self.real {
+            return self.raise(b, s, part);
+        }
+        for k in 0..PARTS {
+            self.mids[k] = ORIGIN + v3((k % 4) as f32 * 2176.0 - 3200.0, 0.0, (k / 4) as f32 * 3712.0 - 1824.0);
+        }
+        if part == 0 {
             (self.n, self.nspans, self.ntips) = (0, 0, 0);
             for k in -16..=40 {
                 if bridge(k) {
@@ -676,6 +732,78 @@ impl Town {
                 }
                 self.cells[j * NX + i] = (first as u32, (self.n - first) as u32, top);
             }
+        }
+        b.finish(s, MESH + part);
+    }
+    /// Builds one part of a real town: a box for each house. The first part also notes which cells they reach into.
+    fn raise(&mut self, b: &mut Bench, s: &mut Shapes, part: usize) {
+        if part == 0 {
+            (self.n, self.nspans, self.ntips, self.top) = (0, 0, 0, 0.0);
+            self.cells = [(0, 0, -1e9); NX * NZ];
+            for pass in 0..2 {
+                for k in 0..self.nplots {
+                    let q = self.plots[k];
+                    let (rx, rz) = (abs(q.c) * q.hx + abs(q.s) * q.hz, abs(q.s) * q.hx + abs(q.c) * q.hz);
+                    let at = |v: f32| (((v + REACH) * (SIDE as f32 / (2.0 * REACH))).floor() as i32).clamp(0, SIDE as i32 - 1) as usize;
+                    for j in at(q.z - rz)..=at(q.z + rz) {
+                        for i in at(q.x - rx)..=at(q.x + rx) {
+                            let c = &mut self.cells[j * SIDE + i];
+                            if pass == 1 && ((c.0 + c.1) as usize) < self.refs.len() {
+                                self.refs[(c.0 + c.1) as usize] = k as u32;
+                            }
+                            c.1 += 1;
+                            c.2 = max(c.2, q.hi);
+                        }
+                    }
+                    if pass == 0 {
+                        self.top = max(self.top, q.hi);
+                        if q.hi - q.lo > 130.0 && self.ntips < 96 {
+                            self.tips[self.ntips] = v3(q.x, q.hi + 2.0, q.z);
+                            self.ntips += 1;
+                        }
+                    }
+                }
+                if pass == 0 {
+                    // Where the list of each cell begins; then they are counted once more, as they are filled in.
+                    let mut first = 0;
+                    for c in self.cells.iter_mut() {
+                        let n = c.1;
+                        (c.0, c.1) = (first, 0);
+                        first += n;
+                    }
+                }
+            }
+            let room = self.refs.len() as u32;
+            for c in self.cells.iter_mut() {
+                c.0 = c.0.min(room);
+                c.1 = c.1.min(room - c.0);
+            }
+        }
+        let (wide, deep) = (REACH * 0.5, REACH);
+        self.mids[part] = v3(((part % 4) as f32 - 1.5) * wide, 0.0, ((part / 4) as f32 - 0.5) * deep);
+        const WALLS: [u32; 8] = [0xb9b4a8, 0xc9c4b8, 0xa89f92, 0x9aa0a4, 0xd2cec4, 0xb39c86, 0x8d8f90, 0xc2b6a2];
+        const GLASS: [u32; 4] = [0x2c3b4a, 0x26323c, 0x3a4652, 0x243a40];
+        for k in 0..self.nplots {
+            let q = self.plots[k];
+            let i = (((q.x + REACH) / wide).floor() as i32).clamp(0, 3) as usize;
+            if (q.z >= 0.0) as usize * 4 + i != part {
+                continue;
+            }
+            let h = hash2(q.x as i32, q.z as i32);
+            let high = q.hi - q.lo;
+            if high > 90.0 && h & 3 != 0 {
+                b.ink(mat::TOWER, GLASS[(h >> 4 & 3) as usize] ^ h >> 8 & 0x030303);
+            } else {
+                b.ink(mat::HOUSE, WALLS[(h >> 4 & 7) as usize] ^ h >> 8 & 0x070707);
+            }
+            // Its corners, around.
+            let at = |a: f32, e: f32, y: f32| v3(q.x + a * q.hx * q.c - e * q.hz * q.s, y, q.z + a * q.hx * q.s + e * q.hz * q.c);
+            let ring = [(-1.0f32, 1.0f32), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+            for n in 0..4 {
+                let (e, f) = (ring[n], ring[(n + 1) % 4]);
+                b.flat(at(e.0, e.1, q.lo), at(f.0, f.1, q.lo), at(f.0, f.1, q.hi), at(e.0, e.1, q.hi));
+            }
+            b.flat(at(-1.0, 1.0, q.hi), at(1.0, 1.0, q.hi), at(1.0, -1.0, q.hi), at(-1.0, -1.0, q.hi));
         }
         b.finish(s, MESH + part);
     }

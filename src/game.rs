@@ -6,6 +6,7 @@ use crate::gpu::*;
 use crate::hangar::plan;
 use crate::land::height;
 use crate::math::*;
+use crate::land;
 use crate::places::*;
 use crate::props;
 use crate::land::{inside, under};
@@ -311,10 +312,24 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
             g.view = view::TITLE;
         }
     }
-    if mission != 0 {
+    if w.land.chart.real != 0 {
+        // Over a real town everything happens around its middle.
+        let p = match mission {
+            1 => km(-4.5, 11.0, 3700.0),
+            3 => km(5.0, 11.5, 3900.0),
+            0 => km(-1.5, 8.5, 900.0),
+            5 => km(-2.6, 5.4, 700.0),
+            _ => km(-2.6, 3.4, 1400.0),
+        };
+        let turn = [0.17f32, 0.42, 0.0, -0.55][if mission == 1 || mission == 3 { mission as usize } else { 0 }] + if mission == 9 { 0.55 } else { 0.0 };
+        g.me.place(p, turn, if mission == 0 { 210.0 } else { 235.0 });
+        (g.me.gear, g.me.gear_down) = (0.0, false);
+        (g.me.throttle, g.me.core) = (0.6, 0.75);
+    }
+    if mission != 0 || w.land.chart.real != 0 {
         let (p, v) = (g.me.p, g.me.v);
         let over = |t: f32| height(&w.land, p.x + v.x * t, p.z + v.z * t);
-        g.me.p.y = max(p.y, max(over(0.0), max(over(4.0), over(9.0))) + 230.0);
+        g.me.p.y = max(p.y, max(over(0.0), max(over(4.0), over(9.0))) + if w.land.chart.real == 0 { 230.0 } else if mission == 9 { 1380.0 } else { 480.0 });
     }
     g.me.core = max(g.me.core, 0.7 * (mission != 0) as i32 as f32);
     g.night = l.night;
@@ -324,6 +339,23 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
     if mission >= 1 && mission <= 4 || mission == 10 {
         g.war.spawn(JETS - 1, p + b.x * 52.0 + b.z * 40.0, h, 0, 0.3, p, false);
         g.war.spawn(JETS - 2, p - b.x * 52.0 + b.z * 46.0, h, 0, 0.3, p, false);
+    }
+    if w.land.chart.real != 0 {
+        // Where mountains are high, the clouds leave their peaks free.
+        let n = land::N as f32 * 0.5 * CELL;
+        let mut top: f32 = 0.0;
+        for j in 0..32 {
+            for i in 0..32 {
+                top = max(top, height(&w.land, n * (i as f32 - 15.5) / 16.0, n * (j as f32 - 15.5) / 16.0));
+            }
+        }
+        if mission != 1 && mission != 3 {
+            w.live.cover -= 0.34 * smooth(1100.0, 1900.0, top);
+        }
+        w.game.cover = w.live.cover;
+        weather(w);
+        say(w, if mission == 0 || mission == 5 { 3 } else { mission * 10 + 1 });
+        return;
     }
     // People live here in every mission; whom they fight for differs.
     let base = PLACES[BASE];
@@ -409,7 +441,7 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
 /// and on some islands it rains when they are first seen.
 pub fn weather(w: &mut World) {
     let c = &w.land.chart;
-    let own = if w.game.mission == 5 { 1 } else if w.game.mission == 0 && c.seed != 0 && c.dry < 0.5 && c.seed.wrapping_mul(2_654_435) >> 9 & 3 == 0 { 1 } else { 0 };
+    let own = if w.game.mission == 5 && c.real == 0 { 1 } else if w.game.mission == 0 && c.seed != 0 && c.real == 0 && c.dry < 0.5 && c.seed.wrapping_mul(2_654_435) >> 9 & 3 == 0 { 1 } else { 0 };
     let sky = if w.weather == 0 { own } else { w.weather - 1 };
     w.game.sky = sky;
     let l = &mut w.live;
@@ -533,12 +565,12 @@ fn explore(w: &mut World) {
     let g = &mut w.game;
     for (k, q) in w.land.chart.famous.iter().enumerate() {
         let (x, z) = (g.me.p.x - q.0 * 1000.0, g.me.p.z - q.1 * 1000.0);
-        if g.found >> k & 1 == 0 && x * x + z * z < q.2 * q.2 * 1e6 && (k != 10 || inside(&w.land, g.me.p).is_some()) {
+        if g.found >> k & 1 == 0 && x * x + z * z < q.2 * q.2 * 1e6 && (k != 10 || w.town.real || inside(&w.land, g.me.p).is_some()) {
             g.found |= 1 << k;
             g.war.tell(event::FOUND, g.me.p, k as f32);
         }
     }
-    if g.mission != 0 {
+    if g.mission != 0 || w.land.chart.real != 0 {
         return;
     }
     for (k, q) in HOSTILE.iter().enumerate() {
@@ -568,7 +600,7 @@ fn world_goes_on(w: &mut World, dt: f32) {
     // Whoever flies low tears up water, snow or dust behind him.
     let over = g.me.p.y - g.floor;
     g.spray_t -= dt;
-    if g.alive && !g.me.ground && over < 46.0 && g.me.speed > 130.0 && g.spray_t < 0.0 && g.indoors < 0.5 && town::shore(eye.x, eye.z) > 4600.0 {
+    if g.alive && !g.me.ground && over < 46.0 && g.me.speed > 130.0 && g.spray_t < 0.0 && g.indoors < 0.5 && (w.town.real || town::shore(eye.x, eye.z) > 4600.0) {
         g.spray_t = 0.028;
         let c = &w.land.chart;
         let sea = height(&w.land, eye.x, eye.z) < 0.5;
@@ -607,7 +639,7 @@ fn world_goes_on(w: &mut World, dt: f32) {
         g.steam_t = 0.42;
         let q = &w.land.chart.places[PLANT];
         let m = M34::yaw(-q.turn, v3(q.x * 1000.0, q.high, q.z * 1000.0));
-        if (m.t - eye).len() < 13_000.0 {
+        if !w.town.real && (m.t - eye).len() < 13_000.0 {
             for x in [-170.0f32, -50.0, 70.0, 190.0] {
                 let (a, b, c) = (g.war.rnd(), g.war.both(), g.war.both());
                 g.war.bit(Bit { p: m.point(v3(x + 9.0 * b, 128.0, -120.0 + 9.0 * c)), v: v3(5.0 + b, 9.0 + 3.0 * a, 2.5 + c), age: 0.0, life: 13.0 + 4.0 * a, s0: 27.0, s1: 88.0, kind: crate::film::puff::SMOKE, color: v3(0.80, 0.82, 0.84), alpha: 0.42, seed: a, heat: 0.0, spin: b * 0.6, drag: 0.02, sink: -0.2 });
@@ -729,7 +761,8 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
             // To one of the places, or on the deck of the carrier.
             let k = a as usize;
             if k < FAMOUS.len() && w.game.alive && (w.game.mission == 0 || w.game.mission == 5) {
-                let (gate, ground) = (k == 10, k == 2);
+                let island = w.land.chart.real == 0;
+                let (gate, ground) = (k == 10 && island, k == 2 && island);
                 let q = w.land.chart.famous[k];
                 let g = &mut w.game;
                 if ground {
@@ -744,7 +777,7 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
                         let u = i as f32 / 8.0;
                         low = max(low, height(&w.land, mix(at.x, q.0 * 1000.0, u), mix(at.z, q.1 * 1000.0, u)));
                     }
-                    let y = if gate { at.y + 30.0 } else { low + if k == 3 { 1300.0 } else { 420.0 } };
+                    let y = if gate { at.y + 30.0 } else { low + if k == 3 && island { 1300.0 } else { 420.0 } };
                     g.me.place(v3(at.x, y, at.z), h, 225.0);
                     (g.me.throttle, g.me.core) = (0.6, 0.75);
                 }
@@ -1002,13 +1035,13 @@ fn script(w: &mut World, dt: f32) {
         (0, 0) => {
             if !g.me.ground && g.me.p.y > 120.0 {
                 next(g);
-                talk = 2;
+                talk = if w.town.real { 0 } else { 2 };
             }
         }
         (1, 0) => {
             if g.clock > 7.0 {
                 for k in 0..4 {
-                    g.war.spawn(k, km(-6.0 + 0.45 * k as f32, 9.5 - 0.2 * k as f32, 3800.0 + 90.0 * k as f32), PI + 0.35, 1, 0.0, p, true);
+                    g.war.spawn(k, km(-6.0 + 0.45 * k as f32, 9.5 - 0.2 * k as f32, 3800.0 + 90.0 * k as f32) + if w.town.real { km(6.0, -10.0, 0.0) } else { ZERO }, PI + 0.35, 1, 0.0, p, true);
                 }
                 next(g);
                 talk = 12;
@@ -1067,7 +1100,7 @@ fn script(w: &mut World, dt: f32) {
         (3, 0) => {
             if g.clock > 8.0 {
                 for k in 0..3 {
-                    g.war.spawn(k, km(7.0 + 0.5 * k as f32, 9.0, 4200.0 + 150.0 * k as f32), PI - 0.4, 1, 0.55 + 0.25 * hard, p, true);
+                    g.war.spawn(k, km(7.0 + 0.5 * k as f32, 9.0, 4200.0 + 150.0 * k as f32) + if w.town.real { km(-7.0, -9.0, 0.0) } else { ZERO }, PI - 0.4, 1, 0.55 + 0.25 * hard, p, true);
                 }
                 next(g);
                 talk = 32;
@@ -1396,7 +1429,7 @@ pub fn step(w: &mut World, real: f32) {
             g.me.throttle = lever;
         }
         // The carrier's wires catch what comes down, and its catapult throws what wants to leave.
-        if g.me.ground && spots::deck(g.me.p).is_some() {
+        if g.me.ground && !w.town.real && spots::deck(g.me.p).is_some() {
             let go = -spots::carrier().z;
             let (v, along) = (g.me.v.len(), -g.me.b.z.dot(go));
             if g.me.throttle > 0.9 && along > 0.94 {
@@ -1486,7 +1519,7 @@ pub fn step(w: &mut World, real: f32) {
         // Under a bridge and out on the other side.
         let k = (c.p.x / (8.0 * town::BLOCK_M)).round();
         let line = k * 8.0 * town::BLOCK_M;
-        if (g.was_p.x - line) * (c.p.x - line) < 0.0 && town::bridge(k as i32 * 8) && town::shore(c.p.x, c.p.z) < 0.0 && c.p.y < town::DECK - 3.0 && !wall {
+        if (g.was_p.x - line) * (c.p.x - line) < 0.0 && !w.town.real && town::bridge(k as i32 * 8) && town::shore(c.p.x, c.p.z) < 0.0 && c.p.y < town::DECK - 3.0 && !wall {
             g.war.score += 500;
             let p = c.p;
             g.war.tell(event::UNDER, p, 1.0);

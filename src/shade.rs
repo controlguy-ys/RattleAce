@@ -222,8 +222,10 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
         s.color = mix3(s.color, s.color * v3(1.5, 1.0, 0.55), min(g, 1.0));
         s.glow = g * 2.2;
     }
+    // Real houses stand at any angle.
+    let turned = w.land.chart.real != 0;
     if m == mat::TOWER {
-        let across = if abs(ln.x) > abs(ln.z) { p.z } else { p.x };
+        let across = if turned { p.x * ln.z - p.z * ln.x } else if abs(ln.x) > abs(ln.z) { p.z } else { p.x };
         let (u, v) = (across * (1.0 / 1.8), p.y * (1.0 / 4.2));
         let (fu, fv) = (fract(u), fract(v));
         let near = smooth(0.9, 0.2, size);
@@ -251,7 +253,7 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
     if m == mat::HOUSE {
         // Floors and windows, for each house its own. The corner's color picks one of the faces.
         let own = f.color ^ f.color >> 9;
-        let across = if abs(ln.x) > 0.5 { p.z } else { p.x };
+        let across = if turned { p.x * ln.z - p.z * ln.x } else if abs(ln.x) > 0.5 { p.z } else { p.x };
         let (wide, tall) = (2.3 + (own & 3) as i32 as f32 * 0.55, 3.1 + (own >> 2 & 3) as i32 as f32 * 0.25);
         let (fx, fy) = (fract(across / wide), fract(p.y / tall));
         if abs(ln.y) < 0.5 {
@@ -538,6 +540,10 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
     let mut c = mix3(h(0x6f7a42), h(0x8f8a54), smooth(0.35, 0.75, a1 * 0.6 + b2 * 0.4));
     c = mix3(c, h(0x55682f), smooth(0.4, 0.7, b1) * 0.7);
     let (cold, dry) = (land.chart.cold, land.chart.dry);
+    let real = land.chart.real != 0;
+    // How far up it is for trees and bare rock, which on the earth depends on where one is.
+    let up = if real { y + cold + 250.0 } else { y };
+    let built = if real { smooth(0.08, 0.36, wet) * smooth(0.80, 0.66, wet) } else { 0.0 };
     c = mix3(c, mix3(h(0xa87f52), h(0xcbab78), smooth(0.3, 0.7, a1 * 0.5 + b2 * 0.5)), dry);
     c = c * (0.72 + 0.35 * a3 + 0.30 * (b4 - 0.3) * near);
     let mut rough = 0.92;
@@ -571,10 +577,10 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
 
     // Woods: crowns that catch the light one by one.
     let grown = smooth(0.505, 0.565, woods(x, z) - level * 0.13 + smooth(0.02, 0.12, steep) * 0.10);
-    let wood = grown * smooth(1250.0, 950.0, y + (a2 - 0.5) * 350.0) * smooth(0.52, 0.36, steep) * smooth(6.0, 16.0, y) * (1.0 - 0.94 * dry);
+    let wood = grown * smooth(1250.0, 950.0, up + (a2 - 0.5) * 350.0) * (1.0 - built) * smooth(0.52, 0.36, steep) * smooth(6.0, 16.0, y) * (1.0 - 0.94 * dry);
     if wood > 0.0 && size >= 9.0 {
         // From far away a wood is a dark blanket.
-        let leaf = mix3(h(0x485e27), h(0x24381f), smooth(350.0, 750.0, y + (a2 - 0.5) * 400.0));
+        let leaf = mix3(h(0x485e27), h(0x24381f), smooth(350.0, 750.0, up + (a2 - 0.5) * 400.0));
         c = mix3(c, leaf * (0.62 * (0.80 + 0.4 * a3)), wood);
         rough = mix(rough, 0.98, wood);
     } else if wood > 0.0 {
@@ -597,7 +603,7 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
         let show = smooth(9.0, 2.5, size) * smooth(0.10, 0.42, size);
         let floor = mix3(h(0x3c4424), h(0x5a5434), b4) * (0.55 + 0.5 * a4);
         let crown = sat(1.0 - best * 1.5);
-        let firs = smooth(350.0, 750.0, y + (a2 - 0.5) * 400.0);
+        let firs = smooth(350.0, 750.0, up + (a2 - 0.5) * 400.0);
         let leaf = mix3(mix3(h(0x3a5122), h(0x566b2c), (pick >> 16 & 255) as i32 as f32 * 0.0039), h(0x24381f), firs);
         let leaf = leaf * mix(0.62, 0.35 + 0.85 * crown, show) * (0.80 + 0.4 * a3);
         let leaf = mix3(floor, leaf, smooth(0.10, 0.42, size));
@@ -607,14 +613,14 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
     }
 
     // Rock where it is steep or high, in layers.
-    let stone = max(smooth(0.17, 0.33, steep + (a2 - 0.5) * 0.12), smooth(1050.0, 1500.0, y + (a1 - 0.5) * 500.0) * 0.85);
+    let stone = max(smooth(0.17, 0.33, steep + (a2 - 0.5) * 0.12), smooth(1050.0, 1500.0, up + (a1 - 0.5) * 500.0) * 0.85);
     let seam = noise(w, x * (1.0 / 900.0), y * (1.0 / 95.0), z * (1.0 / 900.0)).0;
     let rock = mix3(h(0x6d665d), h(0x9a9084), seam) * (0.55 + 0.45 * a3 + 0.40 * (b4 - 0.35) * near);
     let rock = mix3(rock, h(0x4d4a47), smooth(0.45, 0.75, b2) * 0.6);
     let rock = rock * mix3(ONE, v3(1.45, 0.92, 0.62), dry);
     c = mix3(c, rock, stone);
     // Gravel and water where streams run.
-    let bed = smooth(0.66, 0.80, wet + (b3 - 0.5) * 0.10) * smooth(0.20, 0.08, steep);
+    let bed = smooth(0.66, 0.80, wet + (b3 - 0.5) * 0.10) * smooth(0.20, 0.08, steep) * if real { 0.0 } else { 1.0 };
     c = mix3(c, h(0x8d877c) * (0.6 + 0.6 * a4), bed * 0.75);
     let water = smooth(0.86, 0.90, wet - 0.05 * dry) * smooth(0.10, 0.04, steep);
     c = mix3(c, h(0x223238), water);
@@ -629,7 +635,7 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
     c = mix3(c, v3(0.80, 0.83, 0.88) * (0.90 + 0.14 * a3), white);
     rough = mix(rough, 0.62, white);
     // Beaches.
-    let sand = smooth(7.5, 2.5, y + (a2 - 0.5) * 5.0) * smooth(0.16, 0.06, steep) * smooth(1500.0, 1000.0, cold);
+    let sand = (1.0 - built) * smooth(7.5, 2.5, y + if real { 3.0 } else { 0.0 } + (a2 - 0.5) * 5.0) * smooth(0.16, 0.06, steep) * smooth(1500.0, 1000.0, cold);
     c = mix3(c, h(0xc9b88e) * (0.8 + 0.3 * a4), sand);
     c = mix3(c, h(0x6b6350), smooth(1.6, 0.2, y) * 0.7);
     rough = mix(rough, 0.35, smooth(1.4, 0.2, y));
@@ -656,7 +662,7 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
         c = mix3(c, h(0xd0cfc4), band(d, 0.14, e) * smooth(0.7, 0.15, size) * dry * 0.8);
     }
     // Gravel and concrete under what has been built.
-    let mut k = 5;
+    let mut k = if real { 8 } else { 5 };
     while k < 8 {
         let q = &w.land.chart.places[k as usize];
         let (a, b) = within(q, x, z);
@@ -667,10 +673,30 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
         k += 1;
     }
 
+    if built > 0.0 {
+        // Roofs, yards and streets of a real town, turned a little from district to district, with lamps at night.
+        let q = hash2((x * (1.0 / 900.0) + a1).floor() as i32, (z * (1.0 / 900.0) + b1).floor() as i32);
+        let t = (q & 255) as i32 as f32 * 0.0061;
+        let (s, k) = (gpu_sin(t), gpu_cos(t));
+        let (u, v) = ((x * k + z * s) * (1.0 / 62.0), (z * k - x * s) * (1.0 / 44.0));
+        let e = max(size * 0.5, 0.3);
+        let (fu, fv) = (fract(u), fract(v));
+        let way = max(smooth(5.0 + e, 5.0 - e, min(fu, 1.0 - fu) * 62.0), smooth(3.5 + e, 3.5 - e, min(fv, 1.0 - fv) * 44.0));
+        let way = mix(0.28, way, smooth(40.0, 14.0, size));
+        let r = hash2(u.floor() as i32 + (q >> 12) as i32, v.floor() as i32);
+        let tone = mix(0.5, (r >> 8 & 255) as i32 as f32 * 0.0039, smooth(60.0, 20.0, size));
+        let yard = mix3(mix3(h(0x7d7a74), h(0xa39c90), tone), mix3(h(0x8a6a58), h(0x55663a), b3), 0.30 * b2 + 0.12 * (r & 3) as i32 as f32 * smooth(60.0, 20.0, size));
+        let t = mix3(yard * (0.70 + 0.35 * a4), h(0x4b4c4e), way * 0.85);
+        c = mix3(c, t, built);
+        rough = mix(rough, 0.88, built);
+        n = mix3(n, UP, built * 0.5).norm();
+        let lamp = if r >> 20 & 3 == 0 { 0.5 } else { 0.16 };
+        glow = built * w.live.night * way * lamp;
+    }
     // Where people live and fly.
     let q = &PLACES[CITY];
     let (cx, cz) = (abs(x - q.x * 1000.0) - q.wide * 1000.0, abs(z - q.z * 1000.0) - q.long * 1000.0);
-    let town = smooth(60.0, -340.0, max(cx, cz) + (a2 - 0.5) * 900.0) * smooth(5.0, 9.0, y);
+    let town = if real { 0.0 } else { 1.0 } * smooth(60.0, -340.0, max(cx, cz) + (a2 - 0.5) * 900.0) * smooth(5.0, 9.0, y);
     if town > 0.0 {
         let (t, _, lamp) = pavement(w, x, z, size, a4, b2, b3);
         c = mix3(c, t, town);
@@ -678,7 +704,7 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
         glow = town * lamp;
         n = mix3(n, UP, town).norm();
     }
-    let mut k = 0;
+    let mut k = if real { 2 } else { 0 };
     while k < 2 {
         let q = &PLACES[k as usize * 2];
         let (dx, dz) = (abs(x - q.x * 1000.0), abs(z - q.z * 1000.0));
@@ -693,7 +719,7 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
     // Quays of the harbor.
     let q = &PLACES[PORT];
     let (pa, pb) = within(q, x, z);
-    let quay = band(pa, 620.0, max(size, 0.5)) * band(pb, 300.0, max(size, 0.5)) * smooth(1.0, 2.0, y);
+    let quay = band(pa, 620.0, max(size, 0.5)) * band(pb, 300.0, max(size, 0.5)) * smooth(1.0, 2.0, y) * if real { 0.0 } else { 1.0 };
     c = mix3(c, h(0x8e8b84) * (0.8 + 0.25 * a4), quay);
     // Rain darkens the soil, and gathers where it is level.
     let wet = w.live.wet * (1.0 - w.live.snow);

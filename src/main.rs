@@ -113,6 +113,10 @@ pub fn api_span(w: &mut World, what: u32) -> usize {
         35 => scene::CRAFT as usize,
         36 => scene::DONE as usize,
         37 => place!(w, w.kinds),
+        38 => place!(w, w.town.plots),
+        39 => town::PLOTS,
+        40 => w.bench.marks[0].1,
+        41 => w.bench.marks[1].1,
         _ => 0,
     }
 }
@@ -131,6 +135,19 @@ pub fn api_make(w: &mut World, seed: u32, step: u32) -> u32 {
     let full = unsafe { std::slice::from_raw_parts_mut(quad.as_mut_ptr() as *mut [f32; 2], land::N * land::N) };
     isle::make(chart, &mut picture[..], half, full, maker, seed, step)
 }
+/// Takes a piece of the earth that the page has laid into the picture, with `n` houses in the list of the town.
+/// Colder and drier are told in metres and thousandths. What stands still has to be built afterwards.
+#[inline(never)]
+pub fn api_real(w: &mut World, n: u32, cold: i32, dry: i32, seed: u32) {
+    let c = &mut w.land.chart;
+    c.first();
+    (c.real, c.seed, c.nroads) = (1 + n, seed, 0);
+    (c.cold, c.dry) = (cold as f32, dry as f32 * 0.001);
+    for q in c.famous.iter_mut() {
+        *q = (900.0, 900.0, 0.0);
+    }
+    w.town.nplots = (n as usize).min(town::PLOTS);
+}
 /// Goes on by `dt` millionths of a second, and gets everything ready for a picture of the given size.
 #[inline(never)]
 pub fn api_step(w: &mut World, dt: u32) {
@@ -145,7 +162,7 @@ pub fn api_stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode:
 pub fn api_dress(w: &mut World, mine: u32, mission: u32) -> u32 {
     scene::dress(w, mine, mission)
 }
-/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v10/core.js for the order.
+/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v11/core.js for the order.
 #[inline(never)]
 pub fn api_type(_w: &mut World, k: u32, what: u32) -> i32 {
     let (p, s) = (hangar::plan(k), hangar::spec(k));
@@ -222,6 +239,7 @@ fn main() {
         let b: &mut cloud::Bake = zeroed();
         println!("{} {} {}", api_span(w, n as u32), api_make(w, n as u32, 0), api_build(w, 0));
         println!("{} {}", api_dress(w, n as u32, n as u32), api_type(w, n as u32, n as u32));
+        api_real(w, n as u32, 0, 0, 1);
         api_start(w, 0, 0);
         api_step(w, 1);
         api_stage(w, 8, 8, 8, 8, 0);
