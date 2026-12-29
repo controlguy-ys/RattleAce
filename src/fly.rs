@@ -57,6 +57,10 @@ pub struct Craft {
     pub loose: f32,
     /// How far the limits are open for a high-g turn: more load, and a little more angle.
     pub sharp: f32,
+    /// How far the wings have let go for good, below which speed they do, and to which side it falls then.
+    pub stall: f32,
+    pub slowest: f32,
+    pub tip: f32,
     // Where surfaces are, in radians. Trailing edge down is positive; right, then left.
     pub slat: f32,
     pub flap: [f32; 2],
@@ -129,6 +133,30 @@ impl Craft {
         let s = self.spec();
         s.wing * MASS / s.mass
     }
+    /// The speed below which the wings no longer carry it: more in thin air, less with flaps out for landing, and less
+    /// for those whose nozzles hold the nose.
+    fn least(&self, rho: f32) -> f32 {
+        let sp = self.spec();
+        let v = 76.0 * (1.225 / rho / (self.light() * sp.angle / 0.46)).sqrt();
+        v * mix(1.0, 0.76, self.gear) * if plan(self.kind).vector { 0.88 } else { 1.0 }
+    }
+    /// Lets the wings go when it is too slow, and catches them again with speed to spare.
+    fn lose(&mut self, rho: f32, dt: f32) {
+        self.slowest = self.least(rho);
+        let k = self.speed / self.slowest;
+        if self.ground {
+            self.stall = 0.0;
+        } else if k < 1.0 {
+            if self.stall <= 0.0 {
+                // One wing goes first: the lower one, or either.
+                self.tip = if self.b.x.y > 0.02 { 1.0 } else if self.b.x.y < -0.02 { -1.0 } else if (self.time * 7.0) as i32 % 2 == 0 { 1.0 } else { -1.0 };
+            }
+            self.stall = min(self.stall + dt * 1.5, 1.0);
+        } else if k > 1.28 || self.stall < 0.25 {
+            self.stall = max(self.stall - dt * 1.4, 0.0);
+        }
+    }
+
     pub fn place(&mut self, p: V3, heading: f32, speed: f32) {
         let kind = self.kind;
         *self = Craft { ..unsafe { std::mem::zeroed() } };
@@ -219,7 +247,7 @@ impl Craft {
             let let_go = smooth(hold * 0.86, hold * 1.45, abs(eff));
             let bound = s.slope * swell * eff;
             let plate = 1.15 * gpu_sin(2.0 * eff);
-            let lift = mix(bound, plate, let_go);
+            let lift = mix(bound, plate, let_go) * if k < 10 { 1.0 - 0.60 * self.stall } else { 1.0 };
             let sa = gpu_sin(eff);
             let drag = s.drag + s.bend * min(abs(lift * eff), lift * lift) * (1.0 - let_go) + let_go * 1.75 * sa * sa + cost + if k < 10 { wave * 1.3 } else { 0.0 };
             let up = (s.up - way * s.up.dot(way)).norm();
@@ -251,7 +279,9 @@ impl Craft {
         // With a pedal down the body holds more to the side than a real one would, so that the path follows the nose.
         force.x -= self.press * FLANK * sp.wing * self.beta * abs(self.pedal);
         self.drag = dragging;
-        self.buffet = max(smooth(0.05, 0.6, torn), 0.55 * smooth(0.93, 0.985, self.mach) * smooth(1.06, 0.99, self.mach)) * smooth(2000.0, 9000.0, self.press) + 0.20 * self.brake * smooth(4000.0, 20000.0, self.press);
+        // It begins to shake before it lets go.
+        let warn = if self.ground { 0.0 } else { max(0.45 * smooth(1.16, 1.0, self.speed / max(self.slowest, 1.0)), 0.8 * self.stall) };
+        self.buffet = max(max(smooth(0.05, 0.6, torn), warn * 2.0), 0.55 * smooth(0.93, 0.985, self.mach) * smooth(1.06, 0.99, self.mach)) * smooth(2000.0, 9000.0, self.press) + 0.20 * self.brake * smooth(4000.0, 20000.0, self.press);
         (force, moment)
     }
 
@@ -265,7 +295,10 @@ impl Craft {
         let sp = self.spec();
         let heavy = sp.mass / MASS;
         let most = mix(sp.load, sp.load + 4.0, self.sharp);
-        let ask = if self.pull >= 0.0 { self.pull * (most - 1.0) } else { self.pull * 3.6 };
+        // Without air over them the surfaces do little.
+        let hold = 1.0 - 0.88 * self.stall;
+        let (pull, stick) = (self.pull * hold, self.bank * hold);
+        let ask = if pull >= 0.0 { pull * (most - 1.0) } else { pull * 3.6 };
         let want = ask + if level { up } else { 0.0 };
         let steady = G / v * (self.load - up);
         let limit = mix(mix(sp.angle, sp.angle + 0.08, self.sharp), 1.25, self.loose);
@@ -276,7 +309,7 @@ impl Craft {
             pitch = mix(pitch, self.pull * (1.35 + 2.0 * (sp.angle - 0.46)), self.loose);
         }
         let quick = clamp(q / 9000.0, 0.25, 1.0) * (1.0 - 0.55 * smooth(0.25, 0.6, self.alpha));
-        let roll = self.bank * sp.roll * quick * (1.0 - 0.25 * self.sweep);
+        let roll = stick * sp.roll * quick * (1.0 - 0.25 * self.sweep);
         // It rolls about the way it flies, so that the angle to the air does not turn into a slip.
         let (ca, sa) = (gpu_cos(self.alpha), gpu_sin(self.alpha));
         // The pedals ask for a slip, less of it the harder the air is, so that the load stays near two g. The
@@ -362,6 +395,7 @@ impl Craft {
         self.thrust = (sp.dry * (0.06 + 0.94 * self.core * self.core) + (sp.wet - sp.dry) * self.burn) * thin * ram * give;
         let heavy = sp.mass / MASS;
 
+        self.lose(rho, dt);
         let (mut force, mut moment) = self.flow(wind, dt);
         force = force + v3(0.0, 0.0, -self.thrust);
         self.load = force.y / (sp.mass * G);
@@ -384,6 +418,15 @@ impl Craft {
         // The computer reads its gyros through a filter.
         self.wdot = self.wdot + (accel - self.wdot) * min(dt * 60.0, 1.0);
         self.w = self.w + accel * dt;
+        if self.stall > 0.0 {
+            // The nose falls towards the ground, whatever the stick says, and the wings rock on the way.
+            let down = self.b.back(-UP);
+            let fall = smooth(-0.80, -0.35, -self.b.z.y);
+            let rock = self.tip * 1.1 * gpu_sin(self.time * 2.3) * fall;
+            let to = v3(down.y * 0.95 * fall, -down.x * 0.80 * fall, rock);
+            let k = min(self.stall * 3.2 * dt, 0.5);
+            self.w = self.w + (to - self.w) * k;
+        }
         let most = 6.5;
         self.w = v3(clamp(self.w.x, -most, most), clamp(self.w.y, -most, most), clamp(self.w.z, -most, most));
         let a = self.b.dir(force) * (1.0 / sp.mass) - UP * G;

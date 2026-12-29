@@ -132,6 +132,17 @@ pub struct Live {
     pub scars: [[f32; 4]; SCARS],
     /// One when the eye is inside the mountain, where no sky lights anything.
     pub indoors: f32,
+    /// Rain at the eye, whether it is snow, and the light of a flash in the clouds.
+    pub rain: f32,
+    pub snow: f32,
+    pub bolt: f32,
+    /// How fast everything seems to rush by, from none to one.
+    pub rush: f32,
+    /// Where the sun stands in the picture, from -1 to 1 to the right and down, and whether it is before the eye.
+    pub sun_at: [f32; 2],
+    pub sun_on: f32,
+    /// How much of the sky rain clouds take away: none for whoever is above them.
+    pub dull: f32,
 }
 
 /// The way back from the world into a thing.

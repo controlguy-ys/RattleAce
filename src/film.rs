@@ -357,13 +357,18 @@ pub fn compose(w: &World, p: &mut Pix, x: u32, y: u32) {
     let sky = if s.kind == VOID { s.d } else { mirror(s.d, s.n) };
     if s.kind == VOID {
         c = heaven(l, p, s.d);
+        if l.dull > 0.0 {
+            // No blue is left behind rain clouds.
+            let g = l.sky_side * 0.55 + l.sky_up * 0.30;
+            c = mix3(c, g, 0.86 * l.dull);
+        }
         let k = cloud::veil(w, s.d);
         let to = s.d.dot(l.sun);
         c = mix3(c, l.sunny * (0.10 + 0.10 * smooth(0.6, 1.0, to)) + l.sky_up * 0.45, k);
         let disc = smooth(0.9999855, 0.9999905, to);
         let near = max(to, 0.0);
         let halo = gpu_pow(near, 1800.0) * 0.55 + gpu_pow(near, 180.0) * 0.045;
-        c = c + l.sunny * ((disc * 900.0 + halo) * (1.0 - 0.75 * k));
+        c = c + l.sunny * ((disc * 900.0 + halo) * (1.0 - 0.75 * k) * (1.0 - 0.98 * l.dull));
     } else if s.kind == SEA {
         let cv = max(v.dot(s.n), 0.01);
         let sg = s.rough * s.rough * 0.7;
@@ -373,7 +378,7 @@ pub fn compose(w: &World, p: &mut Pix, x: u32, y: u32) {
         c = s.color * back * (1.0 - f) + if glass { around(p, v3(sky.x, abs(sky.y), sky.z)) } else { shine } * f;
         let hv = (v + l.sun).norm();
         let fh = 0.02 + 0.98 * gpu_pow(1.0 - sat(hv.dot(v)), 5.0);
-        c = c + light * min(glint(s.n, v, l.sun, max(s.rough * s.rough, 0.004)) * fh, 60.0);
+        c = c + light * min(glint(s.n, v, l.sun, max(s.rough * s.rough, 0.004)) * fh, 80.0);
         let foam = 1.0 - s.open;
         c = mix3(c, (light * (max(l.sun.y, 0.05) / PI) + l.sky_up * 0.9) * 0.72, foam);
     } else {
@@ -384,7 +389,8 @@ pub fn compose(w: &World, p: &mut Pix, x: u32, y: u32) {
         c = s.color * (1.0 - s.metal) * (light * (nl / PI) + own);
         let f = fresnel(f0, cv, s.rough);
         if s.kind == THING {
-            let m = if glass { around(p, sky) * 0.6 } else { shine };
+            // Behind glass nothing is followed further. Inside the mountain there is no sky to be seen in a wall.
+            let m = if glass { around(p, sky) * (0.6 * (1.0 - 0.97 * l.indoors)) } else { shine };
             c = c + m * f * (1.0 - 0.35 * s.rough);
         } else if s.rough < 0.5 {
             c = c + around(p, v3(sky.x, abs(sky.y), sky.z)) * f * (1.0 - s.rough * 2.0);
@@ -408,6 +414,9 @@ pub fn compose(w: &World, p: &mut Pix, x: u32, y: u32) {
     }
     if s.kind != VOID {
         let (a, t) = between(l, p, fl(x) + 0.5, fl(y) + 0.5, s.t);
+        // Under rain clouds the air is gray and not blue.
+        let k = luma(a);
+        let a = mix3(a, v3(k * 0.96, k, k * 1.05), 0.75 * l.dull);
         c = c * t + a;
     }
     // Clouds, from the four nearest of their coarser points that see as far as this one does.
@@ -670,6 +679,25 @@ pub fn meter(w: &World, p: &mut Pix, x: u32, y: u32) {
     let e = if l.mode & 1 != 0 || p.state[2] < 20.0 { want } else { old * gpu_pow(want / old, 1.0 - gpu_exp(-l.dt * 1.8)) };
     p.state[1] = e;
     p.state[2] += 1.0;
+    // How much of the sun is to be seen: neither behind the aircraft, nor a mountain, nor a cloud.
+    let mut free = 0.0;
+    if l.sun_on > 0.5 && max(abs(l.sun_at[0]), abs(l.sun_at[1])) < 1.02 {
+        let mut k = 0u32;
+        while k < 16 {
+            let (dx, dy) = ((fl(k & 3) - 1.5) * 0.0045, (fl(k >> 2) - 1.5) * 0.0045);
+            let (x, y) = ((l.sun_at[0] + dx / l.wide) * 0.5 + 0.5, (l.sun_at[1] + dy / l.tall) * 0.5 + 0.5);
+            k += 1;
+            if x < 0.0 || y < 0.0 || x >= 1.0 || y >= 1.0 {
+                continue;
+            }
+            let (i, j) = ((x * fl(l.w)) as i32 as u32, (y * fl(l.h)) as i32 as u32);
+            if p.seen[(j * l.w + i) as usize][3] & 15 == VOID {
+                let q = p.drift[(l.count & 1) as usize][((j >> 1) * ((l.w + 1) >> 1) + (i >> 1)) as usize];
+                free += get([q[0], q[1]]).1 * (1.0 / 16.0);
+            }
+        }
+    }
+    p.state[4] = if l.mode & 1 != 0 { free } else { p.state[4] + (free - p.state[4]) * min(l.dt * 11.0, 1.0) };
 }
 /// The film: from light to numbers for a screen, after Hill's fit of the ACES curve.
 #[inline(always)]
@@ -714,6 +742,116 @@ fn shimmer(w: &World, p: &Pix, x: u32, y: u32) -> (f32, f32) {
     }
     (sx, sy)
 }
+/// Water on the glass before the eye, or on the lens: how far a drop bends the view there, in points of the finished
+/// picture, and how much of a drop there is. A drop shows what is around it small and upside down.
+#[inline(always)]
+fn drops(w: &World, p: &Pix, x: u32, y: u32) -> (f32, f32, f32) {
+    let l = &w.live;
+    if l.rain <= 0.02 || l.snow > 0.5 {
+        return (0.0, 0.0, 0.0);
+    }
+    let pit = l.mode & 4 != 0;
+    let (px, py) = ((fl(x) + 0.5) * fl(l.w) / fl(l.ow), (fl(y) + 0.5) * fl(l.h) / fl(l.oh));
+    let d = ray(l, px, py);
+    let b = if pit { l.base.back(d) } else { ZERO };
+    let (mut gx, mut gy) = (0.0, 0.0);
+    // How large a cell is in points.
+    let mut unit = 1.0;
+    let k = if pit { 17.0 } else { 8.5 };
+    if pit {
+        if p.glass[(py as i32 as u32 * l.w + px as i32 as u32) as usize][0] == 0 || b.z > 0.3 {
+            return (0.0, 0.0, 0.0);
+        }
+        let s = 1.0 / (1.0 - b.z);
+        (gx, gy) = (b.x * s * k, b.y * s * k);
+        unit = fl(l.oh) / (l.tall * k * 1.0);
+    } else {
+        (gx, gy) = ((px / fl(l.w) * 2.0 - 1.0) * l.wide / l.tall * k * 0.5, (py / fl(l.h) * 2.0 - 1.0) * k * 0.5);
+        unit = fl(l.oh) / k;
+    }
+    let (mut sx, mut sy, mut much) = (0.0, 0.0, 0.0);
+    let mut n = 0;
+    while n < 2 {
+        let e = if n == 0 { 1.0 } else { 2.3 };
+        let (mut qx, mut qy) = (gx * e + fl(n) * 3.7, gy * e + fl(n) * 9.1);
+        // On the canopy the wind drives them outwards from the nose, on the lens they creep down.
+        let (cx, cy) = (qx.floor(), qy.floor());
+        let h = hash2(cx as i32 + 311 * n as i32, cy as i32);
+        let born = fract(unit_of(h) + l.time * (0.35 + 0.5 * unit_of(h >> 5)));
+        let turn = hash2((h >> 3) as i32, (unit_of(h) + l.time * (0.35 + 0.5 * unit_of(h >> 5))).floor() as i32);
+        n += 1;
+        if unit_of(turn) > (if pit { 0.62 } else { 0.13 }) * l.rain {
+            continue;
+        }
+        let r = (0.14 + 0.24 * unit_of(turn >> 4)) * smooth(0.0, 0.08, born) * smooth(1.0, 0.7, born);
+        let (ox, oy) = (0.36 + 0.28 * unit_of(turn >> 7), 0.36 + 0.28 * unit_of(turn >> 11));
+        (qx, qy) = (qx - cx - ox, qy - cy - oy);
+        let mut across = qx;
+        let mut along = qy;
+        if pit {
+            let g = max((gx * gx + gy * gy).sqrt(), 0.3);
+            let (ux, uy) = (gx / g, gy / g);
+            along = qx * ux + qy * uy;
+            across = qx * uy - qy * ux;
+            along *= 0.62;
+        } else {
+            along = qy * if qy < 0.0 { 0.7 } else { 1.0 };
+        }
+        let o = (across * across + along * along).sqrt() / max(r, 1e-3);
+        if o < 1.0 {
+            let m = smooth(1.0, 0.72, o);
+            // Steeper towards the edge.
+            let bend = (1.0 + 2.2 * o * o) * unit / e * 1.7;
+            sx = -qx * bend;
+            sy = -qy * bend * if pit { -1.0 } else { 1.0 };
+            much = m;
+        }
+    }
+    (sx, sy, much)
+}
+#[inline(always)]
+fn unit_of(h: u32) -> f32 {
+    (h & 1023) as i32 as f32 * (1.0 / 1023.0)
+}
+/// What a lens makes of the sun: a glow, a star, and pale rings on the other side of the middle.
+#[inline(always)]
+fn glare(l: &Live, u: f32, v: f32, free: f32) -> V3 {
+    if l.sun_on < 0.5 || free < 0.004 {
+        return ZERO;
+    }
+    let a = l.wide / l.tall;
+    let (dx, dy) = ((u - l.sun_at[0]) * a, v - l.sun_at[1]);
+    let r2 = dx * dx + dy * dy;
+    let r = r2.sqrt() + 1e-4;
+    let (cx, cy) = (dx / r, dy / r);
+    // Six long rays and six short ones between them, by the cosine of three and six times the angle.
+    let (c2, s2) = (cx * cx - cy * cy, 2.0 * cx * cy);
+    let (c4, s4) = (c2 * c2 - s2 * s2, 2.0 * c2 * s2);
+    let c6 = c4 * c2 - s4 * s2;
+    let k = abs(c6);
+    let ray = gpu_pow(k, 26.0 + 260.0 * r) * (0.030 / (r + 0.025)) * gpu_exp(-r * 3.4);
+    let glow = 0.0055 / (r2 + 0.0035) + 0.055 * gpu_exp(-r * 2.6);
+    let halo = smooth(0.030, 0.0, abs(r - 0.52)) * 0.020;
+    let mut c = v3(1.0, 0.93, 0.80) * (glow + ray) + v3(1.0, 0.72, 0.48) * halo;
+    let mut n = 0;
+    while n < 4 {
+        let (at, wide) = if n == 0 { (-0.42, 0.10) } else if n == 1 { (-0.80, 0.055) } else if n == 2 { (0.48, 0.035) } else { (-1.25, 0.20) };
+        let (ex, ey) = (u * a - l.sun_at[0] * a * at, v - l.sun_at[1] * at);
+        let e = (ex * ex + ey * ey).sqrt() / wide;
+        let s = smooth(1.0, 0.86, e) * (0.35 + 0.65 * e * e) * 0.030;
+        c = c + if n == 0 { v3(0.45, 1.0, 0.70) } else if n == 1 { v3(1.0, 0.62, 0.30) } else if n == 2 { v3(0.50, 0.70, 1.0) } else { v3(0.42, 0.52, 0.95) } * s;
+        n += 1;
+    }
+    c * (free * smooth(-0.02, 0.10, l.sun.y))
+}
+/// How far what is seen at a point of the finished picture has moved since the last one, in points.
+#[inline(always)]
+fn moved(l: &Live, p: &Pix, x: f32, y: f32) -> (f32, f32) {
+    let (kx, ky) = (fl(l.w) / fl(l.ow), fl(l.h) / fl(l.oh));
+    let (i, j) = (clamp(x * kx, 0.0, fl(l.w) - 1.0) as i32 as u32, clamp(y * ky, 0.0, fl(l.h) - 1.0) as i32 as u32);
+    let m = p.move_[(j * l.w + i) as usize];
+    (gpu_half_a(m) / kx, gpu_half_b(m) / ky)
+}
 pub fn develop(w: &World, p: &mut Pix, x: u32, y: u32) {
     let l = &w.live;
     let now = (l.count & 1) as usize;
@@ -726,12 +864,45 @@ pub fn develop(w: &World, p: &mut Pix, x: u32, y: u32) {
     let (lo, hi) = (min3(min3(a, b), min3(c, min3(d, e))), max3(max3(a, b), max3(c, max3(d, e))));
     let s = e + (e * 4.0 - a - b - c - d) * 0.17;
     let mut s = max3(min3(s, hi), lo);
+    // What rushed by while the shutter was open is drawn out along its way. What stood still, like the player's own
+    // aircraft, neither smears nor lends its color to what lies behind it.
+    if l.blur > 0.0 && l.mode & 1 == 0 {
+        let (mx, my) = moved(l, p, fl(x) + 0.5, fl(y) + 0.5);
+        let long = (mx * mx + my * my).sqrt();
+        if long > 2.5 {
+            // Half of the time between two pictures, as long as they come sixty times a second.
+            let open = 0.55 * l.blur * clamp(0.0167 / max(l.dt, 0.004), 0.3, 2.0);
+            let most = fl(l.oh) * 0.045;
+            let k = min(open, most / long);
+            let (sx, sy) = (mx * k, my * k);
+            let (r, _) = dice(x, y, l.count, 7);
+            let n = if l.mode & 2 != 0 { 4 } else { 8 };
+            let (mut sum, mut total) = (s, 1.0);
+            let mut i = 0;
+            while i < n {
+                let t = (i as f32 + r) / n as f32 - 0.5;
+                i += 1;
+                let (ex, ey) = (fl(x) + 0.5 + sx * t, fl(y) + 0.5 + sy * t);
+                if ex < 0.0 || ey < 0.0 || ex >= fl(l.ow) || ey >= fl(l.oh) {
+                    continue;
+                }
+                let (qx, qy) = moved(l, p, ex, ey);
+                let g = smooth(0.25, 0.70, (qx * qx + qy * qy).sqrt() / long);
+                sum = sum + at(ex as i32, ey as i32) * g;
+                total += g;
+            }
+            s = sum * (1.0 / total);
+        }
+    }
     let (sx, sy) = shimmer(w, p, x, y);
-    if abs(sx) + abs(sy) > 0.05 {
-        let (fx, fy) = (fl(x) + sx, fl(y) + sy);
+    let (dx, dy, much) = drops(w, p, x, y);
+    if abs(sx) + abs(sy) > 0.05 || much > 0.0 {
+        let drop = much > 0.0;
+        let (fx, fy) = (fl(x) + if drop { dx } else { sx }, fl(y) + if drop { dy } else { sy });
         let (ix, iy) = (fx.floor(), fy.floor());
         let (i, j) = (ix as i32, iy as i32);
-        s = mix3(mix3(at(i, j), at(i + 1, j), fx - ix), mix3(at(i, j + 1), at(i + 1, j + 1), fx - ix), fy - iy);
+        let e = mix3(mix3(at(i, j), at(i + 1, j), fx - ix), mix3(at(i, j + 1), at(i + 1, j + 1), fx - ix), fy - iy);
+        s = if drop { mix3(s, e * 0.96 + v3(0.010, 0.012, 0.014), much * 0.90) } else { e };
     }
     let mut c = wild(s);
     let (hw, hh, h0) = level(l, 0);
@@ -750,6 +921,12 @@ pub fn develop(w: &World, p: &mut Pix, x: u32, y: u32) {
         let q = k * 1.25 * (0.93 + 0.07 * gpu_sin(fl(y) * 2.1));
         c = v3(q * 0.93, q, q * 0.95);
     }
+    // Under a clear sky colors are full, and lights stand out hard from shadows.
+    let hard = (1.0 - l.dull) * (1.0 - l.night) * (1.0 - l.indoors);
+    let k = luma(c);
+    let c = max3(mix3(v3(k, k, k), c, 1.0 + 0.12 * hard), ZERO);
+    let c = c * mix(1.0, gpu_pow(max(luma(c), 1e-4) * (1.0 / 0.20), 0.10), hard);
+    let c = c + glare(l, u, v, p.state[4]) * (1.0 - 0.6 * g);
     let c = film(c * 0.92);
     let n = hash2((x + l.count * 101) as i32, y as i32);
     let grain = ((n & 1023) as i32 as f32 * (1.0 / 1023.0) - 0.5) * if l.grade == 1 { 0.055 } else { 0.014 };

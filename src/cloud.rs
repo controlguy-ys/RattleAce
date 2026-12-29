@@ -179,7 +179,8 @@ pub fn density(w: &World, p: V3, h: f32, fine: bool) -> f32 {
     if cover <= 0.01 {
         return 0.0;
     }
-    let up = h / (0.20 + 0.78 * smooth(0.10, 0.80, cover));
+    // Rain clouds lie flat and close, so that there is a sky above them.
+    let up = h / mix(0.20 + 0.78 * smooth(0.10, 0.80, cover), 0.40, w.live.wet);
     let body = smooth(0.0, 0.05, h) * sat(1.12 - up * up * 0.9);
     let (c, s) = noise(w, x * (1.0 / 6100.0), p.y * (1.0 / 5200.0), z * (1.0 / 6100.0));
     // Where the weather ends, clouds thin out to nothing before they are cut off.

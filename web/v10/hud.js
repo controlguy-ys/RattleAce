@@ -91,7 +91,7 @@ export function makeHud(canvas) {
     }
     if (r[116] > 0) { text('자동 회복', W / 2, H * .70, 28, A, 'center', 700); return; }
     const down = -r[56]; if (r[2] < Math.max(60, down * 4.2) && down > 12 && r[53] < .5 && on) { text('PULL UP', W / 2, H * .70, 34, R, 'center', 700); line([[W / 2 - 40 * S, H * .62], [W / 2, H * .58], [W / 2 + 40 * S, H * .62]], R, 4); }
-    if (r[5] > 27 && on) text('STALL', W / 2, H * .64, 22, A, 'center', 700);
+    if (r[975] > .15) { if (on) text('STALL', W / 2, H * .64, 40, R, 'center', 700); } else if (r[1008] > 0 && r[53] < .5 && r[2] > 4 && r[0] < r[1008] * 1.16 && on) text('저속', W / 2, H * .64, 22, A, 'center', 700);
   }
   function corner(r, q, compact, on, opt) {
     // Radar, bottom left.

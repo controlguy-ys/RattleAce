@@ -92,6 +92,11 @@ pub fn wetness(land: &Land, x: f32, z: f32) -> f32 {
     let q = land.flow[k];
     gpu_tri(q, q, u, v, 0.0)
 }
+/// Where woods grow, from none to one: the card paints them by this, and the trees around the eye stand by it.
+#[inline(always)]
+pub fn woods(x: f32, z: f32) -> f32 {
+    noise2(x * (1.0 / 2300.0) + 31.0, z * (1.0 / 2300.0) + 17.0) * 0.40 + noise2(x * (1.0 / 610.0) + 5.0, z * (1.0 / 610.0)) * 0.36 + noise2(x * (1.0 / 150.0), z * (1.0 / 150.0) + 9.0) * 0.24
+}
 /// The way up from the ground, looked at over `s` metres.
 #[inline(always)]
 pub fn upward(land: &Land, x: f32, z: f32, s: f32) -> V3 {

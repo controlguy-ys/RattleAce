@@ -315,6 +315,27 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
             k += 1;
         }
     }
+    // Rain makes things dark and smooth. On level ground it stands in puddles.
+    let wet = w.live.wet * (1.0 - w.live.snow) * (1.0 - w.live.indoors);
+    if wet > 0.0 && m != mat::LAMP && m != mat::SIGN && m != mat::SCREEN && m != mat::LABEL && m != mat::WATER && m != mat::PIPE {
+        let flat = smooth(0.80, 0.97, ln.y);
+        if m == mat::STREET || m == mat::ROAD {
+            let (e, b) = noise(w, p.x * (1.0 / 41.0), 0.5, p.z * (1.0 / 41.0));
+            let pool = smooth(0.38, 0.53, e * 0.65 + b * 0.35) * flat;
+            s.color = s.color * mix(0.58, 0.34, pool);
+            // More of a mirror than water is, or the signs would hardly show in it.
+            let shine = pool * w.live.night;
+            s.color = mix3(s.color, v3(0.40, 0.41, 0.44), shine * 0.55);
+            s.metal = max(s.metal, 0.62 * shine);
+            s.rough = mix(0.46, 0.045, smooth(0.25, 0.6, pool));
+            s.n = mix3(s.n, UP, pool * 0.9).norm();
+        } else {
+            let k = wet * if painted { 0.45 } else { 0.35 + 0.65 * flat };
+            s.color = s.color * (1.0 - 0.30 * k * (1.0 - s.metal));
+            // Only what is painted or metal shows a picture then; following rays from every wall would cost too much.
+            s.rough = mix(s.rough, min(s.rough, if painted { 0.24 } else { 0.46 }), k);
+        }
+    }
     if q.flags & flag::BURNT != 0 {
         let (e, b) = noise(w, p.x * 0.3, p.y * 0.3, p.z * 0.3);
         let k = smooth(0.35, 0.6, e);
@@ -491,12 +512,18 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
     let (a1, b1) = noise(w, x * (1.0 / 2600.0), 0.17, z * (1.0 / 2600.0));
     let (a2, b2) = noise(w, x * (1.0 / 520.0), y * (1.0 / 700.0), z * (1.0 / 520.0));
     let (a3, b3) = noise(w, x * (1.0 / 96.0), y * (1.0 / 80.0), z * (1.0 / 96.0));
-    let (a4, b4) = noise(w, x * (1.0 / 17.0), y * (1.0 / 15.0), z * (1.0 / 17.0));
     let near = smooth(5000.0, 400.0, far);
+    // What is smaller than a point of the picture counts with its mean.
+    let (mut a4, mut b4) = (0.5, 0.5);
+    if size < 14.0 {
+        let (e, f) = noise(w, x * (1.0 / 17.0), y * (1.0 / 15.0), z * (1.0 / 17.0));
+        let k = smooth(14.0, 7.0, size);
+        (a4, b4) = (mix(0.5, e, k), mix(0.5, f, k));
+    }
     let close = smooth(900.0, 60.0, far);
     let steep = 1.0 - n.y;
     // Bumps from the slopes of the noise.
-    {
+    if near > 0.0 && size < 9.0 {
         let (a5, b5) = noise(w, (x + 3.0) * (1.0 / 96.0), y * (1.0 / 80.0), z * (1.0 / 96.0));
         let (a6, b6) = noise(w, x * (1.0 / 96.0), y * (1.0 / 80.0), (z + 3.0) * (1.0 / 96.0));
         let k = (0.8 + 3.2 * smooth(0.10, 0.45, steep)) * near * smooth(9.0, 2.0, size);
@@ -543,9 +570,14 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
     }
 
     // Woods: crowns that catch the light one by one.
-    let grown = smooth(0.42, 0.50, a1 * 0.45 + b2 * 0.40 + a2 * 0.25 - level * 0.16 + smooth(0.02, 0.12, steep) * 0.10);
+    let grown = smooth(0.505, 0.565, woods(x, z) - level * 0.13 + smooth(0.02, 0.12, steep) * 0.10);
     let wood = grown * smooth(1250.0, 950.0, y + (a2 - 0.5) * 350.0) * smooth(0.52, 0.36, steep) * smooth(6.0, 16.0, y) * (1.0 - 0.94 * dry);
-    if wood > 0.0 {
+    if wood > 0.0 && size >= 9.0 {
+        // From far away a wood is a dark blanket.
+        let leaf = mix3(h(0x485e27), h(0x24381f), smooth(350.0, 750.0, y + (a2 - 0.5) * 400.0));
+        c = mix3(c, leaf * (0.62 * (0.80 + 0.4 * a3)), wood);
+        rough = mix(rough, 0.98, wood);
+    } else if wood > 0.0 {
         let k = 1.0 / 7.5;
         let (u, v) = (x * k, z * k);
         let (iu, iv) = (u.floor(), v.floor());
@@ -561,11 +593,14 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
             }
             i += 1;
         }
-        let show = smooth(9.0, 2.5, size);
+        // Close by, real trees stand there, and the ground between them is moss and old leaves.
+        let show = smooth(9.0, 2.5, size) * smooth(0.10, 0.42, size);
+        let floor = mix3(h(0x3c4424), h(0x5a5434), b4) * (0.55 + 0.5 * a4);
         let crown = sat(1.0 - best * 1.5);
         let firs = smooth(350.0, 750.0, y + (a2 - 0.5) * 400.0);
         let leaf = mix3(mix3(h(0x3a5122), h(0x566b2c), (pick >> 16 & 255) as i32 as f32 * 0.0039), h(0x24381f), firs);
         let leaf = leaf * mix(0.62, 0.35 + 0.85 * crown, show) * (0.80 + 0.4 * a3);
+        let leaf = mix3(floor, leaf, smooth(0.10, 0.42, size));
         c = mix3(c, leaf, wood);
         n = (n + v3(-to.0, 0.0, -to.1) * (0.85 * wood * show)).norm();
         rough = mix(rough, 0.98, wood);
@@ -660,6 +695,14 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
     let (pa, pb) = within(q, x, z);
     let quay = band(pa, 620.0, max(size, 0.5)) * band(pb, 300.0, max(size, 0.5)) * smooth(1.0, 2.0, y);
     c = mix3(c, h(0x8e8b84) * (0.8 + 0.25 * a4), quay);
+    // Rain darkens the soil, and gathers where it is level.
+    let wet = w.live.wet * (1.0 - w.live.snow);
+    if wet > 0.0 {
+        let pool = smooth(0.60, 0.74, b3 * 0.6 + a4 * 0.4) * smooth(0.020, 0.004, steep) * smooth(6.0, 1.5, size);
+        c = c * mix(0.66, 0.30, pool);
+        rough = mix(min(rough, 0.55), 0.06, pool);
+        n = mix3(n, UP, pool).norm();
+    }
     // Sand, blades and pebbles where the eye is close.
     if size < 0.35 {
         let (a5, b5) = noise(w, x * (1.0 / 2.3), y * 0.4, z * (1.0 / 2.3));

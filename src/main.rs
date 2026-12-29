@@ -52,6 +52,8 @@ pub struct World {
     pub maker: isle::Maker,
     /// The types that are built: the player's, the enemy's, and that of the enemy's leaders.
     pub kinds: [u32; 3],
+    /// The weather that the page asks for: 0 as the flight has it, 1 dry, 2 rain, 3 a storm.
+    pub weather: u32,
     pub game: game::Game,
     /// How things stood half way through the mission.
     pub half: game::Game,
@@ -143,7 +145,7 @@ pub fn api_stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode:
 pub fn api_dress(w: &mut World, mine: u32, mission: u32) -> u32 {
     scene::dress(w, mine, mission)
 }
-/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v9/core.js for the order.
+/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v10/core.js for the order.
 #[inline(never)]
 pub fn api_type(_w: &mut World, k: u32, what: u32) -> i32 {
     let (p, s) = (hangar::plan(k), hangar::spec(k));

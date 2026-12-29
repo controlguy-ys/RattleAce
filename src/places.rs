@@ -85,11 +85,15 @@ pub const MINE: (f32, f32, f32, f32) = (14.6, -3.2, 0.78, 250.0);
 pub const TUBE_A: (f32, f32, f32) = (-7771.0, 76.0, -11609.0);
 pub const TUBE_B: (f32, f32, f32) = (-4816.0, 193.0, -9464.0);
 /// Half its width and its height, and the same for the hall in its middle, which is `HALL` metres long to each side.
-pub const TUBE_W: f32 = 42.0;
-pub const TUBE_H: f32 = 66.0;
-pub const HALL_W: f32 = 105.0;
-pub const HALL_H: f32 = 120.0;
-pub const HALL: f32 = 230.0;
+pub const TUBE_W: f32 = 72.0;
+pub const TUBE_H: f32 = 104.0;
+pub const HALL_W: f32 = 190.0;
+pub const HALL_H: f32 = 210.0;
+pub const HALL: f32 = 400.0;
+/// Gates half closed on the way: how far along, and what they fill, from left and below to right and above.
+pub static BARS: [(f32, f32, f32, f32, f32); 5] = [(0.17, -TUBE_W, 0.0, -36.0, TUBE_H), (0.17, 36.0, 0.0, TUBE_W, TUBE_H), (0.30, -TUBE_W, 0.0, TUBE_W, 36.0), (0.70, -TUBE_W, 66.0, TUBE_W, TUBE_H), (0.83, -7.0, 0.0, 7.0, TUBE_H)];
+/// How high what burns in the middle of the hall hangs.
+pub const HEART: f32 = 80.0;
 
 /// The places that a player can find, in kilometres, and from how near one has seen them.
 pub static FAMOUS: [(f32, f32, f32); 16] = [

@@ -32,6 +32,12 @@ pub const CRUISE_M: usize = 93;
 /// Cars of four colors, and a bus.
 pub const CAR: usize = 94;
 pub const BUS: usize = 98;
+/// What grows and lies about near the eye: each once with branches and once as a mere shape for farther away.
+pub const OAK: usize = 144;
+pub const FIR: usize = 146;
+pub const FIR_SNOW: usize = 148;
+pub const ROCK: usize = 170;
+pub const BUSH: usize = 171;
 
 /// Walls and a roof, without a floor.
 fn house(b: &mut Bench, x: f32, z: f32, w: f32, d: f32, y0: f32, y1: f32) {
@@ -230,7 +236,58 @@ fn car(b: &mut Bench, color: u32, bus: bool) {
     }
 }
 
+/// Trees with their feet at the origin. A leaf crown is a few balls, that of a fir a row of cones.
+fn trees(b: &mut Bench, s: &mut Shapes) {
+    b.begin();
+    b.ink(mat::CLOTH, 0x4a3a28);
+    b.rod(v3(0.0, -0.8, 0.0), v3(0.3, 4.6, 0.1), 0.42, 0.24, 6);
+    let mut r = Rng::new(9);
+    for k in 0..11 {
+        let (a, t) = (2.4 * k as f32, k as f32 / 10.0);
+        let out = 2.7 * (1.0 - (2.0 * t - 0.75) * (2.0 * t - 0.75) * 0.45) * r.range(0.62, 1.0);
+        let c = mix_color(hex(0x33471f), hex(0x5a7434), r.f() * 0.6 + t * 0.4);
+        b.ink(mat::CLOTH, 0);
+        b.color = c;
+        let size = r.range(1.25, 2.05);
+        b.ball(v3(cos(a) * out, 3.9 + 5.4 * t, sin(a) * out), v3(size, size * 0.80, size), 4);
+    }
+    b.finish(s, OAK);
+    b.begin();
+    b.ink(mat::CLOTH, 0x46602c);
+    b.ball(v3(0.0, 5.6, 0.0), v3(3.7, 4.6, 3.7), 4);
+    b.finish(s, OAK + 1);
+    for (id, green, tip) in [(FIR, 0x2c4224u32, 0x35502cu32), (FIR_SNOW, 0x5c6a60, 0xe4eaee)] {
+        let up = M34 { x: v3(1.0, 0.0, 0.0), y: v3(0.0, 0.0, -1.0), z: UP, t: ZERO };
+        b.begin();
+        b.at(up);
+        b.ink(mat::CLOTH, 0x3a2e22);
+        b.lathe(&[(0.34, -0.8), (0.24, 3.0)], 6, false);
+        for (y, r, h) in [(1.6f32, 3.0f32, 4.6f32), (4.2, 2.4, 4.4), (6.9, 1.8, 4.0), (9.4, 1.1, 3.4)] {
+            b.ink(mat::CLOTH, green);
+            b.lathe(&[(0.0, y + 0.5), (r, y), (r * 0.52, y + h * 0.42)], 9, false);
+            b.ink(mat::CLOTH, tip);
+            b.lathe(&[(r * 0.52, y + h * 0.42), (0.0, y + h)], 9, false);
+        }
+        b.finish(s, id);
+        b.begin();
+        b.at(up);
+        b.ink(mat::CLOTH, if id == FIR { green } else { 0xb4bec2 });
+        b.lathe(&[(0.0, 1.2), (2.7, 1.3), (0.0, 12.8)], 6, false);
+        b.finish(s, id + 1);
+    }
+    b.begin();
+    b.ink(mat::STONE, 0x847a6c);
+    b.ball(v3(0.0, 0.3, 0.0), v3(1.9, 1.3, 1.5), 4);
+    b.ball(v3(1.5, 0.1, 0.9), v3(1.0, 0.8, 1.2), 4);
+    b.finish(s, ROCK);
+    b.begin();
+    b.ink(mat::CLOTH, 0x6a6a3c);
+    b.ball(v3(0.0, 0.6, 0.0), v3(1.5, 1.0, 1.4), 4);
+    b.ball(v3(1.3, 0.4, 0.6), v3(0.9, 0.7, 1.0), 4);
+    b.finish(s, BUSH);
+}
 pub fn build(b: &mut Bench, s: &mut Shapes) {
+    trees(b, s);
     b.begin();
     heli(b);
     b.finish(s, HELI_M);

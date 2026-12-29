@@ -316,7 +316,7 @@ pub fn see(w: &World, p: &mut Pix, x: u32, y: u32) {
         let gust = 0.42 + 0.55 * cloud::noise(w, at.x * (1.0 / 5200.0) + l.time * 0.0015, 0.4, at.z * (1.0 / 3700.0)).0;
         let (sx, sz, rough) = (sx * gust, sz * gust, rough * gust * gust);
         s.n = v3(-sx, 1.0, -sz).norm();
-        s.rough = clamp((rough * 2.0).sqrt().sqrt(), 0.05, 0.6);
+        s.rough = clamp((rough * 2.0).sqrt().sqrt() + 0.10 * l.wet, 0.05, 0.6);
         // Shallows shine through, and waves break on the shore.
         let bed = land::height(&w.land, at.x, at.z);
         let deep = max(-bed, 0.0);
@@ -383,12 +383,16 @@ pub fn sun(w: &World, p: &mut Pix, x: u32, y: u32) {
         let (r, a) = (q.0.sqrt() * 0.0052, TAU * q.1);
         let to = (l.sun + u * (r * gpu_cos(a)) + v * (r * gpu_sin(a))).norm();
         let o = s.p + s.n * (0.0015 + s.t * 0.00025);
-        let far = if s.kind == THING { 9000.0 } else { 700.0 };
-        let hit = walk(&w.shapes, l, o, to, far, true, flag::GHOST);
-        if hit.id == NONE {
+        // Far away only the shadows of mountains and clouds are seen, and of towers near by.
+        let far = if s.kind == THING { if s.t < 5000.0 { 9000.0 } else { 900.0 } } else { 700.0 };
+        let mut free = true;
+        if s.kind == THING || s.t < 12000.0 {
+            free = walk(&w.shapes, l, o, to, far, true, flag::GHOST).id == NONE;
+        }
+        if free {
             let from = if s.kind == THING { 2.0 } else { 6.0 + s.t * 0.004 };
-            let free = land::march(&w.land, l.cam.t, o + if s.kind == LAND { UP * (0.6 + s.t * 0.0012) } else { ZERO }, to, from, 30000.0, 0.004, true);
-            if free >= 30000.0 {
+            let free = land::march(&w.land, l.cam.t, o + if s.kind == LAND { UP * (0.6 + s.t * 0.0012) } else { ZERO }, to, from, if s.t < 20000.0 { 30000.0 } else { 9000.0 }, if s.t < 9000.0 { 0.004 } else { 0.020 }, true);
+            if free >= 9000.0 {
                 out = cloud::overcast(w, l.cam.t + s.p);
             }
         }
@@ -474,7 +478,8 @@ pub fn soft(w: &World, p: &mut Pix, x: u32, y: u32) {
     let i = (py * l.w + px) as usize;
     let s = seen(w, p, px, py);
     let mut c = mix3(l.sky_low, l.sky_up, s.n.y * 0.5 + 0.5) * s.open;
-    if s.kind == THING && s.metal < 0.99 {
+    // What lies more than some kilometres away is small, and lit by the sky as well as anybody can tell.
+    if s.kind == THING && s.metal < 0.99 && s.t < 3200.0 {
         let q = dice(px, py, l.count, 2);
         let d = scatter(s.n, q);
         let (g, _) = trace(w, p, s.p + s.n * (0.0015 + s.t * 0.0002), d, if s.t < 400.0 { 60.0 } else { 300.0 }, if l.mode & 4 != 0 && s.t < 2.4 { flag::GHOST | flag::SHELL } else { flag::GHOST }, false);
@@ -531,7 +536,7 @@ pub fn shine(w: &World, p: &mut Pix, x: u32, y: u32) {
         } else if d.dot(base) < 0.0 {
             d = (d - base * (2.0 * d.dot(base))).norm();
         }
-        if s.kind == SEA && s.t > 26000.0 && !glass {
+        if !glass && (s.kind == SEA && s.t > 16000.0 || s.kind == THING && s.t > if l.wet > 0.0 { 1700.0 } else { 4200.0 }) {
             out = around(p, d);
             dist = 60000.0;
         } else if !glass && s.kind == THING && s.rough > 0.44 && s.metal < 0.5 {

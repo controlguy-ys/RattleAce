@@ -34,6 +34,7 @@ pub mod key {
     pub const ZOOM: usize = 16;
     pub const EASY: usize = 17;
     pub const LEVEL: usize = 18;
+    pub const BLUR: usize = 19;
 }
 pub mod view {
     pub const CHASE: u32 = 0;
@@ -154,6 +155,15 @@ pub struct Game {
     pub steam_t: f32,
     pub liners: [i32; 3],
     pub indoors: f32,
+    /// Rain: 0 none, 1 rain, 2 a storm; the cloud cover without it; and when and where it flashes next.
+    pub sky: u32,
+    pub cover: f32,
+    pub bolt_t: f32,
+    pub bolt_age: f32,
+    pub bolt_at: V3,
+    pub spray_t: f32,
+    /// How much it pushes the pilot into his seat, for the camera.
+    pub kick: f32,
     /// Whether the mission can go on from half way.
     pub halfway: bool,
 }
@@ -343,7 +353,7 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
         let t = &w.land.tube;
         let p = t.point(v3(0.0, 0.0, -0.5 * w.land.long));
         site(w, 12, p, 0.0, props::CORE, 170.0, ZERO, false);
-        w.game.war.sites[12].p = p + UP * 46.0;
+        w.game.war.sites[12].p = p + UP * HEART;
         for k in 0..4 {
             let q = on(&base, -420.0 + 190.0 * k as f32, 330.0);
             site(w, 14 + k, q, base.turn + 0.5 * PI, props::HANGAR, 100.0, ZERO, false);
@@ -391,7 +401,26 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
             w.game.war.sites[1].on = false;
         }
     }
+    w.game.cover = w.live.cover;
+    weather(w);
     say(w, mission * 10 + 1);
+}
+/// Brings rain, or takes it away: what the page asks for, or else what the flight has. The neon city shines in the wet,
+/// and on some islands it rains when they are first seen.
+pub fn weather(w: &mut World) {
+    let c = &w.land.chart;
+    let own = if w.game.mission == 5 { 1 } else if w.game.mission == 0 && c.seed != 0 && c.dry < 0.5 && c.seed.wrapping_mul(2_654_435) >> 9 & 3 == 0 { 1 } else { 0 };
+    let sky = if w.weather == 0 { own } else { w.weather - 1 };
+    w.game.sky = sky;
+    let l = &mut w.live;
+    l.wet = if sky > 0 { 1.0 } else { 0.0 };
+    l.snow = if sky > 0 && c.cold > 1500.0 { 1.0 } else { 0.0 };
+    l.cover = w.game.cover + [0.0f32, 0.30, 0.36][sky.min(2) as usize];
+    l.haze = [1.0f32, 3.0, 3.8][sky.min(2) as usize];
+    l.sea_w.x = [0.7f32, 1.0, 1.25][sky.min(2) as usize];
+    w.game.bolt_t = 4.0;
+    w.game.war.wind = v3(6.0, 0.0, 3.0) * [1.0f32, 1.5, 2.4][sky.min(2) as usize];
+    l.wind = w.game.war.wind;
 }
 /// Lays out the gates of a course.
 fn course(w: &mut World, mission: u32) {
@@ -431,7 +460,7 @@ fn course(w: &mut World, mission: u32) {
         }
         let (t, l) = (w.land.tube, w.land.long);
         for s in [-420.0f32, -70.0, l + 90.0, l + 700.0] {
-            let p = t.point(v3(0.0, 40.0, -s));
+            let p = t.point(v3(0.0, 50.0, -s));
             add(p.x * 0.001, p.z * 0.001, p.y);
         }
         for (x, z, y) in [(-3.0f32, -7.9f32, 330.0f32), (-1.6, -6.7, 620.0), (0.4, -6.1, 900.0), (2.6, -5.6, 1050.0), (4.9, -4.9, 1290.0), (6.6, -3.4, 1150.0), (7.4, -1.2, 800.0)] {
@@ -536,6 +565,43 @@ fn explore(w: &mut World) {
 fn world_goes_on(w: &mut World, dt: f32) {
     let g = &mut w.game;
     let eye = g.me.p;
+    // Whoever flies low tears up water, snow or dust behind him.
+    let over = g.me.p.y - g.floor;
+    g.spray_t -= dt;
+    if g.alive && !g.me.ground && over < 46.0 && g.me.speed > 130.0 && g.spray_t < 0.0 && g.indoors < 0.5 && town::shore(eye.x, eye.z) > 4600.0 {
+        g.spray_t = 0.028;
+        let c = &w.land.chart;
+        let sea = height(&w.land, eye.x, eye.z) < 0.5;
+        let much = smooth(46.0, 14.0, over) * smooth(130.0, 260.0, g.me.speed);
+        let (color, alpha) = if sea { (v3(0.86, 0.90, 0.93), 0.50) } else if c.cold > 1500.0 { (v3(0.88, 0.90, 0.94), 0.45) } else if w.live.wet > 0.5 { (v3(0.60, 0.64, 0.66), 0.30) } else { (mix3(v3(0.42, 0.38, 0.29), v3(0.62, 0.48, 0.32), c.dry), 0.26 + 0.20 * c.dry) };
+        let back = g.me.b.z;
+        for s in [-1.0f32, 1.0] {
+            let (a, b, e) = (g.war.rnd(), g.war.both(), g.war.rnd());
+            let q = g.me.p + back * (14.0 + 6.0 * a) + g.me.b.x * (s * (2.0 + 3.0 * e));
+            let p = v3(q.x, max(height(&w.land, q.x, q.z), 0.0) + 0.6, q.z);
+            g.war.bit(Bit { p, v: v3(b * 3.0, 6.0 + 9.0 * e * much, s * 2.0) + g.me.v * 0.10, age: 0.0, life: 1.1 + 0.9 * a, s0: 2.2, s1: 9.0 + 9.0 * e, kind: crate::film::puff::SMOKE, color, alpha: alpha * much, seed: a, heat: 0.0, spin: b * 2.0, drag: 1.2, sink: 5.0 });
+        }
+    }
+    // Lightning, and its thunder.
+    g.bolt_age += dt;
+    if g.sky == 2 {
+        g.bolt_t -= dt;
+        if g.bolt_t < 0.0 {
+            let (a, b, c) = (g.war.rnd(), g.war.rnd(), g.war.rnd());
+            g.bolt_t = 3.5 + 9.0 * a;
+            g.bolt_age = 0.0;
+            // Mostly ahead, where it is seen.
+            let way = atan2(g.me.v.x, -g.me.v.z) + (b - 0.5) * 2.2;
+            let far = 2600.0 + 7500.0 * c;
+            let (x, z) = (eye.x + sin(way) * far, eye.z - cos(way) * far);
+            g.bolt_at = v3(x, max(height(&w.land, x, z), 0.0), z);
+            let at = g.bolt_at;
+            g.war.tell(event::THUNDER, at, 1.0 + b);
+        }
+    }
+    let t = g.bolt_age;
+    // It flickers: two or three strokes close after each other.
+    w.live.bolt = if g.sky == 2 && t < 0.55 { max(exp_neg(t * 16.0), max(0.8 * exp_neg(abs(t - 0.14) * 26.0), 0.55 * exp_neg(abs(t - 0.30) * 18.0))) } else { 0.0 };
     g.steam_t -= dt;
     if g.steam_t < 0.0 {
         g.steam_t = 0.42;
@@ -576,7 +642,7 @@ pub fn say(w: &mut World, id: u32) {
 }
 
 /// Things that happen once: 1 next target, 2 next camera, 3 gear, 4 weapon, 5 pause, 6 show the flow, 7 drones,
-/// 8 set the camera, 9 end the slow view, 12 go on from half way, 14 take a target by its number, 16 orders.
+/// 8 set the camera, 9 end the slow view, 12 go on from half way, 14 take a target by its number, 16 orders, 17 the weather.
 pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
     match what {
         1 => next_target(w, a != 0),
@@ -603,6 +669,12 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
         }
         4 => w.game.weapon = if a > 0 { (a - 1).min(1) as u32 } else { w.game.weapon ^ 1 },
         5 => w.game.paused = a != 0,
+        17 => {
+            // The weather, at once.
+            w.weather = a.clamp(0, 3) as u32;
+            weather(w);
+            w.game.reset = true;
+        }
         6 => w.game.flow = !w.game.flow,
         7 => {
             let (p, b) = (w.game.me.p, w.game.me.b);
@@ -666,7 +738,7 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
                     g.me.place(p, 0.35, 0.5);
                     (g.me.gear, g.me.gear_down, g.me.throttle, g.me.core) = (1.0, true, 0.0, 0.1);
                 } else {
-                    let (at, h) = if gate { (w.land.tube.point(v3(0.0, 40.0, 2300.0)), atan2(-w.land.tube.z.x, w.land.tube.z.z)) } else { (km(q.0 - 2.4, q.1 + 1.5, 0.0), 1.01) };
+                    let (at, h) = if gate { (w.land.tube.point(v3(0.0, 50.0, 2300.0)), atan2(-w.land.tube.z.x, w.land.tube.z.z)) } else { (km(q.0 - 2.4, q.1 + 1.5, 0.0), 1.01) };
                     let mut low = max(height(&w.land, q.0 * 1000.0, q.1 * 1000.0), 0.0);
                     for i in 0..9 {
                         let u = i as f32 / 8.0;
@@ -1107,7 +1179,7 @@ fn script(w: &mut World, dt: f32) {
                 // Fire comes after the player.
                 g.boom_t = 0.22;
                 let (a, b) = (g.war.both(), g.war.rnd());
-                let at = w.land.tube.point(v3(30.0 * a, 8.0 + 40.0 * b, -q.z)) - g.me.v.norm() * (130.0 + 90.0 * b);
+                let at = w.land.tube.point(v3(50.0 * a, 10.0 + 70.0 * b, -q.z)) - g.me.v.norm() * (130.0 + 90.0 * b);
                 g.war.boom(at, ZERO, 1.6, false);
                 g.shake = max(g.shake, 0.5);
             }
@@ -1116,7 +1188,7 @@ fn script(w: &mut World, dt: f32) {
                 g.fuse = 0.0;
                 let m = w.land.tube;
                 for z in [30.0, -w.land.long - 30.0] {
-                    g.war.boom(m.point(v3(0.0, 30.0, z)), -m.z * (if z > 0.0 { -60.0 } else { 60.0 }), 4.0, true);
+                    g.war.boom(m.point(v3(0.0, 48.0, z)), -m.z * (if z > 0.0 { -60.0 } else { 60.0 }), 4.0, true);
                 }
                 for k in 0..if hard < 0.25 { 2 } else { 3 } {
                     g.war.spawn(k, km(-1.2 + 0.4 * k as f32, -5.2, 1500.0 + 130.0 * k as f32), -2.4, 1, if k == 0 { 0.7 + 0.4 * hard } else { 0.1 }, p, true);
@@ -1243,9 +1315,9 @@ pub fn step(w: &mut World, real: f32) {
             let way = c.v.norm();
             let mut enters = inside(land, c.p).is_some();
             for (z, s) in [(0.0f32, 1.0f32), (-land.long, -1.0)] {
-                let to = tube.point(v3(0.0, 36.0, z)) - c.p;
+                let to = tube.point(v3(0.0, 0.5 * TUBE_H, z)) - c.p;
                 let d = to.len();
-                enters |= d < 3000.0 && (tube.z * s).dot(to) < 0.0 && way.dot(to) > d * 0.985;
+                enters |= d < 3000.0 && (tube.z * s).dot(to) < 0.0 && way.dot(to) > d * 0.975;
             }
             // When the path as it is flown now runs into something.
             let up = c.b.y * (c.load * G) - UP * G;
@@ -1312,7 +1384,7 @@ pub fn step(w: &mut World, real: f32) {
             g.floor = floor;
             // Gusts, stronger near the ground and in clouds.
             let t = g.me.time;
-            let rough = 0.5 + 1.9 * exp_neg(max(p.y - floor, 0.0) / 500.0) + if p.y > 1700.0 && p.y < 4000.0 { 0.9 } else { 0.0 };
+            let rough = (1.0 + 0.55 * g.sky as f32) * 0.5 + 1.9 * exp_neg(max(p.y - floor, 0.0) / 500.0) + if p.y > 1700.0 && p.y < 4000.0 { 0.9 } else { 0.0 };
             let q = (p.x + p.z) * 0.004;
             let gust = v3(sin(q * 1.7 + t * 1.1), 1.3 * sin(q * 2.3 + t * 1.9 + 1.0) + 0.7 * sin(q * 7.0 + t * 5.0), cos(q * 1.3 + t * 0.9)) * rough;
             let wind = g.war.wind + if g.me.ground { ZERO } else { gust };
@@ -1361,22 +1433,29 @@ pub fn step(w: &mut World, real: f32) {
             // The way out of the hall is no wider than the way in, so it lines up in time.
             let hall = abs(s - 0.5 * l) < spots_hall() && s < 0.5 * l + 30.0;
             let near = |t: f32| s > l * t - 420.0 && s < l * t + 60.0 || s < l * t + 420.0 && s > l * t - 60.0;
-            let (mut x0, mut x1, mut y0, mut y1) = if hall { (-60.0, 60.0, 14.0, 100.0) } else { (-24.0, 24.0, 14.0, 50.0) };
-            if near(0.17) {
-                (x0, x1) = (-9.0, 9.0);
-            }
-            if near(0.30) {
-                y0 = 35.0;
-            }
-            if near(0.70) {
-                y1 = 28.0;
-            }
-            if near(0.83) {
-                (x0, x1) = if q.x < 0.0 { (-27.0, -16.0) } else { (16.0, 27.0) };
+            // How near the wings may come to a wall: as far as they reach, and some more.
+            let room = plan(g.me.kind).tip.0 + 9.0;
+            let (mut x0, mut x1, mut y0, mut y1) = if hall { (-86.0, 86.0, 18.0, 146.0) } else { (-TUBE_W + room, TUBE_W - room, 14.0, TUBE_H - 16.0) };
+            for (t, a, b, c, e) in BARS {
+                if hall || !near(t) {
+                    continue;
+                }
+                if c - a > 100.0 {
+                    // Over it, or under it.
+                    if b > 0.0 { y1 = min(y1, b - 12.0) } else { y0 = max(y0, e + 11.0) }
+                } else if a < -20.0 {
+                    x0 = max(x0, c + room);
+                } else if c > 20.0 {
+                    x1 = min(x1, a - room);
+                } else if q.x < 0.0 {
+                    x1 = min(x1, a - room);
+                } else {
+                    x0 = max(x0, c + room);
+                }
             }
             // Around what burns in the middle.
             if hall && g.war.sites[12].on && abs(s - 0.5 * l) < 200.0 {
-                (x0, x1) = if q.x < 0.0 { (-60.0, -34.0) } else { (34.0, 60.0) };
+                (x0, x1) = if q.x < 0.0 { (-86.0, -42.0) } else { (42.0, 86.0) };
             }
             let t = &w.land.tube;
             let v = t.back(g.me.v);

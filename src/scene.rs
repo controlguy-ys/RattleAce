@@ -103,7 +103,9 @@ pub fn light(w: &mut World) {
     let r = air::GROUND + max(l.cam.t.y, 2.0) * 0.001;
     let s = l.sun;
     let k = air::sunlight(&w.tables, r, s.y);
-    l.sunny = k * air::SUN;
+    // A clear sky lets a hard light through, thick clouds only a gray one.
+    let clear = 1.0 - l.dull;
+    l.sunny = k * air::SUN * (mix(0.30, 1.0, clear) + 0.24 * clear * smooth(0.02, 0.25, s.y));
     let (mut up, mut side, mut nu, mut ns) = (ZERO, ZERO, 0.0, 0.0);
     for j in 0..4 {
         for i in 0..6 {
@@ -123,6 +125,14 @@ pub fn light(w: &mut World) {
     let earth = v3(0.075, 0.080, 0.050) * (l.sunny * (max(s.y, 0.0) / PI) + l.sky_up);
     l.sky_low = earth + side * (0.10 / ns);
     l.sky_side = side * (1.0 / ns);
+    // Under rain clouds all that is left of the sky is gray.
+    if l.dull > 0.0 {
+        let gray = |c: V3| {
+            let k = c.x * 0.2126 + c.y * 0.7152 + c.z * 0.0722;
+            mix3(c, v3(k * 0.94, k * 1.0, k * 1.06), 0.80 * l.dull) * (1.0 - 0.38 * l.dull)
+        };
+        (l.sky_up, l.sky_side, l.sky_low) = (gray(l.sky_up), gray(l.sky_side), gray(l.sky_low));
+    }
     // A city at night lights whatever flies over it.
     let far = (l.cam.t - town::ORIGIN).len();
     let k = l.night * smooth(8000.0, 3800.0, far) * if l.sun.y < 0.0 { 2.2 } else { 1.0 };
@@ -137,6 +147,10 @@ pub fn light(w: &mut World) {
     l.indoors += (if dark { 1.0 } else { 0.0 } - l.indoors) * 0.5;
     let k = 1.0 - 0.93 * l.indoors;
     (l.sky_up, l.sky_low, l.sky_side) = (l.sky_up * k, l.sky_low * k, l.sky_side * k);
+}
+/// Whether the rain falls where the eye is: below its clouds, and not inside the mountain.
+fn falls(l: &Live) -> f32 {
+    l.wet * smooth(2500.0, 1700.0, l.cam.t.y) * (1.0 - smooth(0.1, 0.6, l.indoors))
 }
 pub fn stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode: u32) {
     {
@@ -158,13 +172,24 @@ pub fn stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode: u32
     if mode & 32 != 0 {
         return;
     }
-    if w.live.count & 7 == 0 || mode & 1 != 0 {
+    if w.live.count & 7 == 0 || mode & 1 != 0 || w.live.bolt > 0.0 {
         light(w);
+        // A flash lights the clouds from within, and all that lies under them.
+        let l = &mut w.live;
+        if l.bolt > 0.0 {
+            let k = (0.35 + 0.8 * luma3(l.sky_up)) * l.bolt * 1.25 * (1.0 - l.indoors);
+            let c = v3(0.80, 0.90, 1.20) * k;
+            (l.sky_up, l.sky_side, l.sky_low) = (l.sky_up + c, l.sky_side + c * 0.8, l.sky_low + c * 0.4);
+        }
     }
     let t = w.live.time;
     for k in 0..3 {
         w.swell.roll(&mut w.sea, k, t);
     }
+}
+
+fn luma3(c: V3) -> f32 {
+    c.x * 0.2126 + c.y * 0.7152 + c.z * 0.0722
 }
 
 // ---------------------------------------------------------------- cameras
@@ -221,7 +246,14 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
     let jolt = g.shake;
     g.shake = max(g.shake - real * 1.6, 0.0);
     let load = c.load;
-    let feel = c.buffet * 0.8 + jolt + if g.view == view::PIT && g.input[key::GUN] > 0.5 && g.barrel > 0.6 && g.ammo > 0 { 0.35 } else { 0.0 };
+    // Close to the ground, or between walls, the same speed seems twice as great.
+    let low = max(smooth(620.0, 30.0, c.p.y - g.floor), w.live.indoors);
+    let fast = if g.alive && !c.ground { sat(smooth(105.0, 370.0, c.speed) * (0.38 + 0.62 * low) + 0.14 * c.burn) } else { 0.0 };
+    w.live.rush = ease(w.live.rush, fast, 2.6, dt);
+    let rush = w.live.rush;
+    g.kick = ease(g.kick, clamp((c.thrust - c.drag) / (c.spec().mass * 16.0), -0.7, 1.0), 3.2, dt);
+    let kick = g.kick;
+    let feel = rush * rush * low * 0.24 + c.buffet * 0.8 + jolt + if g.view == view::PIT && g.input[key::GUN] > 0.5 && g.barrel > 0.6 && g.ammo > 0 { 0.35 } else { 0.0 };
     let t = w.live.time * 47.0;
     let shake = v3(sin(t) + sin(t * 1.7 + 1.0), sin(t * 1.3 + 2.0) + sin(t * 2.1), sin(t * 0.8 + 4.0)) * (feel * 0.0024);
     let ease_look = 9.0;
@@ -252,12 +284,12 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
             g.cam.t = ZERO;
             // The eyes rest a little below the horizon, where glass and instruments are.
             w.live.cam = m.then(&M34::pitch(if watch { 0.0 } else { -0.165 * smooth(1.2, 0.2, abs(g.look.0)) }));
-            g.fov = 0.64;
+            g.fov = 0.64 + 0.055 * rush + 0.025 * kick;
         }
         view::NOSE => {
             w.live.cam = c.b.then(&turn);
             g.off = c.b.dir(v3(0.0, 0.25, own.wide[0].0 - 0.85) - cg);
-            g.fov = 0.50;
+            g.fov = 0.50 + 0.085 * rush + 0.03 * kick;
         }
         view::FIN => {
             // Between the tips of the fins, over the back of the aircraft, or on top of the only one.
@@ -366,7 +398,9 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
             let far = 15.6 * back * big + 1.7 * c.burn + clamp((c.thrust - c.drag) * 6e-6, -1.0, 1.6);
             g.off = m.dir(v3(0.0, 3.35 * mix(1.0, back, 0.8) * big, far)) + if watch { ZERO } else { c.b.dir(v3(0.0, 0.0, 1.4)) };
             w.live.cam = m;
-            g.fov = 0.445 + 0.035 * c.burn + 0.03 * smooth(250.0, 420.0, c.speed);
+            // The view opens with speed, and the aircraft runs away from the camera when it is pushed.
+            g.off = g.off + m.z * (1.5 * kick * back);
+            g.fov = 0.440 + 0.030 * c.burn + 0.100 * rush + 0.030 * kick;
         }
     }
     let l = &mut w.live;
@@ -529,6 +563,13 @@ pub fn place(w: &mut World) {
     live.step = (anchor - old_anchor) + (off - old_off);
     (live.anchor, live.off) = (anchor, off);
     live.cam_drawn = live.cam;
+    live.blur = if g.input[key::BLUR] > 0.5 { 1.0 } else { 0.0 };
+    let z = -live.cam.z.dot(live.sun);
+    live.sun_on = if z > 0.05 && live.sun.y > -0.02 { 1.0 } else { 0.0 };
+    live.sun_at = [live.cam.x.dot(live.sun) / (max(z, 0.05) * live.wide), -live.cam.y.dot(live.sun) / (max(z, 0.05) * live.tall)];
+    live.rain = falls(live);
+    live.dull = live.wet * smooth(3150.0, 2450.0, live.cam.t.y);
+    g.indoors = live.indoors;
     g.reset = false;
     live.mode = live.mode & !4 | if g.view == view::PIT { 4 } else { 0 };
     live.focus = 1.0;
@@ -668,7 +709,7 @@ pub fn place(w: &mut World) {
             continue;
         }
         let burnt = if q.down > 0.0 { flag::BURNT } else { 0 };
-        let sink = if q.kind == props::SHIP { min(q.down * 0.55, 13.0) } else if q.kind == props::CORE { 46.0 } else { 0.0 };
+        let sink = if q.kind == props::SHIP { min(q.down * 0.55, 13.0) } else if q.kind == props::CORE { HEART } else { 0.0 };
         let p = q.p - UP * sink;
         let (mut m, mut o) = still(p, q.yaw);
         if q.kind == props::SHIP {
@@ -783,6 +824,7 @@ pub fn place(w: &mut World) {
         s.live.scars[k] = [q.0.x, q.0.y, q.0.z, q.1];
     }
     traffic(&mut s, eye, time, land);
+    scatter(&mut s, eye, land);
     let c = &PLACES[PORT];
     let (a, b) = still(v3(c.x * 1000.0, c.high, c.z * 1000.0), c.turn);
     s.put(props::PORT_M, &a, &b, flag::GROUND, 0, 0.0);
@@ -932,7 +974,74 @@ fn traffic(s: &mut Stage, eye: V3, time: f32, land: &land::Land) {
     }
 }
 
+/// Trees, bushes and stones around the eye when it is low. They stand on a grid that is shaken up, always in the same
+/// place. Those farther away are simpler, and the farthest grow out of the ground, so that none springs up.
+fn scatter(s: &mut Stage, eye: V3, land: &land::Land) {
+    let base = max(height(land, eye.x, eye.z), 0.0);
+    let small = s.live.mode & 2 != 0;
+    let reach = if small { 200.0 } else { 390.0 };
+    if eye.y - base > 520.0 || s.live.indoors > 0.5 {
+        return;
+    }
+    // More of them ahead than behind.
+    let ahead = -s.live.cam.z;
+    let mid = eye + v3(ahead.x, 0.0, ahead.z).norm() * (reach * 0.55);
+    const STEP: f32 = 17.0;
+    let n = (reach / STEP) as i32;
+    let (ci, cj) = ((mid.x / STEP).floor() as i32, (mid.z / STEP).floor() as i32);
+    let c = &land.chart;
+    let (anchor, off, old) = (s.live.anchor, s.live.off, s.live.step);
+    let most = if small { 110 } else { 420 };
+    let mut count = 0;
+    for ring in 0..=n {
+        // From the middle outwards, so that the nearest are there when there are too many.
+        for k in 0..max(8.0 * ring as f32, 1.0) as i32 {
+            let side = 2 * ring;
+            let (i, j) = if ring == 0 { (0, 0) } else if k < side { (k - ring, -ring) } else if k < 2 * side { (ring, k - side - ring) } else if k < 3 * side { (3 * side - k - ring, ring) } else { (-ring, 4 * side - k - ring) };
+            let (i, j) = (ci + i, cj + j);
+            let h = hash2(i, j);
+            let (x, z) = ((i as f32 + unit(h)) * STEP, (j as f32 + unit(h.wrapping_mul(0x9E37_79B1))) * STEP);
+            // Woods and clearings, and now and then a tree by itself.
+            let thick = land::woods(x, z);
+            let dice = (h >> 4 & 255) as f32 * (1.0 / 255.0);
+            if dice > smooth(0.500, 0.560, thick) * mix(0.94, 0.10, c.dry) + 0.055 || count >= most {
+                continue;
+            }
+            let y = height(land, x, z);
+            let (a, b) = (height(land, x + 9.0, z) - y, height(land, x, z + 9.0) - y);
+            if y < 5.0 || y > 1500.0 - 0.4 * c.cold || a * a + b * b > 40.0 || town::shore(x, z) < 60.0 {
+                continue;
+            }
+            let free = |q: &Place, wide: f32| {
+                let (sn, cs) = (sin(q.turn), cos(q.turn));
+                let (dx, dz) = (x - q.x * 1000.0, z - q.z * 1000.0);
+                abs(dx * sn - dz * cs) > q.long * 1000.0 * wide || abs(dx * cs + dz * sn) > q.wide * 1000.0 * wide
+            };
+            if !free(&PLACES[HOME], 1.0) || !free(&PLACES[CITY], 1.0) || !free(&PLACES[BASE], 1.0) || !free(&PLACES[PORT], 1.0) || c.places[5..].iter().any(|q| !free(q, 1.05)) {
+                continue;
+            }
+            let p = v3(x, y, z);
+            let far = (p - eye).len();
+            let grow = smooth(reach * 1.5, reach * 1.05, far);
+            if grow <= 0.02 {
+                continue;
+            }
+            let near = far < if small { 60.0 } else { 130.0 };
+            let kind = h >> 12 & 15;
+            let firs = c.cold > 500.0 || y > 380.0 - 0.2 * c.cold + 200.0 * (thick - 0.5);
+            let mesh = if c.dry > 0.5 { if kind < 7 { props::ROCK } else { props::BUSH } } else if kind == 0 { props::ROCK } else if firs { (if c.cold > 1500.0 { props::FIR_SNOW } else { props::FIR }) + !near as usize } else if kind == 1 { props::BUSH } else { props::OAK + !near as usize };
+            let size = grow * (0.72 + 0.62 * unit(h.wrapping_mul(0x85EB_CA77)));
+            let m = M34::yaw(unit(h >> 3) * TAU, (p - anchor) - off).scaled(v3(size, size, size));
+            s.put(mesh, &m, &M34 { t: m.t + old, ..m }, flag::GROUND, 0, 0.0);
+            count += 1;
+        }
+    }
+}
+
 // ---------------------------------------------------------------- smoke and flames
+fn rel_to(p: V3, anchor: V3, off: V3) -> V3 {
+    (p - anchor) - off
+}
 fn smoke(w: &mut World) {
     let World { live: l, bench, game: g, .. } = w;
     let (anchor, off) = (g.anchor, g.off);
@@ -1098,6 +1207,78 @@ fn smoke(w: &mut World) {
             stream(l, c, &m, &blank, puffs, &mut add);
         }
     }
+    // Drops around the eye. They hang in a box that goes along with it and repeats, and are drawn as long as they move
+    // while a picture is taken. Without rain there are motes, which only show at speed.
+    let falling = l.rain;
+    let motes = l.rush * smooth(0.25, 0.8, l.rush) * (1.0 - falling) * (1.0 - l.night * 0.5);
+    if falling > 0.02 || motes > 0.02 {
+        let small = l.mode & 2 != 0;
+        let (count, side) = if falling > 0.02 { (if small { 400 } else { 1500 }, if l.snow > 0.5 { 30.0f32 } else { 25.0 }) } else { (if small { 40 } else { 110 }, 56.0) };
+        let drop = if falling > 0.02 { g.war.wind * 0.8 - UP * if l.snow > 0.5 { 2.6 } else { 10.5 } } else { ZERO };
+        let eye = l.cam.t;
+        let mid = ahead * (side * 0.38);
+        let moved = if g.alive && view::own(g.view) && g.view != view::PASS { g.me.v } else { l.step * (1.0 / max(l.dt, 0.004)) };
+        let rel = drop - moved;
+        let speed = max(rel.len(), 0.1);
+        // Longer than a real shutter would make them, or they would be dots between two pictures.
+        let long = clamp(speed * if falling > 0.02 { 0.0110 } else { 0.0120 }, 0.10, 3.4);
+        let way = rel * (1.0 / speed);
+        let gray = l.sky_side * 0.42 + l.sky_up * 0.20 + l.sunny * 0.012;
+        let gray = gray + v3(0.030, 0.022, 0.034) * (l.night * 1.4);
+        let own = M34 { t: rel_to(g.me.p, anchor, off) - g.me.b.dir(cg), ..g.me.b };
+        for k in 0..count {
+            let h = hash2(k, 77);
+            let (a, b, c) = (unit(h), unit(h.wrapping_mul(0x9E37_79B1)), unit(h.wrapping_mul(0x85EB_CA77)));
+            let wrap = |a: f32, eye: f32, v: f32, mid: f32| {
+                let q = a + (v * l.time - eye - mid) / side;
+                (q - q.floor() - 0.5) * side + mid
+            };
+            let p = v3(wrap(a, eye.x, drop.x, mid.x), wrap(b, eye.y, drop.y, mid.y), wrap(c, eye.z, drop.z, mid.z));
+            let far = p.len();
+            if ahead.dot(p) < 0.5 || far < 3.0 {
+                continue;
+            }
+            // Not in the cockpit.
+            let q = own.back(p - own.t);
+            if abs(q.x) < 1.1 && q.y > -0.6 && q.y < 1.9 && q.z > -7.6 && q.z < -1.4 {
+                continue;
+            }
+            let edge = smooth(side * 0.72, side * 0.45, (p - mid).len());
+            let (size, alpha) = if falling > 0.02 { if l.snow > 0.5 { (0.030, 0.95 * falling) } else { (0.0110, 1.0 * falling) } } else { (0.009, 0.34 * motes) };
+            add(puffs, Puff { p: p - way * (long * 0.5), to: p + way * (long * 0.5), size, kind: puff::SPARK, color: gray * if l.snow > 0.5 { 2.2 } else { 2.6 }, alpha: alpha * edge, ..blank }, far);
+        }
+    }
+    if g.sky == 2 && g.bolt_age < 0.6 && l.indoors < 0.5 {
+        // The channel glows on a little longer than its light lasts.
+        let glow = max(l.bolt, exp_neg(g.bolt_age * 5.0));
+        // From the cloud to the ground, bent at every step, with a branch or two that die away.
+        let top = v3(g.bolt_at.x, 1750.0, g.bolt_at.z);
+        let mut from = top;
+        let salt = (g.bolt_at.x as i32) ^ (g.bolt_at.z as i32);
+        for k in 0..22 {
+            let h = hash2(k, salt);
+            let t = (k + 1) as f32 / 22.0;
+            let bend = v3(unit(h) - 0.5, 0.0, unit(h.wrapping_mul(0x9E37_79B1)) - 0.5) * (150.0 * (1.0 - t * 0.6));
+            let to = mix3(top, g.bolt_at, t) + bend;
+            let mut put = |a: V3, b: V3, k: f32| {
+                let (p, q) = (rel(a), rel(b));
+                if ahead.dot(p) > 1.0 && ahead.dot(q) > 1.0 {
+                    add(puffs, Puff { p, to: q, size: 16.0 * k, kind: puff::SPARK, color: v3(900.0, 980.0, 1250.0) * glow, alpha: 1.0, ..blank }, p.len());
+                }
+            };
+            put(from, to, 1.0);
+            if h >> 20 & 7 == 0 {
+                let mut a = to;
+                for i in 0..5 {
+                    let e = hash2(i + 50, h as i32);
+                    let b = a + v3((unit(h) - 0.5) * 260.0 + (unit(e) - 0.5) * 120.0, -70.0, (unit(e.wrapping_mul(0x9E37_79B1)) - 0.5) * 220.0);
+                    put(a, b, 0.55 - 0.08 * i as f32);
+                    a = b;
+                }
+            }
+            from = to;
+        }
+    }
     // Trails, each stretch between two knots by itself.
     let now = g.war.time;
     for t in &g.war.trails {
@@ -1258,6 +1439,8 @@ fn report(w: &mut World) {
     for k in 0..3 {
         r[972 + k] = kinds[k] as f32;
     }
+    (r[975], r[1008]) = (c.stall, c.slowest);
+    (r[1009], r[1010], r[1011], r[1012], r[1013]) = (l.rain * if l.snow > 0.5 { 0.0 } else { 1.0 }, l.bolt, l.rush, l.indoors, g.sky as f32);
     r[..33].copy_from_slice(&head);
     for k in 0..16 {
         r[33 + k] = g.says[k] as f32;

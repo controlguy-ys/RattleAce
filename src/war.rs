@@ -188,6 +188,7 @@ pub mod event {
     pub const FOUND: f32 = 10.0;
     pub const GATE: f32 = 11.0;
     pub const PAST: f32 = 12.0;
+    pub const THUNDER: f32 = 13.0;
 }
 
 #[repr(C)]
@@ -509,7 +510,7 @@ impl War {
                 let rel = s.v - tv;
                 let t = clamp(r.dot(rel) / max(rel.dot(rel), 1.0), 0.0, dt * 1.5);
                 let miss = (r - rel * t).len();
-                let reach = if s.target >= 100 && s.target < 1000 { if self.sites[(s.target - 100) as usize].kind == props::SHIP { 30.0 } else if self.sites[(s.target - 100) as usize].kind == props::CORE { 24.0 } else { 16.0 } } else { 11.0 };
+                let reach = if s.target >= 100 && s.target < 1000 { if self.sites[(s.target - 100) as usize].kind == props::SHIP { 30.0 } else if self.sites[(s.target - 100) as usize].kind == props::CORE { 30.0 } else { 16.0 } } else { 11.0 };
                 if miss < reach {
                     s.on = false;
                     let much = if s.target == PLAYER { 13.0 + 4.0 * self.hard + 14.0 * self.hard * self.hard } else { 100.0 };

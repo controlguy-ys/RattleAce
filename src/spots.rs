@@ -133,7 +133,7 @@ impl Spots {
         b.begin();
         // A stretch of tunnel from `a` to `e` metres.
         let mut stretch = |b: &mut Bench, a: f32, e: f32| {
-            let c = 13.0;
+            let c = 21.0;
             let o = [(-w, 0.0), (w, 0.0), (w, h - c), (w - c, h), (-w + c, h), (-w, h - c), (-w, 0.0)];
             for k in 0..6 {
                 b.ink(mat::STONE, [0x4a4d50u32, 0x6d6f70, 0x5a5d60, 0x515457, 0x5a5d60, 0x6d6f70][k]);
@@ -146,9 +146,9 @@ impl Spots {
                 }
             }
             // Ribs, with a lamp on each side.
-            let n = ((e - a) / 48.0) as i32;
+            let n = ((e - a) / 56.0) as i32;
             for i in 0..n {
-                let z = -(a + 48.0 * (i as f32 + 0.5));
+                let z = -(a + 56.0 * (i as f32 + 0.5));
                 b.ink(mat::HULL, 0x7a7d78);
                 for x in [-w + 1.0, w - 1.0] {
                     walls(b, v3(x - 1.0, 0.0, z - 1.4), v3(x + 1.0, h - c, z + 1.4));
@@ -156,18 +156,29 @@ impl Spots {
                 slab(b, v3(-w + c, h - 2.2, z - 1.4), v3(w - c, h, z + 1.4));
                 b.ink(mat::LAMP, if i % 4 == 3 { 0xff5a20 } else { 0xffd9a0 });
                 for x in [-w + 2.2, w - 2.2] {
-                    b.flat(v3(x, 17.0, z - 9.0), v3(x, 17.0, z + 9.0), v3(x, 18.4, z + 9.0), v3(x, 18.4, z - 9.0));
+                    for y in [20.0f32, 58.0] {
+                        b.flat(v3(x, y, z - 13.0), v3(x, y, z + 13.0), v3(x, y + 2.0, z + 13.0), v3(x, y + 2.0, z - 13.0));
+                    }
                 }
                 b.ink(mat::LAMP, 0xdfe8ff);
-                b.flat(v3(-3.0, h - 2.4, z - 6.0), v3(3.0, h - 2.4, z - 6.0), v3(3.0, h - 2.4, z + 6.0), v3(-3.0, h - 2.4, z + 6.0));
+                for x in [-26.0f32, 0.0, 26.0] {
+                    b.flat(v3(x - 4.0, h - 2.4, z - 8.0), v3(x + 4.0, h - 2.4, z - 8.0), v3(x + 4.0, h - 2.4, z + 8.0), v3(x - 4.0, h - 2.4, z + 8.0));
+                }
             }
             // Pipes along the walls and a line down the middle of the floor.
             b.ink(mat::METAL, 0x8a6a40);
-            for (x, y, r) in [(-w + 2.4, 27.0f32, 1.3f32), (-w + 2.0, 31.0, 0.8), (w - 2.4, 9.0, 1.5)] {
+            for (x, y, r) in [(-w + 3.0, 40.0f32, 1.9f32), (-w + 2.4, 46.0, 1.1), (w - 3.2, 11.0, 2.2), (w - 2.4, 38.0, 1.2)] {
                 b.rod(v3(x, y, -a), v3(x, y, -e), r, r, 7);
             }
             b.ink(mat::LAMP, 0x20c0ff);
-            b.flat(v3(-0.5, 0.15, -a), v3(0.5, 0.15, -a), v3(0.5, 0.15, -e), v3(-0.5, 0.15, -e));
+            // Three lines, so that the eye has something to hold on to in so wide a room.
+            for x in [-w * 0.55, 0.0, w * 0.55] {
+                let n = ((e - a) / 200.0).ceil() as i32;
+                for i in 0..n {
+                    let (z0, z1) = (-mix(a, e, i as f32 / n as f32), -mix(a, e, (i + 1) as f32 / n as f32));
+                    b.flat(v3(x - 0.6, 0.15, z0), v3(x + 0.6, 0.15, z0), v3(x + 0.6, 0.15, z1), v3(x - 0.6, 0.15, z1));
+                }
+            }
         };
         stretch(b, -30.0, mid - HALL);
         stretch(b, mid + HALL, long + 30.0);
@@ -185,41 +196,49 @@ impl Spots {
             b.flat(v3(w, 0.0, z), v3(hw, 0.0, z), v3(hw, hh, z), v3(w, hh, z));
             b.flat(v3(-w, h, z), v3(w, h, z), v3(w, hh, z), v3(-w, hh, z));
         }
-        for i in 0..9 {
-            let z = mix(z0, z1, (i as f32 + 0.5) / 9.0);
+        for i in 0..13 {
+            let z = mix(z0, z1, (i as f32 + 0.5) / 13.0);
             b.ink(mat::HULL, 0x6a6e6c);
-            for x in [-hw + 2.0, hw - 2.0] {
-                walls(b, v3(x - 2.0, 0.0, z - 2.0), v3(x + 2.0, hh, z + 2.0));
+            for x in [-hw + 3.0, hw - 3.0] {
+                walls(b, v3(x - 3.0, 0.0, z - 3.0), v3(x + 3.0, hh, z + 3.0));
             }
             slab(b, v3(-hw, hh - 5.0, z - 1.5), v3(hw, hh - 2.0, z + 1.5));
             b.ink(mat::LAMP, 0xfff0d0);
-            for x in [-60.0f32, 0.0, 60.0] {
-                b.flat(v3(x - 9.0, hh - 5.3, z - 3.0), v3(x + 9.0, hh - 5.3, z - 3.0), v3(x + 9.0, hh - 5.3, z + 3.0), v3(x - 9.0, hh - 5.3, z + 3.0));
+            for x in [-130.0f32, -65.0, 0.0, 65.0, 130.0] {
+                b.flat(v3(x - 13.0, hh - 5.3, z - 5.0), v3(x + 13.0, hh - 5.3, z - 5.0), v3(x + 13.0, hh - 5.3, z + 5.0), v3(x - 13.0, hh - 5.3, z + 5.0));
             }
             b.ink(mat::LAMP, 0xff3a18);
-            for x in [-hw + 4.2, hw - 4.2] {
-                b.flat(v3(x, 40.0, z - 1.0), v3(x, 40.0, z + 1.0), v3(x, 62.0, z + 1.0), v3(x, 62.0, z - 1.0));
+            for x in [-hw + 6.2, hw - 6.2] {
+                b.flat(v3(x, 60.0, z - 1.6), v3(x, 60.0, z + 1.6), v3(x, 110.0, z + 1.6), v3(x, 110.0, z - 1.6));
             }
         }
-        // Tanks and crates along the hall.
-        for i in 0..6 {
-            let z = mix(z0, z1, (i as f32 + 0.5) / 6.0) + 12.0;
-            for x in [-78.0f32, 78.0] {
+        // Tanks along the hall, taller ones behind, and walks that cross high above them.
+        for i in 0..9 {
+            let z = mix(z0, z1, (i as f32 + 0.5) / 9.0) + 12.0;
+            for (x, r, high) in [(-112.0f32, 15.0f32, 34.0f32), (112.0, 15.0, 34.0), (-160.0, 19.0, 72.0), (160.0, 19.0, 72.0)] {
                 b.at(M34 { x: v3(1.0, 0.0, 0.0), y: v3(0.0, 0.0, -1.0), z: UP, t: v3(x, 0.0, z) });
-                b.ink(mat::HULL, if i % 2 == 0 { 0xb8bab4 } else { 0x8a4a30 });
-                b.lathe(&[(12.0, 0.0), (12.0, 24.0), (9.0, 29.0), (0.0, 31.0)], 16, false);
+                b.ink(mat::HULL, if (i + (r > 16.0) as i32) % 2 == 0 { 0xb8bab4 } else { 0x8a4a30 });
+                b.lathe(&[(r, 0.0), (r, high), (r * 0.75, high + r * 0.4), (0.0, high + r * 0.55)], 16, false);
                 b.at(IDENT);
             }
         }
+        for k in 0..4 {
+            let z = mix(z0, z1, (k as f32 + 0.5) / 4.0) + 45.0;
+            b.ink(mat::HULL, 0x5c6264);
+            slab(b, v3(-hw, 158.0, z - 4.0), v3(hw, 161.0, z + 4.0));
+            b.ink(mat::LAMP, 0xffb060);
+            for e in [z - 4.2, z + 4.2] {
+                b.flat(v3(-hw, 159.0, e), v3(hw, 159.0, e), v3(hw, 160.0, e), v3(-hw, 160.0, e));
+            }
+        }
         // What makes the way harder: gates half closed.
-        let gates = [(0.17f32, -w, 0.0f32, -20.0f32, h), (0.17, 20.0, 0.0, w, h), (0.30, -w, 0.0, w, 24.0), (0.70, -w, 40.0, w, h), (0.83, -5.0, 0.0, 5.0, h)];
-        for (t, x0, y0, x1, y1) in gates {
+        for (t, x0, y0, x1, y1) in BARS {
             let z = -long * t;
             b.ink(mat::HULL, 0x8a7a30);
             slab(b, v3(x0, y0, z - 2.5), v3(x1, y1, z + 2.5));
             b.ink(mat::LAMP, 0xff4a10);
             for e in [z - 2.7, z + 2.7] {
-                if x1 - x0 > 60.0 {
+                if x1 - x0 > 100.0 {
                     let y = if y0 > 0.0 { y0 + 1.0 } else { y1 - 1.0 };
                     b.flat(v3(x0, y - 0.6, e), v3(x1, y - 0.6, e), v3(x1, y + 0.6, e), v3(x0, y + 0.6, e));
                 } else {
@@ -249,7 +268,7 @@ impl Spots {
                 b.flat(v3(o[k].0, o[k].1, -a), v3(o[k + 1].0, o[k + 1].1, -a), v3(o[k + 1].0, o[k + 1].1, -e), v3(o[k].0, o[k].1, -e));
             }
         }
-        let mut boxes = [(ZERO, ZERO); 24];
+        let mut boxes = [(ZERO, ZERO); 32];
         let mut n = 0;
         let mut add = |lo: V3, hi: V3| {
             boxes[n] = (lo, hi);
@@ -270,7 +289,11 @@ impl Spots {
             add(v3(w, 0.0, z - 4.0), v3(hw, hh, z + 4.0));
             add(v3(-w, h, z - 4.0), v3(w, hh, z + 4.0));
         }
-        for (t, x0, y0, x1, y1) in gates {
+        for k in 0..4 {
+            let z = mix(z0, z1, (k as f32 + 0.5) / 4.0) + 45.0;
+            add(v3(-hw, 158.0, z - 4.0), v3(hw, 161.0, z + 4.0));
+        }
+        for (t, x0, y0, x1, y1) in BARS {
             add(v3(x0, y0, -long * t - 2.5), v3(x1, y1, -long * t + 2.5));
         }
         self.close(b, s, TUNNEL, &boxes[..n]);
@@ -279,15 +302,16 @@ impl Spots {
         b.begin();
         b.ink(mat::METAL, 0x9a9ea2);
         b.at(M34 { x: v3(1.0, 0.0, 0.0), y: v3(0.0, 0.0, -1.0), z: UP, t: ZERO });
-        b.lathe(&[(16.0, 0.0), (15.0, 4.0), (7.0, 9.0), (5.0, 26.0)], 20, false);
-        b.lathe(&[(5.0, 66.0), (7.0, 84.0), (10.0, 112.0), (14.0, 120.0)], 20, false);
-        for y in [30.0f32, 38.0, 54.0, 62.0] {
-            let r = 16.0 - abs(y - 46.0) * 0.35;
+        b.lathe(&[(24.0, 0.0), (22.0, 6.0), (9.0, 16.0), (6.0, HEART - 24.0)], 20, false);
+        b.lathe(&[(6.0, HEART + 24.0), (9.0, HALL_H - 60.0), (14.0, HALL_H - 14.0), (22.0, HALL_H)], 20, false);
+        for d in [-18.0f32, -9.0, 9.0, 18.0] {
+            let y = HEART + d;
+            let r = 20.0 - abs(d) * 0.35;
             b.lathe(&[(r, y - 1.2), (r + 2.0, y), (r, y + 1.2), (r - 2.0, y), (r, y - 1.2)], 24, true);
         }
         b.ink(mat::LAMP, 0x30c8ff);
         b.at(IDENT);
-        b.ball(v3(0.0, 46.0, 0.0), v3(11.0, 11.0, 11.0), 12);
+        b.ball(v3(0.0, HEART, 0.0), v3(14.0, 14.0, 14.0), 12);
         b.ink(mat::METAL, 0x5a5e62);
         for k in 0..4 {
             let a = 0.5 * PI * k as f32 + 0.4;
