@@ -1,5 +1,5 @@
 // planes.mjs [NUMBER..] : what each type really does in the air, beside what its table asks for: top speed low and high, time to get there, load, turn and roll
-import { core } from './core.mjs'; import { JETS } from '../web/v17/text.js'; const NAME = JETS.map(j => j.join(' ')), g = await core(), r = g.report, I = g.input, step = () => g.call('step', 16667), look = () => g.call('stage', 64, 36, 64, 36, 32);
+import { core } from './core.mjs'; import { JETS } from '../web/v18/text.js'; const NAME = JETS.map(j => j.join(' ')), g = await core(), r = g.report, I = g.input, step = () => g.call('step', 16667), look = () => g.call('stage', 64, 36, 64, 36, 32);
 const start = (h, v) => { I.fill(0); g.call('start', 5, 1); step(); g.call('command', 10, -30000, h, 0); g.call('command', 11, 270, v, 0); I[3] = 1; I[18] = 1; }; let bad = 0;
 for (const k of (process.argv.length > 2 ? process.argv.slice(2).map(Number) : NAME.map((_, i) => i).filter(i => i !== 10))) {
   g.jet = k; const T = g.type(k), run = (h, v, most) => { start(h, v); let t = 0, top = 0, last = 0, when = 0; const m = []; for (; t < most; t += 1 / 60) { step(); if (Math.round(t * 60) % 60 === 0) { look(); m.push([t, r[3], r[0]]); } } const end = m.at(-1); return { mach: end[1], kmh: end[2] * 3.6, when: m.find(q => q[1] > end[1] * .97)[0] }; };

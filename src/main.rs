@@ -58,7 +58,7 @@ pub struct World {
     pub kinds: [u32; jet::MOST],
     /// The weather that the page asks for: 0 as the flight has it, 1 dry, 2 rain, 3 a storm.
     pub weather: u32,
-    /// A mission for a real place, laid out by web/v17/sortie.js: its number, how many posts, fighters at first and
+    /// A mission for a real place, laid out by web/v18/sortie.js: its number, how many posts, fighters at first and
     /// later, where it is about (5..8), where one begins in the air and which way (8..12), how many cruise missiles,
     /// the sun and clouds and night (13..17), whence the missiles come; from 24 on six numbers for each post.
     pub plan: [f32; 260],
@@ -200,7 +200,7 @@ pub fn api_hear(w: &mut World, n: u32) {
 pub fn api_dress(w: &mut World, mine: u32, mission: u32) -> u32 {
     scene::dress(w, mine, mission)
 }
-/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v17/core.js for the order.
+/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v18/core.js for the order.
 #[inline(never)]
 pub fn api_type(_w: &mut World, k: u32, what: u32) -> i32 {
     let (p, s) = (hangar::plan(k), hangar::spec(k));
@@ -233,6 +233,8 @@ kernels! {
     api_k_haze = kern::haze, Pix;
     api_k_roll = sea::roll, Pix, n;
     api_k_see = kern::see, Pix;
+    api_k_coat = kern::coat, Pix;
+    api_k_earth = kern::earth, Pix;
     api_k_sun = kern::sun, Pix;
     api_k_soft = kern::soft, Pix;
     api_k_shine = kern::shine, Pix;
@@ -285,7 +287,7 @@ fn main() {
         api_hear(w, n as u32);
         api_stage(w, 8, 8, 8, 8, 0);
         println!("{}", api_command(w, 0, 0, 0, 0));
-        for f in [api_k_sky, api_k_env, api_k_haze, api_k_see, api_k_sun, api_k_soft, api_k_shine, api_k_blend, api_k_clouds, api_k_drift, api_k_compose, api_k_steady, api_k_meter, api_k_develop] {
+        for f in [api_k_sky, api_k_env, api_k_haze, api_k_see, api_k_coat, api_k_earth, api_k_sun, api_k_soft, api_k_shine, api_k_blend, api_k_clouds, api_k_drift, api_k_compose, api_k_steady, api_k_meter, api_k_develop] {
             f(w, p, n as u32, n as u32);
         }
         for f in [api_k_roll, api_k_calm, api_k_shrink, api_k_spread] {

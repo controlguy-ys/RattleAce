@@ -1175,6 +1175,10 @@ fn scatter(s: &mut Stage, eye: V3, land: &land::Land) {
             let (x, z) = ((i as f32 + unit(h)) * STEP, (j as f32 + unit(h.wrapping_mul(0x9E37_79B1))) * STEP);
             // Woods and clearings, and now and then a tree by itself.
             let thick = land::woods(x, z);
+            // Where there are fields only a few are left, as the card paints it.
+            let n = land::upward(land, x, z, 20.0);
+            let g = height(land, x, z);
+            let thick = thick - 0.13 * smooth(0.030, 0.010, 1.0 - n.y) * smooth(190.0, 130.0, g) * smooth(3.0, 9.0, g);
             let dice = (h >> 4 & 255) as f32 * (1.0 / 255.0);
             if dice > smooth(0.500, 0.560, thick) * mix(0.94, 0.10, c.dry) + 0.055 || count >= most {
                 continue;

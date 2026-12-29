@@ -4,8 +4,8 @@
 use crate::gpu::*;
 use crate::math::*;
 
-pub const MAX_TRIS: usize = 872_000;
-pub const MAX_NODES: usize = 290_000;
+pub const MAX_TRIS: usize = 1_000_000;
+pub const MAX_NODES: usize = 330_000;
 pub const MAX_MESHES: usize = 328;
 pub const SOUP: usize = 200_000;
 pub const LEAF: u32 = 0x8000_0000;

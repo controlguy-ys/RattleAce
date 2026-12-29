@@ -9,14 +9,15 @@
 | ![공중요새](docs/fortress.jpg) | ![장갑열차](docs/train.jpg) |
 | ![초대형 폭격기](docs/bombers.jpg) | ![폭풍 속의 전함](docs/battleship.jpg) |
 | ![폭격기의 최후](docs/explosion.jpg) | ![숲과 바다 사이의 도시](docs/forest.jpg) |
+| ![저마다 다르게 쪼갠 밭](docs/fields.jpg) | ![항공모함](docs/carrier.jpg) |
 | ![해 질 녘의 도시](docs/city.jpg) | ![빌딩 사이](docs/canyon.jpg) |
 | ![밤의 강](docs/neon.jpg) | ![조종석](docs/cockpit.jpg) |
-| ![고원 호수](docs/lake.jpg) | ![항공모함](docs/carrier.jpg) |
-| ![비 오는 날의 조종석](docs/rain.jpg) | ![서울](docs/seoul.jpg) |
+| ![고원 호수](docs/lake.jpg) | ![비 오는 날의 조종석](docs/rain.jpg) |
+| ![서울](docs/seoul.jpg) | |
 
 ## 실행
 
-빌드한 파일이 `web/v17`에 들어 있어 Node.js만 있으면 된다.
+빌드한 파일이 `web/v18`에 들어 있어 Node.js만 있으면 된다.
 
 ```
 node tools/serve.mjs
@@ -191,7 +192,7 @@ src/*.rs ─ Rattle 컴파일러(WSL) ─ IR ─┬─ backend/ir2wasm.mjs ─ W
 | `game.rs`, `scene.rs` | 무장과 임무 진행 / 카메라, 부품 배치, 입자, HUD용 보고 |
 | `net.rs` | 최대 8인이 함께 나는 엔진. **보류 중이라 게임에서는 쓰지 않는다**([설계와 상태](docs/multiplayer.md)) |
 | `jet.rs`, `pit.rs`, `props.rs`, `mesh.rs` | 기체, 조종석, 소품, 도형과 상자 나무 |
-| `kern.rs`, `film.rs` | 1차 광선 → 그림자 → 간접광 → 반사 → 누적·잡음 제거 → 구름 → 합성 → 업스케일 → 블룸 → 현상 |
+| `kern.rs`, `film.rs` | 1차 광선 → 물건의 재질과 땅의 재질 → 그림자 → 간접광 → 반사 → 누적·잡음 제거 → 구름 → 합성 → 업스케일 → 블룸 → 현상 |
 | `air.rs`, `cloud.rs`, `sea.rs`, `land.rs`, `shade.rs` | 대기 산란, 볼류메트릭 구름, FFT 파도와 높이가 있는 너울, 배의 항적, 지형 광선, 재질 |
 | `smoke.rs`, `leaves.rs` | 속까지 광선으로 따라가는 연기와 불, 서로 드리우는 그늘 / 땅 위로 솟은 숲 |
 | `rail.rs` | 장갑열차의 철로: 가장 완만한 길 찾기, 곡선, 다리와 절토 |
@@ -203,6 +204,10 @@ src/*.rs ─ Rattle 컴파일러(WSL) ─ IR ─┬─ backend/ir2wasm.mjs ─ W
 거울은 `jet.rs`의 `bow()` 곡선을 따라 붙는다. 구름 잡음은 GPU가 한 번 굽고 `card.js`가 버퍼 끝에서부터 위치를 계산해 복사하므로 `cloud::Bake`의 크기와 패딩이 16바이트 배수여야 한다.
 
 가까운 것과 먼 것은 다르게 그린다. 눈에서 약 400m 안의 숲에는 나무와 바위가 입체로 서고, 130m 안에서는 가지까지 나온다. 잎 덩어리 사이의 틈으로는 광선이 지나간다. 그 밖의 숲은 약 3km까지 광선이 나무 지붕의 높이를 따라가며 그리고, 더 멀면 땅의 색으로만 남는다.
+
+밭, 강판, 골목은 같은 칸을 늘어놓지 않는다. 큰 조각을 불균등하게 거듭 쪼개는 `shade.rs`의 `parcel()`이 셋을 함께 만들고, 전투기의 외판은 `paint.js`의 `cut()`이 같은 방식으로 자른다. 난수는 모두 장소에서 나오므로 같은 곳은 언제나 같다. 되풀이되는 잡음은 층마다 돌려 놓고 위층이 아래층을 밀어 주기를 감춘다.
+
+셰이더는 처음 한 번 번역해야 하고, 한 커널이 커지면 그 시간이 크기보다 빨리 는다. 그래서 1차 광선과 재질이 나뉘어 있고, 반사와 간접광은 `thing::<false>`로 간단한 재질만 본다. 커널에 무언가를 크게 더했으면 캐시가 없는 상태에서 `card.took`을 확인한다.
 
 연기와 불은 공 하나마다 3~7걸음으로 속을 따라가고, 공끼리의 그늘과 불빛은 프로세서가 칸을 나눠 미리 센다. 화면을 가득 채워도 버티도록 절반 해상도로 그린 뒤 뒤에 있는 것의 거리에 맞춰 키운다.
 
@@ -221,7 +226,7 @@ bash build.sh                                # 나머지
 
 `--unproved` 빌드이므로 Rattle의 안전성 증명은 적용되지 않는다.
 
-웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v17` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
+웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v18` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
 
 ## 시험
 
@@ -263,4 +268,4 @@ bash build.sh                                # 나머지
 
 ## 다른 저작물
 
-`web/v17/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.
+`web/v18/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.

@@ -160,7 +160,7 @@ pub fn heave(l: &mut Live) {
 pub fn swell(l: &Live, x: f32, z: f32, size: f32) -> (f32, f32, f32) {
     let (mut h, mut sx, mut sz) = (0.0, 0.0, 0.0);
     let mut k = 0;
-    while k < 5 {
+    while k < l.n4 + 1 {
         let q = l.swell[k as usize];
         let a = q[0] * x + q[1] * z - q[3];
         let keep = q[2] * sat(1.6 - size * (abs(q[0]) + abs(q[1])) * 0.55);
@@ -184,7 +184,7 @@ pub fn meet(l: &Live, d: V3, t: f32, fine: f32, r: f32, high: f32) -> f32 {
     let above = |t: f32| o.y + d.y * t + t * t * bend - swell(l, o.x + d.x * t, o.z + d.z * t, size).0;
     let (mut a, mut ha) = (from, above(from));
     let mut k = 0;
-    while k < 13 {
+    while k < l.n8 as i32 + 5 {
         let b = from + step * (k as f32 + 0.5 + 0.5 * r);
         let hb = above(b);
         if hb < 0.0 {

@@ -83,9 +83,10 @@ fn ink(w: &World, who: u32, k: u32) -> u32 {
     }
 }
 
-/// The thing that a ray met. `size` is how large a point of the picture is there.
+/// The thing that a ray met. `size` is how large a point of the picture is there. What only mirrors and light see, not
+/// `FULL`, does without the finer points.
 #[inline(always)]
-pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> Spot {
+pub fn thing<const FULL: bool>(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> Spot {
     let q = &w.live.things[id as usize];
     let (t, f) = (&w.shapes.tris[tri as usize], &w.shapes.faces[tri as usize]);
     let c = 1.0 - u - v;
@@ -204,9 +205,13 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
         s.color = v3(0.86, 0.88, 0.88);
     }
     if m == mat::STEEL || m == mat::ALLOY {
-        let e = plates(w, &mut s, p, ln, size, m == mat::ALLOY);
-        if e.dot(e) > 1e-6 {
-            s.n = (s.n + turn(e) * e.len()).norm();
+        if FULL {
+            let e = plates(w, &mut s, p, ln, size, m == mat::ALLOY);
+            if e.dot(e) > 1e-6 {
+                s.n = (s.n + turn(e) * e.len()).norm();
+            }
+        } else {
+            s.color = s.color * 0.85;
         }
     }
     if m == mat::HULL {
@@ -261,57 +266,19 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
         s.glow = g * 2.2;
     }
     // Real houses stand at any angle.
-    let turned = w.land.chart.real != 0;
-    if m == mat::TOWER {
-        let across = if turned { p.x * ln.z - p.z * ln.x } else if abs(ln.x) > abs(ln.z) { p.z } else { p.x };
-        let (u, v) = (across * (1.0 / 1.8), p.y * (1.0 / 4.2));
-        let (fu, fv) = (fract(u), fract(v));
-        let near = smooth(0.9, 0.2, size);
-        let r = hash2(u.floor() as i32, v.floor() as i32 * 7 + f.color as i32);
-        // Each pane hangs a little askew, so that what they mirror is broken.
-        let (e1, e2) = ((r & 255) as i32 as f32 * 0.0039 - 0.5, (r >> 8 & 255) as i32 as f32 * 0.0039 - 0.5);
-        s.n = (s.n + v3(e1, e2 * 0.7, e2 - e1 * 0.4) * (0.012 * near)).norm();
-        s.metal = 0.62;
-        s.rough = mix(0.10, 0.03, near);
-        s.color = s.color * 3.4 * (0.86 + 0.28 * ((r >> 16 & 255) as i32 as f32 * 0.0039));
-        let frame = max(smooth(0.06, 0.03, min(fu, 1.0 - fu)), smooth(0.20, 0.17, fv)) * near;
-        s.color = mix3(s.color, v3(0.05, 0.053, 0.058), frame);
-        s.rough = mix(s.rough, 0.45, frame);
-        s.metal = mix(s.metal, 0.2, frame);
-        // At night some floors work late, each office with its own light.
-        let late = hash2(v.floor() as i32, (across * 0.11).floor() as i32 + f.color as i32);
-        if w.live.night > 0.0 && late % 9 < 2 {
-            let k = (1.0 - frame) * w.live.night * (0.25 + 0.75 * ((late >> 8 & 255) as i32 as f32 * 0.0039));
-            let warm = if late >> 16 & 7 < 5 { v3(1.0, 0.70, 0.40) } else if late >> 16 & 7 == 5 { v3(0.45, 0.80, 1.0) } else { v3(1.0, 0.35, 0.65) };
-            s.color = mix3(s.color, warm * 0.55, 0.75 * k);
-            s.glow = k * 0.9;
-            s.metal = s.metal * (1.0 - 0.6 * k);
-        }
-    }
-    if m == mat::HOUSE {
-        // Floors and windows, for each house its own. The corner's color picks one of the faces.
-        let own = f.color ^ f.color >> 9;
-        let across = if turned { p.x * ln.z - p.z * ln.x } else if abs(ln.x) > 0.5 { p.z } else { p.x };
-        let (wide, tall) = (2.3 + (own & 3) as i32 as f32 * 0.55, 3.1 + (own >> 2 & 3) as i32 as f32 * 0.25);
-        let (fx, fy) = (fract(across / wide), fract(p.y / tall));
-        if abs(ln.y) < 0.5 {
-            let fade = smooth(1.6, 0.4, size);
-            let rim = 0.06 + (own >> 4 & 3) as i32 as f32 * 0.05;
-            let glass = smooth(rim, rim + 0.04, fx) * smooth(1.0 - rim, 0.96 - rim, fx) * smooth(0.24, 0.28, fy) * smooth(0.86, 0.82, fy);
-            let glass = mix(0.45, glass, fade);
-            s.color = mix3(s.color, v3(0.018, 0.026, 0.032), glass * 0.92);
-            s.rough = mix(0.8, 0.12, glass);
-            let r = hash2((across / wide).floor() as i32, (p.y / tall).floor() as i32 + f.color as i32);
-            let floor = hash2((p.y / tall).floor() as i32, f.color as i32) >> 5 & 7;
-            if w.live.night > 0.0 && r & 15 < if floor == 0 { 13 } else { 3 } {
-                let k = glass * w.live.night * (0.25 + 0.75 * ((r >> 8 & 255) as i32 as f32 * 0.0039));
-                let warm = if r >> 16 & 15 < 11 { v3(1.0, 0.60, 0.27) } else if r >> 16 & 15 < 14 { v3(0.60, 0.85, 1.0) } else { neon(r >> 20) };
-                s.glow = k * 0.95;
-                s.color = mix3(s.color, warm * 0.6, 0.8 * k);
-            }
+    if m == mat::TOWER || m == mat::HOUSE {
+        // Along the wall, whichever way it stands. A round one counts as flat from edge to edge.
+        let k = t.e.cross(t.f).norm();
+        let k = if k.dot(ln) < 0.0 { -k } else { k };
+        let across = if abs(k.x) > 0.999 { p.z } else if abs(k.z) > 0.999 { p.x } else { p.x * k.z - p.z * k.x };
+        if !FULL {
+            wall_far(w, &mut s, f.color, across, p, abs(ln.y) > 0.5, m == mat::TOWER);
+        } else if abs(ln.y) > 0.5 && m == mat::HOUSE {
+            roof(w, &mut s, p, f, t, pu, pv, size);
+        } else if m == mat::HOUSE {
+            facade(w, &mut s, f.color, across, p, (1.0 - pv) * high, size);
         } else {
-            s.rough = 0.9;
-            s.color = s.color * 0.55;
+            curtain(w, &mut s, f.color, across, p, size);
         }
     }
     if q.flags & flag::TOWN != 0 && (m == mat::HOUSE || m == mat::TOWER) && abs(ln.y) < 0.5 && long > 7.0 && w.live.night > 0.0 {
@@ -393,6 +360,183 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
     s
 }
 
+/// A wall as a mirror shows it: how dark its windows make it, and which of them are lit.
+#[inline(always)]
+fn wall_far(w: &World, s: &mut Spot, color: u32, across: f32, p: V3, flat: bool, glassy: bool) {
+    s.rough = 0.8;
+    if flat {
+        s.color = s.color * 0.55;
+        return;
+    }
+    let (u, v) = (across * (1.0 / 3.0), p.y * (1.0 / 3.6));
+    let (fu, fv) = (fract(u), fract(v));
+    let r = hash2(u.floor() as i32, v.floor() as i32 + color as i32);
+    if glassy {
+        (s.metal, s.rough) = (0.62, 0.10);
+        s.color = s.color * (2.9 + (r & 255) as i32 as f32 * 0.0030);
+    } else {
+        s.color = mix3(s.color * 0.85, v3(0.018, 0.026, 0.032), if min(fu, 1.0 - fu) > 0.2 && fv > 0.25 && fv < 0.85 { 0.9 } else { 0.0 });
+    }
+    let floor = hash2(v.floor() as i32, color as i32) >> 5 & 7;
+    if w.live.night > 0.0 && r >> 4 & 15 < if floor == 0 { 13 } else { 3 } && min(fu, 1.0 - fu) > 0.2 && fv > 0.25 && fv < 0.85 {
+        let k = w.live.night * (0.25 + 0.75 * ((r >> 8 & 255) as i32 as f32 * 0.0039));
+        s.color = mix3(s.color, if r >> 16 & 15 < 11 { v3(1.0, 0.60, 0.27) } else { v3(0.60, 0.80, 1.0) } * 0.6, 0.8 * k);
+        s.glow = k * 0.95;
+        s.metal = s.metal * (1.0 - 0.6 * k);
+    }
+}
+/// A wall with windows. Every house has a rhythm of its own, and breaks it here and there: by a stair without windows, a
+/// floor of machines, shutters and blinds.
+#[inline(always)]
+fn facade(w: &World, s: &mut Spot, color: u32, across: f32, p: V3, below: f32, size: f32) {
+    let own = hash2(color as i32, 5);
+    let style = own % 7;
+    let (wide, tall) = (2.2 + (own >> 4 & 7) as i32 as f32 * 0.24, 3.0 + (own >> 8 & 3) as i32 as f32 * 0.27);
+    let (cu, cv) = (across / wide, p.y / tall);
+    let (iu, iv) = (cu.floor(), cv.floor());
+    let (fx, fy) = (cu - iu, cv - iv);
+    let r = hash2(iu as i32, iv as i32 + color as i32);
+    let column = hash2(iu as i32, color as i32);
+    let show = smooth(1.6, 0.4, size);
+    let e = clamp(size / wide * 0.7, 0.02, 0.2);
+    let slot = |x: f32, a: f32, b: f32| smooth(a - e, a + e, x) * smooth(b + e, b - e, x);
+    let odd = iu as i32 & 1 == 1;
+    let rim = 0.08 + (own >> 10 & 3) as i32 as f32 * 0.055;
+    let mut glass = 0.0;
+    let mut mean = 0.45;
+    let mut deep = 0.0;
+    if style == 0 {
+        glass = slot(fx, rim, 1.0 - rim) * slot(fy, 0.25, 0.84);
+    } else if style == 1 {
+        // Bands of glass from pier to pier.
+        let pier = 4 + (own >> 12 & 3) as i32;
+        glass = slot(fy, 0.34, 0.86) * if (iu as i32).rem_euclid(pier) == 0 { slot(fx, 0.34, 1.2) } else { 1.0 - 0.5 * smooth(0.05, 0.0, fx) * show };
+        mean = 0.48;
+    } else if style == 2 {
+        // Tall slots, one above the other.
+        glass = slot(fx, 0.26, 0.76) * (1.0 - 0.75 * smooth(0.16, 0.12, fy));
+    } else if style == 3 && odd {
+        // Balconies: a rail before a deep shadow.
+        deep = slot(fx, 0.05, 0.95) * slot(fy, 0.10, 0.90);
+        glass = deep * smooth(0.36, 0.40, fy);
+        mean = 0.55;
+    } else if style == 4 {
+        // Two and two.
+        glass = if odd { slot(fx, 0.02, 0.62) } else { slot(fx, 0.38, 0.98) } * slot(fy, 0.22, 0.82);
+        mean = 0.36;
+    } else if style == 5 {
+        // Large panes with a cross in each.
+        glass = slot(fx, 0.05, 0.95) * slot(fy, 0.14, 0.92) * (1.0 - 0.8 * show * max(smooth(0.03, 0.01, abs(fx - 0.5)), smooth(0.03, 0.01, abs(fy - 0.62))));
+        mean = 0.66;
+    } else {
+        // Narrow ones and wide ones by turns.
+        let k = column >> 4 & 3;
+        glass = slot(fx, 0.30 - 0.08 * k as i32 as f32, 0.70 + 0.08 * k as i32 as f32) * slot(fy, 0.24, 0.80);
+        mean = 0.30;
+    }
+    // Where the rhythm breaks.
+    let far = smooth(4.5, 1.5, size);
+    let mut blank = 0.0;
+    if column & 15 == 0 || (iv as i32).rem_euclid(9 + (own >> 14 & 7) as i32) == 3 && own >> 17 & 3 != 0 || below < 1.6 {
+        blank = far;
+    }
+    if r >> 20 & 15 == 0 {
+        blank = max(blank, 0.85 * show);
+    }
+    let group = (hash2((cu * 0.21).floor() as i32, (cv * 0.27).floor() as i32 + color as i32) & 255) as i32 as f32 * 0.0039 - 0.5;
+    let glass = mix(mean * (1.0 + 0.5 * group * smooth(12.0, 4.0, size)), glass, show) * (1.0 - blank);
+    // The wall itself: weather from above, and dirt that runs down below the sills.
+    let (mut n, mut m, mut d) = (0.5, 0.5, 0.5);
+    if size < 7.0 {
+        (n, m) = noise(w, across * 0.031, p.y * 0.013, color as i32 as f32 * 0.0137);
+        d = noise(w, across * 0.29, p.y * 0.017, 0.4).0;
+    }
+    let wall = s.color * ((0.72 + 0.42 * n + 0.16 * m) * (1.0 - 0.26 * smooth(0.45, 0.80, d) * far) * (1.0 - 0.18 * smooth(6.0, 0.0, below)));
+    let wall = wall * (1.0 - 0.35 * show * smooth(0.05, 0.02, fy) * (own >> 19 & 1) as i32 as f32);
+    // Behind the glass it is dark, or a blind hangs down to somewhere.
+    let blind = if r >> 24 & 3 == 0 { smooth(0.95 - (r >> 12 & 255) as i32 as f32 * 0.0028, 0.97 - (r >> 12 & 255) as i32 as f32 * 0.0028, fy) * show } else { 0.0 };
+    let inside = mix3(v3(0.018, 0.026, 0.032), v3(0.16, 0.155, 0.14) * (0.5 + (r >> 8 & 15) as i32 as f32 * 0.05), blind);
+    s.color = mix3(wall, inside, glass * 0.92);
+    if deep > glass {
+        s.color = mix3(s.color, wall * 1.25, (deep - glass) * show);
+    }
+    s.rough = mix(0.8, 0.12 + 0.3 * blind, glass);
+    let floor = hash2(iv as i32, color as i32) >> 5 & 7;
+    if w.live.night > 0.0 && r & 15 < if floor == 0 { 13 } else { 3 } {
+        let k = glass * w.live.night * (0.25 + 0.75 * ((r >> 8 & 255) as i32 as f32 * 0.0039));
+        let warm = if r >> 16 & 15 < 11 { v3(1.0, 0.60, 0.27) } else if r >> 16 & 15 < 14 { v3(0.60, 0.85, 1.0) } else { neon(r >> 20) };
+        s.glow = k * 0.95;
+        s.color = mix3(s.color, warm * 0.6, 0.8 * k);
+    }
+}
+/// A wall all of glass, with frames, floors and panes that differ from tower to tower.
+#[inline(always)]
+fn curtain(w: &World, s: &mut Spot, color: u32, across: f32, p: V3, size: f32) {
+    let own = hash2(color as i32, 9);
+    let (wide, tall) = (1.4 + (own & 7) as i32 as f32 * 0.27, 3.5 + (own >> 3 & 3) as i32 as f32 * 0.36);
+    let (u, v) = (across / wide, p.y / tall);
+    let (iu, iv) = (u.floor(), v.floor());
+    let (fu, fv) = (u - iu, v - iv);
+    let near = smooth(0.9, 0.2, size);
+    let r = hash2(iu as i32, iv as i32 * 7 + color as i32);
+    // Each pane hangs a little askew, so that what they mirror is broken.
+    let (e1, e2) = ((r & 255) as i32 as f32 * 0.0039 - 0.5, (r >> 8 & 255) as i32 as f32 * 0.0039 - 0.5);
+    s.n = (s.n + v3(e1, e2 * 0.7, e2 - e1 * 0.4) * (0.012 * near)).norm();
+    s.metal = 0.62;
+    s.rough = mix(0.10, 0.03, near);
+    // Whole offices have their blinds down or up, which one sees from far away.
+    let part = hash2((u * 0.17).floor() as i32, (v * 0.34).floor() as i32 + color as i32);
+    let tone = 0.80 + 0.40 * ((part & 255) as i32 as f32 * 0.0039);
+    s.color = s.color * 3.4 * mix(1.0, tone, smooth(8.0, 2.5, size)) * (0.88 + 0.24 * ((r >> 16 & 255) as i32 as f32 * 0.0039));
+    let sill = 0.12 + (own >> 5 & 3) as i32 as f32 * 0.09;
+    let post = if own >> 7 & 3 == 0 { 0.0 } else { smooth(0.07, 0.03, min(fu, 1.0 - fu)) };
+    let fin = if own >> 9 & 3 == 0 && (iu as i32).rem_euclid(4) == 0 { smooth(0.30, 0.24, fu) } else { 0.0 };
+    let frame = max(max(post, fin), smooth(sill + 0.03, sill, fv)) * near;
+    // Every so often a floor without glass.
+    let plant = if (iv as i32).rem_euclid(13 + (own >> 11 & 7) as i32) == 5 { smooth(5.0, 2.0, size) * (0.6 + 0.4 * smooth(0.3, 0.6, abs(fract(fv * 6.0) - 0.5) * 2.0)) } else { 0.0 };
+    let frame = max(frame, plant);
+    s.color = mix3(s.color, if own >> 13 & 3 == 0 { v3(0.20, 0.20, 0.19) } else { v3(0.05, 0.053, 0.058) }, frame);
+    s.rough = mix(s.rough, 0.45, frame);
+    s.metal = mix(s.metal, 0.2, frame);
+    // At night some floors work late, each office with its own light.
+    let late = hash2(iv as i32, (u * if own >> 15 & 1 == 0 { 0.25 } else { 0.5 }).floor() as i32 + color as i32);
+    if w.live.night > 0.0 && late % 9 < 2 {
+        // In each a few lamps are off, and the ceiling is brighter than the desks.
+        let lamp = if r >> 20 & 3 == 0 { 0.12 } else { 0.45 + (r >> 24) as i32 as f32 * 0.0022 };
+        let k = (1.0 - frame) * w.live.night * (0.20 + 0.55 * ((late >> 8 & 255) as i32 as f32 * 0.0039)) * lamp * mix(1.0, 0.55 + 0.75 * fv, near) * (1.0 - 0.6 * near * smooth(0.05, 0.02, min(fu, 1.0 - fu)));
+        let warm = if late >> 16 & 7 < 5 { v3(1.0, 0.70, 0.40) } else if late >> 16 & 7 == 5 { v3(0.45, 0.80, 1.0) } else { v3(1.0, 0.35, 0.65) };
+        s.color = mix3(s.color, warm * 0.55, 0.75 * k);
+        s.glow = k * 0.9;
+        s.metal = s.metal * (1.0 - 0.6 * k);
+    }
+}
+/// A flat roof: gravel, tar, paint or tin, with a wall around it, patches and puddles.
+#[inline(always)]
+fn roof(w: &World, s: &mut Spot, p: V3, f: &Face, t: &Tri, pu: f32, pv: f32, size: f32) {
+    let own = hash2(f.color as i32, 13);
+    let (e, g) = ((t.e.x * t.e.x + t.e.z * t.e.z).sqrt(), (t.f.x * t.f.x + t.f.z * t.f.z).sqrt());
+    let slant = max(e * e - g * g, g * g - e * e).sqrt();
+    let (lu, lv) = if g > e { (e, slant) } else { (slant, g) };
+    let d = min(min(pu, 1.0 - pu) * lu, min(pv, 1.0 - pv) * lv);
+    let (mut a, mut b, mut n) = (0.5, 0.5, 0.5);
+    if size < 7.0 {
+        (a, b) = noise(w, p.x * 0.041, 0.3, p.z * 0.041);
+        n = noise(w, p.x * 0.33, 0.6, p.z * 0.33).0;
+    }
+    let kind = own & 7;
+    let c = if kind < 2 { s.color * 0.55 } else if kind < 4 { v3(0.045, 0.046, 0.050) } else if kind == 4 { v3(0.30, 0.29, 0.27) } else if kind == 5 { v3(0.055, 0.125, 0.080) } else if kind == 6 { v3(0.17, 0.085, 0.055) } else { v3(0.12, 0.125, 0.13) };
+    let mut c = c * (0.62 + 0.45 * a + 0.35 * n);
+    // Sheets of tar or tin, laid side by side.
+    let q = if own >> 3 & 1 == 0 { p.x } else { p.z } * (1.0 / 4.6);
+    c = c * (1.0 - 0.25 * smooth(0.04, 0.02, abs(fract(q) - 0.5)) * smooth(0.5, 0.15, size) * (kind & 1) as i32 as f32);
+    c = c * (1.0 - 0.35 * smooth(0.55, 0.72, b));
+    let soft = max(size * 0.6, 0.06);
+    let wall = smooth(0.45 + soft, 0.45 - soft, d) * min(1.0, 0.7 / soft);
+    let shade = smooth(1.5 + soft, 0.4, d) * (1.0 - wall);
+    c = c * (1.0 - 0.45 * shade);
+    s.color = mix3(c, mix3(s.color, v3(0.36, 0.35, 0.33), 0.4), wall * smooth(5.0, 1.0, size));
+    s.rough = 0.92;
+}
 /// The skin of something huge: plate beside plate, each of a slightly different color, with seams, rivets and hatches, and
 /// the dirt of years drawn out along it. All of it has the size that it would have, so that one sees how large the rest
 /// is. Gives which way the surface leans, in the frame of the thing.
@@ -403,13 +547,11 @@ fn plates(w: &World, s: &mut Spot, p: V3, ln: V3, size: f32, air: bool) -> V3 {
     let side = !top && ax > az;
     // Along the plates and across them.
     let (a, b) = if top { (p.z, p.x) } else if side { (p.z, p.y) } else { (p.x, p.y) };
-    let (la, lb) = if air { (5.6, 2.1) } else { (7.2, 2.6) };
-    let row = (b / lb).floor();
-    let r = hash2(row as i32, if top { 5 } else if side { 11 } else { 23 });
-    let a1 = a / la + unit(r);
-    let col = a1.floor();
-    let h = hash2(col as i32, row as i32 ^ 77);
-    let (u, v) = ((a1 - col - 0.5) * la, (b / lb - row - 0.5) * lb);
+    let face = if top { 5u32 } else if side { 11 } else { 23 };
+    // Long strakes of a ship, and the smaller skins of an aircraft, none laid like bricks.
+    let l = if air { parcel(a, b, 11.0, 6.4, face, w.live.n4 as i32, 1.1, 0.0) } else { parcel(a, b, 19.0, 7.8, face, w.live.n4 as i32, 1.7, 0.0) };
+    let (h, u, v) = (l.id, l.du, l.dv);
+    let (la, lb) = (l.hu * 2.0, l.hv * 2.0);
     let one = unit(h);
     // From far away all of this is one color.
     let show = smooth(1.8, 0.5, size);
@@ -417,7 +559,7 @@ fn plates(w: &World, s: &mut Spot, p: V3, ln: V3, size: f32, air: bool) -> V3 {
     if h & 31 == 7 {
         k *= 1.0 + 0.32 * show;
     }
-    let (du, dv) = (la * 0.5 - abs(u), lb * 0.5 - abs(v));
+    let (du, dv) = (l.hu - abs(u), l.hv - abs(v));
     let e = max(size * 0.75, 0.035);
     let thin = min(0.045 / e, 1.0);
     let seam = (1.0 - smooth(0.4, 1.5, min(du, dv) / e)) * thin;
@@ -461,12 +603,15 @@ fn plates(w: &World, s: &mut Spot, p: V3, ln: V3, size: f32, air: bool) -> V3 {
         let rust = smooth(0.50, 0.80, g * 0.60 + q * 0.42) * if top { 0.35 } else { 0.75 };
         c = mix3(c, v3(0.105, 0.042, 0.018), rust * (0.55 + 0.45 * seam));
         s.rough = mix(s.rough, 0.88, rust);
-        if side && row as i32 & 3 == 1 && h >> 9 & 3 != 0 && size < 0.6 {
+        let row = (p.y * (1.0 / 5.2)).floor();
+        let hole = hash2((a * (1.0 / 4.3)).floor() as i32, row as i32 ^ 77);
+        if side && row as i32 & 1 == 1 && hole & 3 != 0 && hash2(row as i32, (a * (1.0 / 34.0)).floor() as i32) & 3 != 0 && size < 0.6 {
             // A porthole, with somebody behind it now and then.
+            let (u, v) = ((fract(a * (1.0 / 4.3)) - 0.5) * 4.3, (fract(p.y * (1.0 / 5.2)) - 0.5) * 5.2);
             let q = (u * u + v * v).sqrt();
             let glass = smooth(0.36 + e, 0.36 - e * 0.2, q);
             c = c * (1.0 - 0.45 * smooth(e + 0.09, 0.0, abs(q - 0.44)));
-            let on = h >> 12 & 1 == 0;
+            let on = hole >> 12 & 1 == 0;
             c = mix3(c, if on { v3(1.0, 0.62, 0.26) } else { v3(0.010, 0.013, 0.016) }, glass);
             s.rough = mix(s.rough, 0.10, glass);
             s.glow = if on { glass * (0.5 + 3.0 * w.live.night) } else { 0.0 };
@@ -647,6 +792,61 @@ fn strip(q: &Place, x: f32, z: f32, size: f32) -> (f32, V3, f32) {
     (on, mix3(c, h(0xe8e8e2), max(max(middle, sides), max(bars, aim)) * 0.9), lamp)
 }
 
+/// One of the pieces that something was split into: how far a place is from its middle, half its sides, how far
+/// it is to the nearest border, and its number.
+#[derive(Clone, Copy)]
+struct Piece {
+    du: f32,
+    dv: f32,
+    hu: f32,
+    hv: f32,
+    edge: f32,
+    id: u32,
+}
+/// Splits blocks of `w` by `h` again and again, never in the middle and not all of them equally often, so that a few large
+/// pieces lie among many small ones. Nothing becomes much narrower than `least`. With `slant` the cuts are not all at right angles.
+#[inline(always)]
+fn parcel(u: f32, v: f32, w: f32, h: f32, seed: u32, deep: i32, least: f32, slant: f32) -> Piece {
+    let j = (v / h).floor();
+    let r = hash2(j as i32, seed as i32);
+    let u = u / w + unit(r);
+    let i = u.floor();
+    let (x, y) = ((u - i) * w, v - j * h);
+    let mut id = hash2(i as i32 ^ (r >> 7) as i32, j as i32 + 31);
+    let (mut a0, mut a1, mut b0, mut b1) = (0.0, w, 0.0, h);
+    let mut edge = min(min(x, w - x), min(y, h - y));
+    let mut k = 0;
+    while k < deep {
+        let q = hash2(id as i32, k * 7 + 3);
+        let (lu, lv) = (a1 - a0, b1 - b0);
+        // Now and then it stays whole.
+        if k > 0 && q & 7 == 0 || max(lu, lv) < least * 2.4 {
+            break;
+        }
+        let at = 0.27 + (q >> 8 & 255) as i32 as f32 * 0.0018;
+        let lean = 0.62 + (q >> 16 & 255) as i32 as f32 * 0.0030;
+        let tilt = ((q >> 24) as i32 as f32 * 0.0078 - 1.0) * slant;
+        let first = if lu * lean > lv {
+            let m = mix(a0, a1, at);
+            let to = x - m - (y - (b0 + b1) * 0.5) * tilt;
+            edge = min(edge, abs(to));
+            let f = to < 0.0;
+            if f { a1 = m } else { a0 = m }
+            f
+        } else {
+            let m = mix(b0, b1, at);
+            let to = y - m - (x - (a0 + a1) * 0.5) * tilt;
+            edge = min(edge, abs(to));
+            let f = to < 0.0;
+            if f { b1 = m } else { b0 = m }
+            f
+        };
+        id = hash2(q as i32, if first { 1 } else { 2 });
+        k += 1;
+    }
+    Piece { du: x - (a0 + a1) * 0.5, dv: y - (b0 + b1) * 0.5, hu: (a1 - a0) * 0.5, hv: (b1 - b0) * 0.5, edge, id }
+}
+
 /// The ground at a place in the world, seen from `far` away; `size` is how large a point of the picture is there.
 #[inline(always)]
 pub fn ground(w: &World, p: V3, far: f32, size: f32, crown: &Crown) -> Spot {
@@ -657,13 +857,18 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32, crown: &Crown) -> Spot {
     let y = p.y;
     let wet = wetness(land, x, z);
     let (a1, b1) = noise(w, x * (1.0 / 2600.0), 0.17, z * (1.0 / 2600.0));
-    let (a2, b2) = noise(w, x * (1.0 / 520.0), y * (1.0 / 700.0), z * (1.0 / 520.0));
-    let (a3, b3) = noise(w, x * (1.0 / 96.0), y * (1.0 / 80.0), z * (1.0 / 96.0));
+    // Every pattern repeats after a while. Each is turned its own way and pushed about by the one above it, so that one
+    // never sees it do so.
+    let (x2, z2) = ((x * 0.825 - z * 0.565) * (1.0 / 520.0) + a1 * 0.35, (x * 0.565 + z * 0.825) * (1.0 / 520.0) + b1 * 0.35);
+    let (a2, b2) = noise(w, x2, y * (1.0 / 700.0), z2);
+    let (x3, z3) = ((x * 0.454 + z * 0.891) * (1.0 / 96.0) + a2 * 0.28, (z * 0.454 - x * 0.891) * (1.0 / 96.0) + b2 * 0.28);
+    let (a3, b3) = noise(w, x3, y * (1.0 / 80.0), z3);
+    let (x4, z4) = (x * 0.951 + z * 0.309, z * 0.951 - x * 0.309);
     let near = smooth(5000.0, 400.0, far);
     // What is smaller than a point of the picture counts with its mean.
     let (mut a4, mut b4) = (0.5, 0.5);
     if size < 14.0 {
-        let (e, f) = noise(w, x * (1.0 / 17.0), y * (1.0 / 15.0), z * (1.0 / 17.0));
+        let (e, f) = noise(w, x4 * (1.0 / 17.0) + a3 * 0.24, y * (1.0 / 15.0), z4 * (1.0 / 17.0) + b3 * 0.24);
         let k = smooth(14.0, 7.0, size);
         (a4, b4) = (mix(0.5, e, k), mix(0.5, f, k));
     }
@@ -671,8 +876,8 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32, crown: &Crown) -> Spot {
     let steep = 1.0 - n.y;
     // Bumps from the slopes of the noise.
     if near > 0.0 && size < 9.0 {
-        let (a5, b5) = noise(w, (x + 3.0) * (1.0 / 96.0), y * (1.0 / 80.0), z * (1.0 / 96.0));
-        let (a6, b6) = noise(w, x * (1.0 / 96.0), y * (1.0 / 80.0), (z + 3.0) * (1.0 / 96.0));
+        let (a5, b5) = noise(w, x3 + 0.454 * (3.0 / 96.0), y * (1.0 / 80.0), z3 - 0.891 * (3.0 / 96.0));
+        let (a6, b6) = noise(w, x3 + 0.891 * (3.0 / 96.0), y * (1.0 / 80.0), z3 + 0.454 * (3.0 / 96.0));
         let k = (0.8 + 3.2 * smooth(0.10, 0.45, steep)) * near * smooth(9.0, 2.0, size);
         n = (n + v3(a3 - a5 + (b3 - b5) * 0.6, 0.0, a3 - a6 + (b3 - b6) * 0.6) * k).norm();
     }
@@ -698,38 +903,90 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32, crown: &Crown) -> Spot {
     let small = smooth(0.55, 0.16, size);
     if small > 0.0 {
         let k = 1.0 / 5.2;
-        let (e0, f0) = noise(w, x * k, y * k, z * k);
-        let (e1, _) = noise(w, (x + 0.10) * k, y * k, z * k);
-        let (e2, _) = noise(w, x * k, y * k, (z + 0.10) * k);
-        let (g0, _) = noise(w, x * 0.93, y * 0.93, z * 0.93);
+        let (x5, z5) = (x * k + a4 * 0.30 + a3 * 0.5, z * k + b4 * 0.30 + b3 * 0.5);
+        let (e0, f0) = noise(w, x5, y * k, z5);
+        let (e1, _) = noise(w, x5 + 0.10 * k, y * k, z5);
+        let (e2, _) = noise(w, x5, y * k, z5 + 0.10 * k);
+        let (g0, _) = noise(w, x4 * 0.93 + e0 * 0.3, y * 0.93, z4 * 0.93 + f0 * 0.3);
         (tuft, speck) = (mix(0.5, e0 * 0.7 + f0 * 0.3, small), mix(0.5, g0, small));
         n = (n + v3(e0 - e1, 0.0, e0 - e2) * (2.6 * small)).norm();
     }
 
-    // Fields on level ground: strips with hedges between, turned a little from district to district.
+    // Fields on level ground. Each district lies its own way, and its land has been split by heirs again and again.
     let level = smooth(0.030, 0.010, steep) * smooth(190.0, 130.0, y) * smooth(3.0, 9.0, y);
-    let (dx, dz) = ((x * (1.0 / 1900.0)).floor(), (z * (1.0 / 1700.0)).floor());
     if level > 0.0 && size < 160.0 {
-        let q = hash2(dx as i32, dz as i32);
-        let t = (q & 255) as i32 as f32 * 0.0061;
+        // Borders bend with the land.
+        let (wx, wz) = (x + 74.0 * gpu_sin(z * 0.0031 + 1.4 * gpu_sin(x * 0.0011)) + 17.0 * gpu_sin(z * 0.0110 + x * 0.0050), z + 74.0 * gpu_sin(x * 0.0027 + 1.4 * gpu_sin(z * 0.0013 + 2.0)) + 17.0 * gpu_sin(x * 0.0120 - z * 0.0040));
+        let (du, dv) = (wx * (1.0 / 2300.0), wz * (1.0 / 2300.0));
+        let (iu, iv) = ((du - 0.5).floor(), (dv - 0.5).floor());
+        let (mut best, mut next, mut q, mut i) = (9.0, 9.0, 0u32, 0);
+        while i < w.live.n4 as i32 {
+            let (gx, gz) = (iu + (i & 1) as f32, iv + (i >> 1) as f32);
+            let e = hash2(gx as i32, gz as i32);
+            let (ex, ez) = (gx + 0.14 + (e & 255) as i32 as f32 * 0.0028 - du, gz + 0.14 + (e >> 8 & 255) as i32 as f32 * 0.0028 - dv);
+            let l = (ex * ex + ez * ez).sqrt();
+            if l < best {
+                (next, best, q) = (best, l, e);
+            } else if l < next {
+                next = l;
+            }
+            i += 1;
+        }
+        let border = (next - best) * 1150.0;
+        let t = (q >> 16 & 255) as i32 as f32 * 0.0123;
         let (s, k) = (gpu_sin(t), gpu_cos(t));
-        let (u, v) = ((x * k + z * s) * (1.0 / 235.0), (z * k - x * s) * (1.0 / 128.0));
-        let u = u + (hash2(v.floor() as i32, q as i32) & 255) as i32 as f32 * 0.0039;
-        let g = hash2(u.floor() as i32 + (q >> 16) as i32, v.floor() as i32);
-        let (fu, fv) = (fract(u), fract(v));
-        let kind = g % 7;
-        let mut f = if kind == 0 { h(0xb8a25c) } else if kind == 1 { h(0x7d9440) } else if kind == 2 { h(0x5e7b34) } else if kind == 3 { h(0x7a6242) } else if kind == 4 { h(0x93a04a) } else if kind == 5 { h(0xc4b268) } else { h(0x4f6a30) };
-        f = f * (0.80 + 0.25 * a3 + 0.15 * b4);
-        // Rows of the plough.
-        f = f * (1.0 - 0.22 * near * smooth(1.6, 0.3, size) * smooth(0.3, 0.7, abs(fract(fv * 42.0) - 0.5) * 2.0));
+        let big = 0.70 + (q >> 24) as i32 as f32 * 0.0030;
+        let (u, v) = (wx * k + wz * s, wz * k - wx * s);
+        let l = parcel(u, v, 820.0 * big, 610.0 * big, q, w.live.n4 as i32 + 2, 62.0 * big, 0.30);
+        let id = l.id;
+        // A district grows mostly one or two things.
+        let pick = if id >> 20 & 7 < 3 { q >> 3 } else if id >> 20 & 7 < 5 { q >> 9 } else { id } & 15;
+        let mut f = if pick < 3 { h(0xb8a25c) } else if pick < 5 { h(0xc6b670) } else if pick < 7 { h(0x7d9440) } else if pick < 9 { h(0x5e7b34) } else if pick < 11 { h(0x93a04a) } else if pick < 12 { h(0x4f6a30) } else if pick < 14 { h(0x7a6242) } else if pick < 15 { h(0x93795a) } else { h(0xb3a734) };
+        let (r0, r1) = ((id & 255) as i32 as f32 * 0.0039 - 0.5, (id >> 8 & 255) as i32 as f32 * 0.0039 - 0.5);
+        f = v3(f.x * (1.0 + 0.30 * r0 + 0.22 * r1), f.y * (1.0 + 0.30 * r0), f.z * (1.0 + 0.30 * r0 - 0.30 * r1));
+        // It never grows alike all over.
+        f = f * (0.62 + 0.42 * a3 + 0.22 * b4 + 0.14 * b2);
         let e = max(size * 0.5, 0.4);
-        let hedge = max(smooth(3.4 + e, 3.4 - e, min(fu, 1.0 - fu) * 235.0), smooth(3.0 + e, 3.0 - e, min(fv, 1.0 - fv) * 128.0)) * smooth(26.0, 5.0, size);
-        f = mix3(f, h(0x2c3d1e), hedge * smooth(0.25, 0.45, b3));
+        let edge = l.edge + (b4 - 0.5) * 3.0;
+        // Rows along the longer side, and the tracks of the tractor.
+        let across = if l.hu > l.hv { l.dv } else { l.du };
+        let gap = 2.2 + (id >> 12 & 3) as i32 as f32 * 1.3;
+        f = f * (1.0 - 0.26 * near * smooth(gap * 0.6, gap * 0.12, size) * smooth(0.25, 0.7, abs(fract(across / gap) - 0.5) * 2.0));
+        if id >> 14 & 3 != 0 {
+            f = f * (1.0 - 0.24 * smooth(1.5 + e, 1.5 - e, abs(fract(across * (1.0 / 27.0)) - 0.5) * 27.0) * smooth(7.0, 2.0, size) * smooth(4.0, 9.0, edge));
+        }
+        // The rim is ploughed the other way.
+        f = f * (1.0 - 0.13 * smooth(12.0 + e, 12.0 - e, edge) * smooth(20.0, 6.0, size));
+        let use_ = id >> 16 & 15;
+        if use_ < 3 || l.hu * l.hv < 900.0 {
+            // Grass, with beasts' paths and wet spots.
+            let g = mix3(h(0x6c8038), h(0x96994f), smooth(0.3, 0.7, a3 * 0.6 + b4 * 0.4));
+            f = g * (0.75 + 0.45 * b3);
+        } else if use_ == 3 {
+            // An orchard: crowns in rows, no two alike.
+            let k = 1.0 / 9.0;
+            let (gu, gv) = ((l.du * k).floor(), (l.dv * k).floor());
+            let o = hash2(gu as i32 + (id & 1023) as i32, gv as i32);
+            let (ou, ov) = (l.du - (gu + 0.38 + (o & 255) as i32 as f32 * 0.0009) * 9.0, l.dv - (gv + 0.38 + (o >> 8 & 255) as i32 as f32 * 0.0009) * 9.0);
+            let r = 2.2 + (o >> 16 & 255) as i32 as f32 * 0.0075;
+            let on = mix(0.34, smooth(r + e, r - e, (ou * ou + ov * ov).sqrt()), smooth(5.0, 1.8, size)) * smooth(3.0, 7.0, edge);
+            f = mix3(h(0x7d8a45) * (0.8 + 0.3 * a4), h(0x3f5826) * (0.8 + 0.5 * a4), on);
+        } else if use_ == 4 && l.hu * l.hv > 14000.0 {
+            // Watered from an arm that turns.
+            let r = (l.du * l.du + l.dv * l.dv).sqrt();
+            let on = smooth(2.0 + e, -2.0 - e, r - min(l.hu, l.hv) * 0.94);
+            f = mix3(mix3(h(0x9a8a5c), h(0x7c8046), b3) * (0.75 + 0.4 * a4), f * (0.93 + 0.10 * smooth(0.2, 0.8, abs(fract(r * (1.0 / 31.0)) - 0.5) * 2.0)), on);
+        }
+        // Between fields there is a hedge with gaps, a strip of grass, or nothing but a furrow.
+        let what = id >> 26 & 3;
+        let wide = if what == 0 { 0.7 } else if what == 1 { 2.6 } else { 3.6 };
+        let line = smooth(wide + e, wide - e, edge) * smooth(26.0, 5.0, size);
+        let seam = if what < 2 { mix3(h(0x7f8446), h(0x6d6038), b3) } else { h(0x2c3d1e) * (0.7 + 0.6 * a4) };
+        f = mix3(f, seam, line * if what > 1 { smooth(0.36, 0.52, b3 * 0.5 + a3 * 0.5) } else { 0.8 });
         let farm = level * if real { smooth(600.0, 100.0, cold) } else { 1.0 } * smooth(0.36, 0.46, b1 + (a2 - 0.5) * 0.3 - 0.22 * dry);
         c = mix3(c, f, farm);
         // Lanes between districts.
-        let lane = max(smooth(4.0 + e, 4.0 - e, abs(x - (dx + 0.5) * 1900.0 + (a1 - 0.5) * 220.0)), smooth(4.0 + e, 4.0 - e, abs(z - (dz + 0.5) * 1700.0 + (b1 - 0.5) * 180.0))) * smooth(30.0, 6.0, size);
-        c = mix3(c, h(0x86827a), lane * level);
+        c = mix3(c, h(0x86827a), smooth(3.6 + e, 3.6 - e, border) * smooth(30.0, 6.0, size) * level);
     }
 
     // Woods: crowns that catch the light one by one.
@@ -746,7 +1003,7 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32, crown: &Crown) -> Spot {
         let (iu, iv) = (u.floor(), v.floor());
         let (mut best, mut to, mut pick) = (9.0, (0.0, 0.0), 0u32);
         let mut i = 0;
-        while i < 9 {
+        while i < w.live.n8 as i32 + 1 {
             let (gx, gz) = (iu + (i % 3) as f32 - 1.0, iv + (i / 3) as f32 - 1.0);
             let q = hash2(gx as i32, gz as i32);
             let (ex, ez) = (gx + (q & 255) as i32 as f32 * 0.0039 - u, gz + (q >> 8 & 255) as i32 as f32 * 0.0039 - v);
@@ -857,15 +1114,16 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32, crown: &Crown) -> Spot {
 
     if built > 0.0 {
         // Roofs, yards and streets of a real town, turned a little from district to district, with lamps at night.
-        let q = hash2((x * (1.0 / 900.0) + a1).floor() as i32, (z * (1.0 / 900.0) + b1).floor() as i32);
+        // Its blocks are of all sizes, as they grew.
+        let (wx, wz) = (x + 60.0 * gpu_sin(z * 0.0043 + 1.2 * gpu_sin(x * 0.0021)), z + 60.0 * gpu_sin(x * 0.0037 + 1.2 * gpu_sin(z * 0.0024)));
+        let q = hash2((wx * (1.0 / 1100.0)).floor() as i32, (wz * (1.0 / 1100.0)).floor() as i32);
         let t = (q & 255) as i32 as f32 * 0.0061;
         let (s, k) = (gpu_sin(t), gpu_cos(t));
-        let (u, v) = ((x * k + z * s) * (1.0 / 62.0), (z * k - x * s) * (1.0 / 44.0));
+        let l = parcel(wx * k + wz * s, wz * k - wx * s, 290.0, 210.0, q, w.live.n4 as i32 + 1, 24.0, 0.16);
         let e = max(size * 0.5, 0.3);
-        let (fu, fv) = (fract(u), fract(v));
-        let way = max(smooth(5.0 + e, 5.0 - e, min(fu, 1.0 - fu) * 62.0), smooth(3.5 + e, 3.5 - e, min(fv, 1.0 - fv) * 44.0));
-        let way = mix(0.28, way, smooth(40.0, 14.0, size));
-        let r = hash2(u.floor() as i32 + (q >> 12) as i32, v.floor() as i32);
+        let broad = 2.4 + (q >> 8 & 3) as i32 as f32 * 0.7;
+        let way = mix(0.24, smooth(broad + e, broad - e, l.edge), smooth(34.0, 11.0, size));
+        let r = l.id;
         let tone = mix(0.5, (r >> 8 & 255) as i32 as f32 * 0.0039, smooth(60.0, 20.0, size));
         let yard = mix3(mix3(h(0x7d7a74), h(0xa39c90), tone), mix3(h(0x8a6a58), h(0x55663a), b3), 0.30 * b2 + 0.12 * (r & 3) as i32 as f32 * smooth(60.0, 20.0, size));
         let t = mix3(yard * (0.70 + 0.35 * a4), h(0x4b4c4e), way * 0.85);

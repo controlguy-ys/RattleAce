@@ -314,56 +314,26 @@ pub fn see(w: &World, p: &mut Pix, x: u32, y: u32) {
         t = earth;
         kind = LAND;
     }
-    let mut s = Spot { n: UP, color: ZERO, rough: 1.0, metal: 0.0, glow: 0.0, open: 1.0 };
     let q = d * t;
     // How it moved, for all that stands still.
     let mut then = q + l.step;
     if kind == THING {
-        s = thing(w, hit.id, hit.tri, hit.u, hit.v, d, t * fine);
         let o = &l.things[hit.id as usize];
         let a = &w.shapes.tris[hit.tri as usize];
         let z = a.p + a.e * hit.u + a.f * hit.v;
         let r = |r: [f32; 4]| r[0] * z.x + r[1] * z.y + r[2] * z.z + r[3];
         then = v3(r(o.was[0]), r(o.was[1]), r(o.was[2]));
-    } else if kind == LAND {
-        s = ground(w, l.cam.t + v3(q.x, q.y + t * t * land::ROUND, q.z), t, t * fine, &crown);
-    } else if kind == SEA {
-        let at = l.cam.t + q;
-        let size = t * fine / max(-d.y, 0.02);
-        let (sx, sz, rough) = sea::slope(&w.sea, p, at.x, at.z, min(size, 4000.0));
-        // A long view over the water shows the sides of waves that face the eye.
-        let gust = 0.42 + 0.55 * cloud::noise(w, at.x * (1.0 / 5200.0) + l.time * 0.0015, 0.4, at.z * (1.0 / 3700.0)).0;
-        let (sx, sz, rough) = (sx * gust, sz * gust, rough * gust * gust);
-        let (up, ex, ez) = if high > 0.0 { sea::swell(l, at.x, at.z, size) } else { (0.0, 0.0, 0.0) };
-        let k = high / max(l.sea_w.y, 0.01);
-        let (stir, wx, wz) = sea::wake(l, at.x, at.z, size);
-        let (sx, sz) = (sx + ex * k + wx, sz + ez * k + wz);
-        s.n = v3(-sx, 1.0, -sz).norm();
-        s.rough = clamp((rough * 2.0).sqrt().sqrt() + 0.10 * l.wet, 0.05, 0.6);
-        // Shallows shine through, and waves break on the shore.
-        let bed = land::height(&w.land, at.x, at.z);
-        let deep = max(-bed, 0.0);
-        let inside = if max(abs(at.x), abs(at.z)) < 24500.0 { 1.0 } else { 0.0 };
-        let (g1, g2) = cloud::noise(w, (at.x * 0.80 + at.z * 0.60) * (1.0 / 6700.0), 0.15, (at.z * 0.80 - at.x * 0.60) * (1.0 / 6700.0));
-        let (a, b) = cloud::noise(w, (at.x * 0.95 - at.z * 0.31) * (1.0 / 1130.0) + g1, l.time * 0.004, (at.z * 0.95 + at.x * 0.31) * (1.0 / 1130.0));
-        let (e, f) = cloud::noise(w, (at.x * 0.82 + at.z * 0.57) * (1.0 / 38.0) + g2 * 5.0, l.time * 0.03, (at.z * 0.82 - at.x * 0.57) * (1.0 / 64.0) + a * 1.7);
-        let clear = gpu_exp(-deep * 0.16) * inside;
-        s.color = mix3(v3(0.0045, 0.0175, 0.0245), v3(0.030, 0.115, 0.105), clear) * (0.70 + 0.35 * a + 0.35 * g1);
-        let lap = smooth(5.0, 0.0, deep + (a - 0.5) * 7.0 + (e - 0.5) * 4.0) * inside * smooth(0.25, 0.55, f);
-        let steep = (sx * sx + sz * sz).sqrt();
-        let crest = smooth(0.97, 1.16, b * 0.36 + f * 0.46 + g1 * 0.16 + steep * 1.0) * l.sea_w.x * smooth(20.0, 1.5, size);
-        // The tops of high waves break, and the wind draws their foam out.
-        let top = smooth(0.35, 1.0, up * k / max(l.sea_w.y, 0.5)) * smooth(1.0, 3.5, l.sea_w.y);
-        let torn = smooth(1.02 - 0.42 * top, 1.24 - 0.42 * top, e * 0.55 + f * 0.62) * top;
-        let churn = smooth(1.05 - 0.85 * stir, 1.42 - 0.85 * stir, e * 0.60 + f * 0.62 + 0.10 * b) * smooth(0.0, 0.15, stir);
-        // Light comes through where a wave is thin.
-        s.color = s.color * (1.0 + 1.1 * smooth(0.2, 1.0, up * k / max(l.sea_w.y, 0.5)) * smooth(0.8, 3.0, l.sea_w.y));
-        s.open = 1.0 - max(sat(max(max(lap, crest), torn)) * smooth(60.0, 6.0, size), sat(churn) * smooth(110.0, 15.0, size));
     }
     let (px, py) = before(l, if kind == VOID { d } else { then });
     p.move_[i] = gpu_half(clamp(px - fl(x) - 0.5 - l.jx, -4000.0, 4000.0), clamp(py - fl(y) - 0.5 - l.jy, -4000.0, 4000.0));
-    let c = pack(v3(max(s.color.x, 0.0).sqrt(), max(s.color.y, 0.0).sqrt(), max(s.color.z, 0.0).sqrt()));
-    p.seen[i] = [t.to_bits(), fold(s.n), c | ((sat(s.rough) * 255.0 + 0.5) as i32 as u32) << 24, kind | ((s.metal * 15.0 + 0.5) as i32 as u32) << 4 | ((sat(s.open) * 255.0) as i32 as u32) << 8 | gpu_half(s.glow, 0.0) << 16];
+    // What was met is noted where the light will be gathered later. Its colors are worked out by a kernel for each kind,
+    // since a card takes very long to translate one that knows everything.
+    p.raw[i] = [t.to_bits(), kind, hit.id, hit.tri];
+    p.calm[0][i] = if kind == THING { [hit.u.to_bits(), hit.v.to_bits(), 0, 0] } else { [crown.pick, fold(crown.n), crown.lift.to_bits(), crown.part.to_bits()] };
+    if kind == VOID || kind == SEA {
+        let s = if kind == SEA { tide(w, p, d, t, fine, high) } else { BARE };
+        leave(p, i, t, kind, &s);
+    }
     let mut g = [0u32, 0u32];
     if hit.gid != NONE && hit.gt < t {
         // Only what glass is and how it faces matters.
@@ -375,6 +345,80 @@ pub fn see(w: &World, p: &mut Pix, x: u32, y: u32) {
         g = [hit.gt.to_bits(), fold(if n.dot(d) > 0.0 { -n } else { n })];
     }
     p.glass[i] = g;
+}
+const BARE: Spot = Spot { n: UP, color: ZERO, rough: 1.0, metal: 0.0, glow: 0.0, open: 1.0 };
+/// Notes what a point of the picture is like.
+#[inline(always)]
+fn leave(p: &mut Pix, i: usize, t: f32, kind: u32, s: &Spot) {
+    let c = pack(v3(max(s.color.x, 0.0).sqrt(), max(s.color.y, 0.0).sqrt(), max(s.color.z, 0.0).sqrt()));
+    p.seen[i] = [t.to_bits(), fold(s.n), c | ((sat(s.rough) * 255.0 + 0.5) as i32 as u32) << 24, kind | ((s.metal * 15.0 + 0.5) as i32 as u32) << 4 | ((sat(s.open) * 255.0) as i32 as u32) << 8 | gpu_half(s.glow, 0.0) << 16];
+}
+/// What things look like that the eye sees.
+pub fn coat(w: &World, p: &mut Pix, x: u32, y: u32) {
+    let l = &w.live;
+    let i = (y * l.w + x) as usize;
+    let q = p.raw[i];
+    if q[1] != THING {
+        return;
+    }
+    let (t, at) = (f32::from_bits(q[0]), p.calm[0][i]);
+    let d = ray(l, fl(x) + 0.5 + l.jx, fl(y) + 0.5 + l.jy);
+    let s = thing::<true>(w, q[2], q[3], f32::from_bits(at[0]), f32::from_bits(at[1]), d, t * 2.0 * l.tall / fl(l.h));
+    leave(p, i, t, THING, &s);
+}
+/// What the land looks like.
+pub fn earth(w: &World, p: &mut Pix, x: u32, y: u32) {
+    let l = &w.live;
+    let i = (y * l.w + x) as usize;
+    let q = p.raw[i];
+    if q[1] != LAND {
+        return;
+    }
+    let (t, c) = (f32::from_bits(q[0]), p.calm[0][i]);
+    let crown = Crown { t, n: unfold(c[1]), lift: f32::from_bits(c[2]), part: f32::from_bits(c[3]), pick: c[0] };
+    let q = ray(l, fl(x) + 0.5 + l.jx, fl(y) + 0.5 + l.jy) * t;
+    let s = ground(w, l.cam.t + v3(q.x, q.y + t * t * land::ROUND, q.z), t, t * 2.0 * l.tall / fl(l.h), &crown);
+    leave(p, i, t, LAND, &s);
+}
+/// What the sea looks like `t` away along `d`, where its waves are `high`.
+#[inline(always)]
+fn tide(w: &World, p: &Pix, d: V3, t: f32, fine: f32, high: f32) -> Spot {
+    let l = &w.live;
+    let mut s = BARE;
+    let at = l.cam.t + d * t;
+    let size = t * fine / max(-d.y, 0.02);
+    // Pushed about gently, so that the waves never line up again after a tile.
+    let (wx, wz) = (at.x + 46.0 * gpu_sin(at.z * 0.0023 + 1.7 * gpu_sin(at.x * 0.0011)), at.z + 46.0 * gpu_sin(at.x * 0.0019 + 1.7 * gpu_sin(at.z * 0.0014 + 1.0)));
+    let (sx, sz, rough) = sea::slope(&w.sea, p, wx, wz, min(size, 4000.0));
+    // A long view over the water shows the sides of waves that face the eye.
+    let gust = 0.42 + 0.55 * cloud::noise(w, at.x * (1.0 / 5200.0) + l.time * 0.0015, 0.4, at.z * (1.0 / 3700.0)).0;
+    let (sx, sz, rough) = (sx * gust, sz * gust, rough * gust * gust);
+    let (up, ex, ez) = if high > 0.0 { sea::swell(l, at.x, at.z, size) } else { (0.0, 0.0, 0.0) };
+    let k = high / max(l.sea_w.y, 0.01);
+    let (stir, wx, wz) = sea::wake(l, at.x, at.z, size);
+    let (sx, sz) = (sx + ex * k + wx, sz + ez * k + wz);
+    s.n = v3(-sx, 1.0, -sz).norm();
+    s.rough = clamp((rough * 2.0).sqrt().sqrt() + 0.10 * l.wet, 0.05, 0.6);
+    // Shallows shine through, and waves break on the shore.
+    let bed = land::height(&w.land, at.x, at.z);
+    let deep = max(-bed, 0.0);
+    let inside = if max(abs(at.x), abs(at.z)) < 24500.0 { 1.0 } else { 0.0 };
+    let (g1, g2) = cloud::noise(w, (at.x * 0.80 + at.z * 0.60) * (1.0 / 6700.0), 0.15, (at.z * 0.80 - at.x * 0.60) * (1.0 / 6700.0));
+    let (a, b) = cloud::noise(w, (at.x * 0.95 - at.z * 0.31) * (1.0 / 1130.0) + g1, l.time * 0.004, (at.z * 0.95 + at.x * 0.31) * (1.0 / 1130.0));
+    let (e, f) = cloud::noise(w, (at.x * 0.82 + at.z * 0.57) * (1.0 / 38.0) + g2 * 5.0, l.time * 0.03, (at.z * 0.82 - at.x * 0.57) * (1.0 / 64.0) + a * 1.7);
+    let clear = gpu_exp(-deep * 0.16) * inside;
+    s.color = mix3(v3(0.0045, 0.0175, 0.0245), v3(0.030, 0.115, 0.105), clear) * (0.70 + 0.35 * a + 0.35 * g1);
+    let lap = smooth(5.0, 0.0, deep + (a - 0.5) * 7.0 + (e - 0.5) * 4.0) * inside * smooth(0.25, 0.55, f);
+    let steep = (sx * sx + sz * sz).sqrt();
+    let crest = smooth(0.97, 1.16, b * 0.36 + f * 0.46 + g1 * 0.16 + steep * 1.0) * l.sea_w.x * smooth(20.0, 1.5, size);
+    // The tops of high waves break, and the wind draws their foam out.
+    let top = smooth(0.35, 1.0, up * k / max(l.sea_w.y, 0.5)) * smooth(1.0, 3.5, l.sea_w.y);
+    let torn = smooth(1.02 - 0.42 * top, 1.24 - 0.42 * top, e * 0.55 + f * 0.62) * top;
+    let churn = smooth(1.05 - 0.85 * stir, 1.42 - 0.85 * stir, e * 0.60 + f * 0.62 + 0.10 * b) * smooth(0.0, 0.15, stir);
+    // Light comes through where a wave is thin.
+    s.color = s.color * (1.0 + 1.1 * smooth(0.2, 1.0, up * k / max(l.sea_w.y, 0.5)) * smooth(0.8, 3.0, l.sea_w.y));
+    s.open = 1.0 - max(sat(max(max(lap, crest), torn)) * smooth(60.0, 6.0, size), sat(churn) * smooth(110.0, 15.0, size));
+    s
 }
 
 /// A point of the picture as the first pass left it.
@@ -432,7 +476,7 @@ pub fn sun(w: &World, p: &mut Pix, x: u32, y: u32) {
 /// Follows a ray to what it meets and gives the light from there. A second ray looks from there to the sun.
 /// Both go through one walk, since a card translates every place where rays are walked anew.
 #[inline(always)]
-fn trace(w: &World, p: &Pix, o: V3, d: V3, far: f32, skip: u32, ground: bool) -> (V3, f32) {
+fn trace(w: &World, p: &Pix, o: V3, d: V3, far: f32, skip: u32, ground: bool, blur: f32) -> (V3, f32) {
     let l = &w.live;
     let (mut from, mut to, mut long) = (o, d, far);
     let mut s = Spot { n: UP, color: ZERO, rough: 1.0, metal: 0.0, glow: 0.0, open: 1.0 };
@@ -462,7 +506,7 @@ fn trace(w: &World, p: &Pix, o: V3, d: V3, far: f32, skip: u32, ground: bool) ->
             }
             break;
         }
-        s = thing(w, hit.id, hit.tri, hit.u, hit.v, d, hit.t * 0.004);
+        s = thing::<false>(w, hit.id, hit.tri, hit.u, hit.v, d, hit.t * 0.004 + blur);
         dist = hit.t;
         // What a mirror shows of metal is mostly what lies around it.
         let sky = mix3(l.sky_low, l.sky_up, s.n.y * 0.5 + 0.5) * if l.mode & 4 != 0 && hit.t < 3.0 { 0.35 } else { 0.8 };
@@ -509,10 +553,10 @@ pub fn soft(w: &World, p: &mut Pix, x: u32, y: u32) {
     let s = seen(w, p, px, py);
     let mut c = mix3(l.sky_low, l.sky_up, s.n.y * 0.5 + 0.5) * s.open;
     // What lies more than some kilometres away is small, and lit by the sky as well as anybody can tell.
-    if s.kind == THING && s.metal < 0.99 && s.t < 3200.0 {
+    if s.kind == THING && s.metal < 0.99 && s.t < 2300.0 {
         let q = dice(px, py, l.count, 2);
         let d = scatter(s.n, q);
-        let (g, _) = trace(w, p, s.p + s.n * (0.0015 + s.t * 0.0002), d, if s.t < 400.0 { 60.0 } else { 300.0 }, if l.mode & 4 != 0 && s.t < 2.4 { flag::GHOST | flag::SHELL } else { flag::GHOST }, false);
+        let (g, _) = trace(w, p, s.p + s.n * (0.0015 + s.t * 0.0002), d, if s.t < 400.0 { 60.0 } else { 150.0 }, if l.mode & 4 != 0 && s.t < 2.4 { flag::GHOST | flag::SHELL } else { flag::GHOST }, false, if s.t < 60.0 { 0.0 } else { 2.5 });
         // A bright spark that one ray finds would flicker for long.
         c = g * min(1.0, 14.0 / (luma(g) + 1e-3));
     }
@@ -567,14 +611,14 @@ pub fn shine(w: &World, p: &mut Pix, x: u32, y: u32) {
         } else if d.dot(base) < 0.0 {
             d = (d - base * (2.0 * d.dot(base))).norm();
         }
-        if !glass && (s.kind == SEA && s.t > 16000.0 || s.kind == THING && s.t > if l.wet > 0.0 { 1700.0 } else { 4200.0 }) {
+        if !glass && (s.kind == SEA && s.t > 16000.0 || s.kind == THING && s.t > if s.metal < 0.5 { 1100.0 } else if l.wet > 0.0 { 1700.0 } else { 3400.0 }) {
             out = around(p, d);
             dist = 60000.0;
         } else if !glass && s.kind == THING && s.rough > 0.44 && s.metal < 0.5 {
             // Dull things show no picture, only how bright it is around them.
             out = get([p.raw[i][0], p.raw[i][1]]).0;
         } else {
-            (out, dist) = trace(w, p, o + base * (0.002 + s.t * 0.0002), d, if pit && glass { 4.0 } else if s.kind == THING && s.metal < 0.5 && s.rough > 0.05 { 1500.0 } else { 6000.0 }, if pit && glass { flag::GHOST | flag::SHELL } else { flag::GHOST }, !(pit && glass));
+            (out, dist) = trace(w, p, o + base * (0.002 + s.t * 0.0002), d, if pit && glass { 4.0 } else if s.kind == THING && s.metal < 0.5 && s.rough > 0.05 { if s.t > 40.0 { 420.0 } else { 1500.0 } } else { 6000.0 }, if pit && glass { flag::GHOST | flag::SHELL } else { flag::GHOST }, !(pit && glass), s.t * 0.0012 + 0.4 * s.rough * sat(s.t * 0.02));
         }
         out = out * min(1.0, 60.0 / (luma(out) + 1e-3));
     }

@@ -71,6 +71,8 @@ pub struct Town {
     /// Tips of the highest towers, for their lights.
     pub tips: [V3; 96],
     pub ntips: usize,
+    /// The frame that a roof is furnished in.
+    place: M34,
     /// Everything that stands elsewhere.
     pub out: Spots,
 }
@@ -289,12 +291,250 @@ impl Town {
         self.solid(lo, hi);
         walls(b, lo, hi);
     }
-    /// What stands on a roof.
+    /// What stands on a roof: never the same twice in a row, and on some nothing at all.
     fn plant(&mut self, b: &mut Bench, r: &mut Rng, lo: V3, hi: V3) {
-        b.ink(mat::STONE, 0x8a8c8c);
+        let (w, d, y) = (hi.x - lo.x, hi.z - lo.z, hi.y);
+        if min(w, d) < 6.0 {
+            return;
+        }
+        let spot = |r: &mut Rng, x: f32, z: f32| v3(mix(lo.x + x + 0.8, hi.x - x - 0.8, r.f()), y, mix(lo.z + z + 0.8, hi.z - z - 0.8, r.f()));
+        let k = r.f();
+        if k < 0.17 {
+            return;
+        }
+        if k < 0.42 {
+            // Machines for the air, in a row along one side.
+            b.ink(mat::STONE, [0x8a8c8c, 0x74797c, 0x9a988f][(r.next() % 3) as usize]);
+            let n = 2 + (r.f() * 3.0) as i32;
+            let (a, side) = (r.f() < 0.5, r.range(0.14, 0.86));
+            let size = min(r.range(1.1, 2.4), min(w, d) * 0.13);
+            for i in 0..n {
+                let s = (i as f32 + r.range(0.5, 0.9)) / (n as f32 + 0.4);
+                let (x, z) = if a { (mix(lo.x, hi.x, s), mix(lo.z, hi.z, side)) } else { (mix(lo.x, hi.x, side), mix(lo.z, hi.z, s)) };
+                walls(b, v3(x - size, y, z - size), v3(x + size * r.range(0.6, 1.2), y + r.range(1.2, 2.6), z + size));
+            }
+        } else if k < 0.60 {
+            // Where the stairs end, and an aerial.
+            b.ink(mat::HOUSE, 0x6c6a66);
+            let (x, z) = (min(r.range(2.0, 5.0), w * 0.28), min(r.range(2.0, 4.0), d * 0.28));
+            let p = spot(r, x, z);
+            let h = r.range(2.8, 6.5);
+            walls(b, p - v3(x, 0.0, z), p + v3(x, h, z));
+            if r.f() < 0.45 {
+                b.ink(mat::METAL, 0x5a5e62);
+                b.rod(p + UP * h, p + UP * (h + r.range(4.0, 11.0)), 0.16, 0.06, 3);
+            }
+        } else if k < 0.72 {
+            // A tank on legs.
+            let q = min(r.range(1.5, 2.7), min(w, d) * 0.2);
+            let p = spot(r, q, q);
+            let (a, h) = (y + r.range(0.4, 2.8), r.range(2.4, 4.4));
+            b.at(self.place.then(&M34 { x: v3(1.0, 0.0, 0.0), y: v3(0.0, 0.0, -1.0), z: UP, t: p - UP * p.y }));
+            b.ink(mat::STONE, [0x7a5a40, 0x8d9296, 0x4d6a78][(r.next() % 3) as usize]);
+            b.lathe(&[(q, a), (q, a + h), (0.0, a + h + q * 0.5)], 7, true);
+            b.at(self.place);
+        } else if k < 0.84 {
+            // A garden.
+            b.ink(mat::CLOTH, [0x4f6632, 0x5f6e38, 0x44592c][(r.next() % 3) as usize]);
+            let (x, z) = (w * r.range(0.22, 0.42), d * r.range(0.22, 0.42));
+            let p = spot(r, x, z);
+            walls(b, p - v3(x, 0.0, z), p + v3(x, 0.7, z));
+            for _ in 0..3 {
+                let c = p + v3(x * r.range(-0.8, 0.8), 0.6, z * r.range(-0.8, 0.8));
+                self.bush(b, c, r.range(1.0, 1.9));
+            }
+        } else if k < 0.93 {
+            // Rows of panels that look south.
+            b.ink(mat::TOWER, 0x141c2c);
+            let n = ((d - 3.0) / 3.4).min(6.0) as i32;
+            let (x0, x1) = (lo.x + w * r.range(0.08, 0.3), hi.x - w * r.range(0.08, 0.3));
+            for i in 0..n {
+                let z = lo.z + 2.4 + 3.4 * i as f32;
+                b.flat(v3(x0, y + 0.4, z + 1.1), v3(x1, y + 0.4, z + 1.1), v3(x1, y + 1.7, z - 0.9), v3(x0, y + 1.7, z - 0.9));
+            }
+        } else if min(w, d) > 19.0 && y > LEVEL + 45.0 {
+            // A place for helicopters.
+            let c = (lo + hi) * 0.5;
+            let e = v3(c.x, y + 0.5, c.z);
+            b.at(self.place.then(&M34 { x: v3(1.0, 0.0, 0.0), y: v3(0.0, 0.0, -1.0), z: UP, t: v3(e.x, 0.0, e.z) }));
+            b.ink(mat::STONE, 0x4a5458);
+            b.lathe(&[(8.6, y), (8.6, y + 0.45), (0.0, y + 0.45)], 12, true);
+            b.at(self.place);
+            b.ink(mat::PLASTIC, 0xe6e2d4);
+            for (x0, x1, z0, z1) in [(-3.0f32, -2.0f32, -3.6f32, 3.6f32), (2.0, 3.0, -3.6, 3.6), (-2.0, 2.0, -0.5, 0.5)] {
+                b.flat(e + v3(x0, 0.0, z1), e + v3(x1, 0.0, z1), e + v3(x1, 0.0, z0), e + v3(x0, 0.0, z0));
+            }
+        } else {
+            b.ink(mat::HOUSE, 0x55585c);
+            let (x, z) = (w * r.range(0.18, 0.36), d * r.range(0.18, 0.36));
+            let p = spot(r, x, z);
+            walls(b, p - v3(x, 0.0, z), p + v3(x, r.range(3.0, 5.5), z));
+        }
+    }
+    fn bush(&mut self, b: &mut Bench, p: V3, s: f32) {
+        for k in 0..4 {
+            let q = |k: i32| p + v3(cos(k as f32 * 1.571) * s, s * 0.6, sin(k as f32 * 1.571) * s);
+            b.tri(corner(q(k), v3(cos(k as f32 * 1.571), 0.4, sin(k as f32 * 1.571)), 0.0, 0.0), corner(q(k + 1), v3(cos((k + 1) as f32 * 1.571), 0.4, sin((k + 1) as f32 * 1.571)), 0.0, 0.0), corner(p + UP * (s * 1.7), UP, 0.0, 0.0));
+        }
+    }
+    /// A house with its corners cut off, each by a share of `c`.
+    fn cut(&mut self, b: &mut Bench, lo: V3, hi: V3, c: [f32; 4]) {
+        // Two boxes that cross leave the corners free, so nobody runs into what he does not see.
+        let most = max(max(c[0], c[1]), max(c[2], c[3]));
+        self.solid(v3(lo.x + most, lo.y, lo.z), v3(hi.x - most, hi.y, hi.z));
+        self.solid(v3(lo.x, lo.y, lo.z + most), v3(hi.x, hi.y, hi.z - most));
+        let p = [(lo.x + c[0], hi.z), (hi.x - c[1], hi.z), (hi.x, hi.z - c[1]), (hi.x, lo.z + c[2]), (hi.x - c[2], lo.z), (lo.x + c[3], lo.z), (lo.x, lo.z + c[3]), (lo.x, hi.z - c[0])];
+        ring(b, &p, &p, lo.y, hi.y);
+    }
+    /// A low house under a pitched roof.
+    fn gable(&mut self, b: &mut Bench, r: &mut Rng, lo: V3, hi: V3) {
+        self.solid(lo, hi);
         let (w, d) = (hi.x - lo.x, hi.z - lo.z);
-        let (x, z) = (lo.x + w * r.range(0.2, 0.55), lo.z + d * r.range(0.2, 0.55));
-        walls(b, v3(x, hi.y, z), v3(x + w * 0.22 + 1.5, hi.y + r.range(2.2, 4.0), z + d * 0.22 + 1.5));
+        let up = min(w, d) * r.range(0.22, 0.42);
+        let hip = if r.f() < 0.5 { min(w, d) * r.range(0.25, 0.5) } else { 0.0 };
+        // The four walls, then the roof along the longer side.
+        let y = hi.y;
+        let p = [(lo.x, hi.z), (hi.x, hi.z), (hi.x, lo.z), (lo.x, lo.z)];
+        for k in 0..4 {
+            let (a, e) = (p[k], p[(k + 1) % 4]);
+            b.flat(v3(a.0, lo.y, a.1), v3(e.0, lo.y, e.1), v3(e.0, y, e.1), v3(a.0, y, a.1));
+        }
+        b.ink(mat::STONE, [0x7a4a38, 0x5a5552, 0x6a4038, 0x4d5358][(r.next() & 3) as usize]);
+        let m = (lo + hi) * 0.5;
+        let o = 0.7;
+        let (s, t) = if w > d { (v3(lo.x + hip - if hip > 0.0 { 0.0 } else { o }, y + up, m.z), v3(hi.x - hip + if hip > 0.0 { 0.0 } else { o }, y + up, m.z)) } else { (v3(m.x, y + up, lo.z + hip - if hip > 0.0 { 0.0 } else { o }), v3(m.x, y + up, hi.z - hip + if hip > 0.0 { 0.0 } else { o })) };
+        let q = |k: usize| v3(p[k].0 + if k == 1 || k == 2 { o } else { -o }, y - 0.25, p[k].1 + if k < 2 { o } else { -o });
+        let face = |b: &mut Bench, a: V3, c: V3, d: V3| {
+            let n = (c - a).cross(d - a).norm();
+            b.tri(corner(a, n, 0.0, 0.0), corner(c, n, 0.0, 0.0), corner(d, n, 0.0, 0.0));
+        };
+        if w > d {
+            b.flat(q(0), q(1), t, s);
+            b.flat(q(2), q(3), s, t);
+            face(b, q(1), q(2), t);
+            face(b, q(3), q(0), s);
+        } else {
+            b.flat(q(1), q(2), s, t);
+            b.flat(q(3), q(0), t, s);
+            face(b, q(0), q(1), t);
+            face(b, q(2), q(3), s);
+        }
+    }
+    /// One house on its plot, of any of the shapes that stand in a city. All of them keep within `lo` and `hi`.
+    fn shape(&mut self, b: &mut Bench, r: &mut Rng, lo: V3, hi: V3, ink: u32) {
+        let (w, d, h) = (hi.x - lo.x, hi.z - lo.z, hi.y - LEVEL);
+        let k = r.f();
+        if h < 24.0 && k < 0.42 {
+            return self.gable(b, r, lo, hi);
+        }
+        if k < 0.24 || min(w, d) < 13.0 {
+            self.house(b, lo, hi);
+            return if h > 12.0 { self.plant(b, r, lo, hi) };
+        }
+        if k < 0.46 {
+            // Two wings at an angle, seldom of one height.
+            let (u, v) = (r.range(0.36, 0.62), r.range(0.36, 0.62));
+            let (left, near) = (r.f() < 0.5, r.f() < 0.5);
+            let low = LEVEL + h * if r.f() < 0.4 { 1.0 } else { r.range(0.42, 0.9) };
+            let x = if left { lo.x + w * u } else { hi.x - w * u };
+            let z = if near { lo.z + d * v } else { hi.z - d * v };
+            let (a, e) = if left { (v3(lo.x, lo.y, lo.z), v3(x, hi.y, hi.z)) } else { (v3(x, lo.y, lo.z), v3(hi.x, hi.y, hi.z)) };
+            self.house(b, a, e);
+            self.plant(b, r, a, e);
+            let (a, e) = if left { (v3(x, lo.y, if near { lo.z } else { z }), v3(hi.x, low, if near { z } else { hi.z })) } else { (v3(lo.x, lo.y, if near { lo.z } else { z }), v3(x, low, if near { z } else { hi.z })) };
+            b.ink(mat::HOUSE, ink);
+            self.house(b, a, e);
+            if h > 20.0 {
+                self.plant(b, r, a, e);
+            }
+        } else if k < 0.55 && min(w, d) > 20.0 {
+            // Three wings around a yard.
+            let (u, v) = (w * r.range(0.24, 0.34), d * r.range(0.24, 0.36));
+            let low = LEVEL + h * r.range(0.6, 1.0);
+            let back = if r.f() < 0.5 { (lo.z, lo.z + v) } else { (hi.z - v, hi.z) };
+            self.house(b, v3(lo.x, lo.y, back.0), v3(hi.x, hi.y, back.1));
+            self.plant(b, r, v3(lo.x, lo.y, back.0), v3(hi.x, hi.y, back.1));
+            let rest = if back.0 == lo.z { (back.1, hi.z) } else { (lo.z, back.0) };
+            for (x0, x1, y) in [(lo.x, lo.x + u, low), (hi.x - u, hi.x, LEVEL + h * r.range(0.6, 1.0))] {
+                b.ink(mat::HOUSE, ink);
+                self.house(b, v3(x0, lo.y, rest.0), v3(x1, y, rest.1));
+            }
+        } else if k < 0.76 {
+            // Floors that step back, each towards a side of its own.
+            let n = if h > 45.0 && r.f() < 0.5 { 3 } else { 2 };
+            let (mut a, mut e) = (lo, hi);
+            let mut y = lo.y;
+            for i in 0..n {
+                let top = if i == n - 1 { hi.y } else { mix(max(y, LEVEL), hi.y, r.range(0.34, 0.68)) };
+                b.ink(mat::HOUSE, if i > 0 && r.f() < 0.25 { ink ^ 0x0c0a08 } else { ink });
+                self.house(b, v3(a.x, y, a.z), v3(e.x, top, e.z));
+                if i == n - 1 || r.f() < 0.3 {
+                    self.plant(b, r, v3(a.x, y, a.z), v3(e.x, top, e.z));
+                }
+                y = top;
+                let (cw, cd) = ((e.x - a.x) * r.range(0.14, 0.34), (e.z - a.z) * r.range(0.14, 0.34));
+                let (s, t) = (r.f(), r.f());
+                let (s, t) = (if s < 0.3 { 0.0 } else if s > 0.7 { 1.0 } else { s }, if t < 0.3 { 0.0 } else if t > 0.7 { 1.0 } else { t });
+                (a, e) = (v3(a.x + cw * s, y, a.z + cd * t), v3(e.x - cw * (1.0 - s), y, e.z - cd * (1.0 - t)));
+            }
+        } else if k < 0.92 {
+            // Corners cut off, one or all of them.
+            let c = min(w, d) * r.range(0.14, 0.30);
+            let c = if r.f() < 0.45 { [c; 4] } else { [c * r.f(), if r.f() < 0.5 { c } else { 0.0 }, c, 0.0] };
+            self.cut(b, lo, hi, c);
+            self.plant(b, r, v3(lo.x + w * 0.2, lo.y, lo.z + d * 0.2), v3(hi.x - w * 0.2, hi.y, hi.z - d * 0.2));
+        } else {
+            // A roof that slopes to one side.
+            let y = hi.y - min(min(w, d) * 0.4, h * 0.35);
+            self.solid(lo, v3(hi.x, y, hi.z));
+            let flip = r.f() < 0.5;
+            let q = |x: f32, y: f32, z: f32| v3(x, y, z);
+            let (l, g) = if flip { (hi.y, y) } else { (y, hi.y) };
+            self.solid(if flip { v3(lo.x, y, lo.z) } else { v3((lo.x + hi.x) * 0.5, y, lo.z) }, if flip { v3((lo.x + hi.x) * 0.5, mix(y, hi.y, 0.5), hi.z) } else { v3(hi.x, mix(y, hi.y, 0.5), hi.z) });
+            b.flat(q(lo.x, lo.y, hi.z), q(hi.x, lo.y, hi.z), q(hi.x, g, hi.z), q(lo.x, l, hi.z));
+            b.flat(q(hi.x, lo.y, lo.z), q(lo.x, lo.y, lo.z), q(lo.x, l, lo.z), q(hi.x, g, lo.z));
+            b.flat(q(hi.x, lo.y, hi.z), q(hi.x, lo.y, lo.z), q(hi.x, g, lo.z), q(hi.x, g, hi.z));
+            b.flat(q(lo.x, lo.y, lo.z), q(lo.x, lo.y, hi.z), q(lo.x, l, hi.z), q(lo.x, l, lo.z));
+            b.flat(q(lo.x, l, hi.z), q(hi.x, g, hi.z), q(hi.x, g, lo.z), q(lo.x, l, lo.z));
+        }
+    }
+    /// What a tall tower ends in.
+    fn crown(&mut self, b: &mut Bench, r: &mut Rng, lo: V3, hi: V3, m: u32, ink: u32) {
+        let (w, d) = (hi.x - lo.x, hi.z - lo.z);
+        let k = r.f();
+        if k < 0.34 {
+            return self.plant(b, r, lo, hi);
+        }
+        b.ink(m, ink);
+        let c = (lo + hi) * 0.5;
+        if k < 0.58 {
+            // A slope to one side.
+            let up = min(w, d) * r.range(0.35, 0.8);
+            let p = [(lo.x, hi.z), (hi.x, hi.z), (hi.x, lo.z), (lo.x, lo.z)];
+            let turn = (r.next() & 3) as usize;
+            let y = |k: usize| hi.y + if (k + turn) % 4 < 2 { 0.0 } else { up };
+            for k in 0..4 {
+                let e = (k + 1) % 4;
+                b.flat(v3(p[k].0, hi.y - 0.5, p[k].1), v3(p[e].0, hi.y - 0.5, p[e].1), v3(p[e].0, y(e), p[e].1), v3(p[k].0, y(k), p[k].1));
+            }
+            b.flat(v3(p[0].0, y(0), p[0].1), v3(p[1].0, y(1), p[1].1), v3(p[2].0, y(2), p[2].1), v3(p[3].0, y(3), p[3].1));
+        } else if k < 0.78 {
+            // A point.
+            let up = min(w, d) * r.range(0.7, 1.7);
+            let p = [(lo.x, hi.z), (hi.x, hi.z), (hi.x, lo.z), (lo.x, lo.z)];
+            let q = p.map(|e| (mix(e.0, c.x, 0.86), mix(e.1, c.z, 0.86)));
+            ring(b, &p, &q, hi.y, hi.y + up);
+            self.solid(v3(lo.x + w * 0.25, hi.y, lo.z + d * 0.25), v3(hi.x - w * 0.25, hi.y + up * 0.55, hi.z - d * 0.25));
+        } else {
+            // Smaller and smaller storeys.
+            let (mut a, mut e) = (lo, hi);
+            for _ in 0..3 {
+                let up = min(w, d) * r.range(0.14, 0.34);
+                let (x, z) = ((e.x - a.x) * 0.15, (e.z - a.z) * 0.15);
+                (a, e) = (v3(a.x + x, e.y, a.z + z), v3(e.x - x, e.y + up, e.z - z));
+                self.house(b, a, e);
+            }
+        }
     }
     /// A sign that sticks out from a wall over the street, or lies on it. `u` runs along it and `v` up.
     fn sign(&mut self, b: &mut Bench, r: &mut Rng, p: V3, u: V3, v: V3) {
@@ -344,7 +584,7 @@ impl Town {
         self.house(b, v3(lo.x, LEVEL - 6.0, lo.z), v3(hi.x, hall, hi.z));
         self.signs(b, r, lo, v3(hi.x, hall, hi.z), 0.55);
         let (cx, cz) = ((lo.x + hi.x) * 0.5, (lo.z + hi.z) * 0.5);
-        let ink = DARK[(r.next() % 6) as usize] ^ r.next() & 0x030303;
+        let ink = DARK[(r.next() % if glassy { 5 } else { 6 }) as usize] ^ r.next() & 0x030303;
         let m = if glassy { mat::TOWER } else { mat::HOUSE };
         let (mut w, mut d) = ((hi.x - lo.x) * r.range(0.36, 0.48), (hi.z - lo.z) * r.range(0.36, 0.48));
         let most = 24.0 + high * 0.022;
@@ -368,22 +608,52 @@ impl Town {
             home(b);
             self.solid(v3(cx - q * 0.86, y, cz - q * 0.86), v3(cx + q * 0.86, top, cz + q * 0.86));
         } else {
-            let steps = 2 + (r.f() * 3.0) as i32;
+            let style = r.f();
+            let steps = if style > 0.86 { 6 } else { 2 + (r.f() * 3.0) as i32 };
+            let (sx, sz) = (r.range(-1.0, 1.0), r.range(-1.0, 1.0));
+            let (mut cx, mut cz) = (cx, cz);
             for k in 0..steps {
-                let to = if k == steps - 1 { top } else { y + (top - y) * r.range(0.36, 0.62) };
+                let to = if k == steps - 1 { top } else if steps == 6 { mix(hall, top, (k + 1) as f32 / 6.0) } else { y + (top - y) * r.range(0.36, 0.62) };
                 b.ink(m, ink);
                 let (a, e) = (v3(cx - w, y, cz - d), v3(cx + w, to, cz + d));
-                self.house(b, a, e);
-                if k == 0 {
+                if style < 0.42 {
+                    self.house(b, a, e);
+                } else if style < 0.68 {
+                    let c = min(w, d) * r.range(0.24, 0.52);
+                    self.cut(b, a, e, [c; 4]);
+                } else if style < 0.86 {
+                    // Walls that lean in. What is solid ends where they do at the top.
+                    let s = min(4.0, min(w, d) * 0.16);
+                    self.solid(a + v3(s, 0.0, s), e - v3(s, 0.0, s));
+                    ring(b, &[(a.x, e.z), (e.x, e.z), (e.x, a.z), (a.x, a.z)], &[(a.x + s, e.z - s), (e.x - s, e.z - s), (e.x - s, a.z + s), (a.x + s, a.z + s)], y, to);
+                    (w, d) = (w - s, d - s);
+                } else {
+                    // Each part turned a little more than the one below.
+                    let q = min(w, d);
+                    let at = |t: f32| {
+                        let (s, c) = (sin(t) * q, cos(t) * q);
+                        [(cx - c - s, cz + c - s), (cx + c - s, cz + c + s), (cx + c + s, cz - c + s), (cx - c + s, cz - c - s)]
+                    };
+                    let p = at(0.095 * k as f32 * if sx > 0.0 { 1.0 } else { -1.0 });
+                    ring(b, &p, &p, y, to);
+                    self.solid(v3(cx - q * 0.74, y, cz - q * 0.74), v3(cx + q * 0.74, to, cz + q * 0.74));
+                }
+                if k == 0 && style < 0.86 {
                     self.signs(b, r, a, e, 0.9);
                     self.signs(b, r, a, e, 0.6);
                 }
                 // What is taken away on one side makes the outline uneven.
-                (cx_shift(&mut w, r), cx_shift(&mut d, r));
+                if steps < 6 {
+                    let (w0, d0) = (w, d);
+                    (cx_shift(&mut w, r), cx_shift(&mut d, r));
+                    // Now and then one side goes straight up.
+                    (cx, cz) = (cx + (w0 - w) * if abs(sx) > 0.5 { sx.signum() } else { 0.0 }, cz + (d0 - d) * if abs(sz) > 0.5 { sz.signum() } else { 0.0 });
+                }
+                if k == steps - 1 {
+                    self.crown(b, r, v3(a.x, y, a.z), e, m, ink);
+                }
                 y = to;
             }
-            let (lo, hi) = (v3(cx - w, LEVEL, cz - d), v3(cx + w, y, cz + d));
-            self.plant(b, r, lo, hi);
         }
         if high > 300.0 {
             let mast = top + high * r.range(0.06, 0.13);
@@ -522,15 +792,27 @@ impl Town {
             }
             return;
         }
+        // Quarters: old ones of brick, pale ones, and dark ones of steel.
+        let age = noise2(i as f32 * 0.17 + 61.0, j as f32 * 0.17 + 23.0);
+        let palette: [u32; 8] = if age > 0.57 { [0x7a4d3c, 0x6a4a40, 0x84604a, 0x7a736a, 0x6e5240, 0x8a7560, 0x5a4038, 0x75685a] } else if age < 0.43 { [0x4c5257, 0x3f454b, 0x55606a, 0x485a5c, 0x5a5652, 0x3a4450, 0x606468, 0x4a4a58] } else { WALLS };
         let slabs = noise2(i as f32 * 0.23 + 90.0, j as f32 * 0.23 + 33.0) > 0.52;
         if slabs {
-            // Walls of flats, block after block.
-            let (h, ink) = (r.range(70.0, 150.0) + 260.0 * t, WALLS[(r.next() & 7) as usize]);
-            let n = 3;
+            // Walls of flats, two or three to a block, along it or across it and none quite in line.
+            let (h, ink) = (r.range(60.0, 150.0) + 260.0 * t, palette[(r.next() & 7) as usize] ^ r.next() & 0x070707);
+            let n = if r.f() < 0.35 { 2 } else { 3 };
+            let across = r.f() < 0.5;
             for k in 0..n {
-                let z = mix(z0, z1, (k as f32 + 0.5) / n as f32);
+                let s = (k as f32 + r.range(0.36, 0.64)) / n as f32;
+                let (from, to) = (r.range(0.0, 0.22), r.range(0.78, 1.0));
+                let wide = r.range(6.0, 8.5);
                 b.ink(mat::HOUSE, ink);
-                let (lo, hi) = (v3(x0 + 3.0, base, z - 7.0), v3(x1 - 3.0, LEVEL + h * r.range(0.8, 1.15), z + 7.0));
+                let y = LEVEL + h * r.range(0.62, 1.2);
+                let (lo, hi) = if across { (v3(mix(x0, x1, s) - wide, base, mix(z0, z1, from)), v3(mix(x0, x1, s) + wide, y, mix(z0, z1, to))) } else { (v3(mix(x0, x1, from), base, mix(z0, z1, s) - wide), v3(mix(x0, x1, to), y, mix(z0, z1, s) + wide)) };
+                if r.f() < 0.4 {
+                    // Stairs at one end stand higher.
+                    let e = v3(if across { hi.x } else { lo.x + 7.0 }, y + r.range(4.0, 9.0), if across { lo.z + 7.0 } else { hi.z });
+                    self.house(b, lo, e);
+                }
                 self.house(b, lo, hi);
                 self.plant(b, r, lo, hi);
                 self.signs(b, r, lo, hi, 0.22);
@@ -539,23 +821,38 @@ impl Town {
         }
         let giant = r.f() < 0.045;
         let (nx, nz) = if giant { (1, 1) } else if t > 0.12 { (2, 2) } else if r.f() < 0.25 { (3, 2) } else if r.f() < 0.4 { (2, 3) } else { (2, 2) };
+        // Plots are never all of one size.
+        let (kx, kz) = ([0.0, if nx == 2 { r.range(0.34, 0.66) } else { r.range(0.24, 0.42) }, r.range(0.60, 0.78), 1.0], [0.0, if nz == 2 { r.range(0.34, 0.66) } else { r.range(0.24, 0.42) }, r.range(0.60, 0.78), 1.0]);
         for a in 0..nx {
             for e in 0..nz {
                 if !giant && r.f() < 0.06 {
                     continue;
                 }
-                let (w, d) = ((x1 - x0) / nx as f32, (z1 - z0) / nz as f32);
-                let (u, v) = (x0 + w * a as f32, z0 + d * e as f32);
+                let end = |k: &[f32; 4], a: usize, n: usize| if a >= n { 1.0 } else { k[a] };
+                let (u, v) = (mix(x0, x1, kx[a]), mix(z0, z1, kz[e]));
+                let (w, d) = (mix(x0, x1, end(&kx, a + 1, nx)) - u, mix(z0, z1, end(&kz, e + 1, nz)) - v);
                 let gap = |r: &mut Rng| r.range(0.5, 4.5);
                 let h = if giant { r.range(170.0, 330.0) } else { 14.0 + 34.0 * r.f() * r.f() + 460.0 * t * (0.3 + r.f()) + if r.f() < 0.10 { 60.0 * r.f() } else { 0.0 } };
                 let (lo, hi) = (v3(u + gap(r), base, v + gap(r)), v3(u + w - gap(r), LEVEL + h, v + d - gap(r)));
                 let glassy = h > 60.0 && r.f() < 0.4;
-                b.ink(if glassy { mat::TOWER } else { mat::HOUSE }, if glassy { 0x2c3b4a } else { WALLS[(r.next() & 7) as usize] });
-                self.house(b, lo, hi);
-                self.signs(b, r, lo, hi, if h > 40.0 { 0.30 } else { 0.10 });
-                if h > 20.0 {
-                    self.plant(b, r, lo, hi);
+                let ink = palette[(r.next() & 7) as usize] ^ r.next() & 0x070707;
+                let first = self.n;
+                if glassy {
+                    b.ink(mat::TOWER, [0x2c3b4a, 0x26323c, 0x33404a, 0x243a40][(r.next() & 3) as usize]);
+                    let c = min(hi.x - lo.x, hi.z - lo.z) * r.range(0.0, 0.34);
+                    if c > 2.0 {
+                        self.cut(b, lo, hi, if r.f() < 0.5 { [c; 4] } else { [c, 0.0, c, 0.0] });
+                    } else {
+                        self.house(b, lo, hi);
+                    }
+                    self.plant(b, r, lo + v3(c, 0.0, c), hi - v3(c, 0.0, c));
+                } else {
+                    b.ink(mat::HOUSE, ink);
+                    self.shape(b, r, lo, hi, ink);
                 }
+                // Signs hang on the first and largest part.
+                let q = self.boxes[first.min(self.n - 1)];
+                self.signs(b, r, q.lo, q.hi, if h > 40.0 { 0.30 } else { 0.10 });
             }
         }
     }
@@ -694,11 +991,12 @@ impl Town {
     pub fn build(&mut self, b: &mut Bench, s: &mut Shapes, land: &Land, part: usize) {
         b.begin();
         home(b);
+        self.place = M34::at(-ORIGIN);
         if part == 0 {
             (self.real, self.top) = (land.chart.real != 0, ROOF);
         }
         if self.real {
-            return self.raise(b, s, part);
+            return self.raise(b, s, part, land.chart.dry);
         }
         for k in 0..PARTS {
             self.mids[k] = ORIGIN + v3((k % 4) as f32 * 2176.0 - 3200.0, 0.0, (k / 4) as f32 * 3712.0 - 1824.0);
@@ -736,7 +1034,7 @@ impl Town {
         b.finish(s, MESH + part);
     }
     /// Builds one part of a real town: a box for each house. The first part also notes which cells they reach into.
-    fn raise(&mut self, b: &mut Bench, s: &mut Shapes, part: usize) {
+    fn raise(&mut self, b: &mut Bench, s: &mut Shapes, part: usize, dry: f32) {
         if part == 0 {
             (self.n, self.nspans, self.ntips, self.top) = (0, 0, 0, 0.0);
             self.cells = [(0, 0, -1e9); NX * NZ];
@@ -803,7 +1101,38 @@ impl Town {
                 let (e, f) = (ring[n], ring[(n + 1) % 4]);
                 b.flat(at(e.0, e.1, q.lo), at(f.0, f.1, q.lo), at(f.0, f.1, q.hi), at(e.0, e.1, q.hi));
             }
-            b.flat(at(-1.0, 1.0, q.hi), at(1.0, 1.0, q.hi), at(1.0, -1.0, q.hi), at(-1.0, -1.0, q.hi));
+            let small = min(q.hx, q.hz);
+            if high < 13.0 && small > 2.5 && small < 9.0 && dry < 0.5 && (h >> 12 & 255) as f32 * 0.0039 < 1.7 * noise2(q.x / 700.0 + 3.0, q.z / 700.0 + 8.0) - 0.35 {
+                // A pitched roof along the longer side.
+                b.ink(mat::STONE, [0x7a4a38, 0x5a5552, 0x8a5440, 0x4d5358][(h >> 20 & 3) as usize]);
+                let up = small * (0.45 + 0.35 * unit(h));
+                let (e, y) = (if h >> 22 & 1 == 0 { 0.55 } else { 1.0 }, q.hi + up);
+                let k = |x: f32, z: f32| at(x * 1.05, z * 1.05, q.hi - 0.2);
+                let (m, n) = if q.hx > q.hz { (at(-e, 0.0, y), at(e, 0.0, y)) } else { (at(0.0, 1.0 * e, y), at(0.0, -e, y)) };
+                let face = |b: &mut Bench, a: V3, c: V3, d: V3| {
+                    let n = (c - a).cross(d - a).norm();
+                    b.tri(corner(a, n, 0.0, 0.0), corner(c, n, 0.0, 0.0), corner(d, n, 0.0, 0.0));
+                };
+                if q.hx > q.hz {
+                    b.flat(k(-1.0, 1.0), k(1.0, 1.0), n, m);
+                    b.flat(k(1.0, -1.0), k(-1.0, -1.0), m, n);
+                    face(b, k(1.0, 1.0), k(1.0, -1.0), n);
+                    face(b, k(-1.0, -1.0), k(-1.0, 1.0), m);
+                } else {
+                    b.flat(k(1.0, 1.0), k(1.0, -1.0), n, m);
+                    b.flat(k(-1.0, -1.0), k(-1.0, 1.0), m, n);
+                    face(b, k(-1.0, 1.0), k(1.0, 1.0), m);
+                    face(b, k(1.0, -1.0), k(-1.0, -1.0), n);
+                }
+            } else {
+                b.flat(at(-1.0, 1.0, q.hi), at(1.0, 1.0, q.hi), at(1.0, -1.0, q.hi), at(-1.0, -1.0, q.hi));
+                if high > 14.0 && small > 6.0 && (h >> 26 & 1 == 0 || high > 45.0) {
+                    self.place = M34::at(-ORIGIN).then(&M34 { x: v3(q.c, 0.0, q.s), y: UP, z: v3(-q.s, 0.0, q.c), t: v3(q.x, 0.0, q.z) });
+                    b.at(self.place);
+                    self.plant(b, &mut Rng::new(h), v3(-q.hx, q.lo, -q.hz), v3(q.hx, q.hi, q.hz));
+                    home(b);
+                }
+            }
         }
         b.finish(s, MESH + part);
     }
@@ -818,6 +1147,20 @@ fn home(b: &mut Bench) {
 /// The next step of a tower is a little narrower, now and then much.
 fn cx_shift(w: &mut f32, r: &mut Rng) {
     *w *= if r.f() < 0.25 { r.range(0.55, 0.7) } else { r.range(0.76, 0.96) };
+}
+/// Walls around an outline that may be another at the top, and a roof over it. The outline goes round as `walls` does.
+fn ring(b: &mut Bench, p: &[(f32, f32)], q: &[(f32, f32)], y0: f32, y1: f32) {
+    let n = p.len();
+    for k in 0..n {
+        let e = (k + 1) % n;
+        if abs(p[k].0 - p[e].0) + abs(p[k].1 - p[e].1) > 0.05 {
+            b.flat(v3(p[k].0, y0, p[k].1), v3(p[e].0, y0, p[e].1), v3(q[e].0, y1, q[e].1), v3(q[k].0, y1, q[k].1));
+        }
+    }
+    for k in 1..n - 1 {
+        let c = |k: usize| corner(v3(q[k].0, y1, q[k].1), UP, 0.5, 0.5);
+        b.tri(c(0), c(k), c(k + 1));
+    }
 }
 /// Four walls and a roof, without a floor.
 pub fn walls(b: &mut Bench, lo: V3, hi: V3) {

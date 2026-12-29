@@ -21,19 +21,21 @@ pub struct Crown {
 
 /// The highest crown over a place: how high, from none to one, the way to its middle, and which one it is.
 #[inline(always)]
-fn crown(x: f32, z: f32, firs: f32) -> (f32, f32, f32, u32) {
+fn crown(x: f32, z: f32, firs: f32, n4: u32) -> (f32, f32, f32, u32) {
     let (u, v) = (x * 0.125, z * 0.125);
     let (iu, iv) = ((u - 0.5).floor(), (v - 0.5).floor());
     let (mut best, mut tx, mut tz, mut pick) = (0.0, 0.0, 0.0, 0u32);
     let mut i = 0;
-    while i < 4 {
+    while i < n4 {
         let (gx, gz) = (iu + (i & 1) as f32, iv + (i >> 1) as f32);
         let q = hash2(gx as i32, gz as i32);
         let (ex, ez) = (gx + 0.15 + (q & 255) as i32 as f32 * 0.0027 - u, gz + 0.15 + (q >> 8 & 255) as i32 as f32 * 0.0027 - v);
         let r2 = ex * ex + ez * ez;
-        let top = 0.60 + (q >> 16 & 255) as i32 as f32 * 0.0016;
+        // Old ones tower over the rest, young ones hardly reach the light, and here and there one is gone.
+        let age = (q >> 16 & 255) as i32 as f32 * 0.0039;
+        let top = if q >> 8 & 15 == 0 { 0.10 } else { 0.42 + 0.58 * age * (1.4 - 0.4 * age) };
         // A dome, or a cone where firs grow.
-        let h = top - if (q >> 24) as i32 as f32 * 0.0039 < firs { r2.sqrt() * 1.45 } else { r2 * 1.55 };
+        let h = top - if (q >> 24) as i32 as f32 * 0.0039 < firs { r2.sqrt() * (1.75 - 0.55 * age) } else { r2 * (2.05 - 0.95 * age) };
         if h > best {
             (best, tx, tz, pick) = (h, ex, ez, q);
         }
@@ -68,7 +70,7 @@ pub fn canopy(w: &World, o: V3, d: V3, t: f32, fine: f32, r: f32, small: bool) -
         part *= smooth(0.12, 0.05, wetness(land, x, z));
     }
     let mut k = 0;
-    while k < 8 && part > 0.0 {
+    while k < w.live.n8 && part > 0.0 {
         let q = &c.places[k as usize];
         if q.long > 0.0 {
             let (dx, dz) = (x - q.x * 1000.0, z - q.z * 1000.0);
@@ -90,19 +92,19 @@ pub fn canopy(w: &World, o: V3, d: V3, t: f32, fine: f32, r: f32, small: bool) -
     let long = min(high / fall, 125.0);
     let step = long * (1.0 / 9.0);
     let mut i = 0;
-    while i < 9 {
+    while i < w.live.n8 as i32 + 1 {
         let s = t - long + step * (i as f32 + r);
-        let (h, _, _, _) = crown(o.x + d.x * s, o.z + d.z * s, firs);
+        let (h, _, _, _) = crown(o.x + d.x * s, o.z + d.z * s, firs, w.live.n4);
         if h * high > (t - s) * fall {
             let (mut a, mut b) = (s - step, s);
             let mut j = 0;
             while j < 2 {
                 let m = (a + b) * 0.5;
-                let (h, _, _, _) = crown(o.x + d.x * m, o.z + d.z * m, firs);
+                let (h, _, _, _) = crown(o.x + d.x * m, o.z + d.z * m, firs, w.live.n4);
                 if h * high > (t - m) * fall { b = m } else { a = m }
                 j += 1;
             }
-            let (h, ex, ez, pick) = crown(o.x + d.x * b, o.z + d.z * b, firs);
+            let (h, ex, ez, pick) = crown(o.x + d.x * b, o.z + d.z * b, firs, w.live.n4);
             let lean = (n + v3(-ex, 0.0, -ez) * 2.3).norm();
             return Crown { t: max(b, 1.0), n: lean, lift: h, part, pick };
         }
