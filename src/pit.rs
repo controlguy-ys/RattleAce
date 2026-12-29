@@ -1,7 +1,8 @@
 //! The cockpit: a panel with three displays, a head-up display, consoles with their switches, mirrors on the bow,
 //! a seat, and a pilot whose hands move stick and throttle.
 
-use crate::jet::{BOW, RATTLER, bow, sill};
+use crate::hangar::{HORNET, plan};
+use crate::jet::{BOW, bow, sill};
 use crate::math::*;
 use crate::mesh::*;
 
@@ -198,7 +199,7 @@ pub fn build(b: &mut Bench, s: &mut Shapes) {
         let t = j as f32 / 8.0;
         let w = mix(0.455, 0.405, t);
         let z = mix(-5.555, -6.12, t) - 0.035 * sin(a);
-        let e = sill(&RATTLER, max(z, -6.2));
+        let e = sill(plan(HORNET), max(z, -6.2));
         let y0 = mix(0.545, e.y - 0.01, t);
         v3(cos(a) * min(w, e.x + 0.02), y0 + (0.125 - 0.04 * t) * crate::gpu::gpu_pow(max(sin(a), 0.0), 0.45), z)
     };
@@ -226,7 +227,7 @@ pub fn build(b: &mut Bench, s: &mut Shapes) {
     for s in [-1.0f32, 1.0] {
         let wall = |i: i32, j: i32| {
             let z = -6.25 + 2.0 * i as f32 / 20.0;
-            let e = sill(&RATTLER, z);
+            let e = sill(plan(HORNET), z);
             let t = j as f32 / 6.0;
             v3(s * mix(e.x - 0.012, min(e.x + 0.0, 0.47), t), mix(e.y - 0.004, -0.20, t), z)
         };
@@ -283,8 +284,8 @@ pub fn build(b: &mut Bench, s: &mut Shapes) {
     b.block(v3(0.330, 0.250, -4.80), v3(0.060, 0.022, 0.16), 0.016);
     // Mirrors on the pilot's side of the bow. Each follows its curve, and is turned so that he sees what is behind.
     for (a, w, h) in [(0.5 * PI, 0.060f32, 0.0185f32), (0.5 * PI - 0.92, 0.052, 0.0175), (0.5 * PI + 0.92, 0.052, 0.0175)] {
-        let c = bow(&RATTLER, a);
-        let along = (bow(&RATTLER, a - 0.05) - bow(&RATTLER, a + 0.05)).norm();
+        let c = bow(plan(HORNET), a);
+        let along = (bow(plan(HORNET), a - 0.05) - bow(plan(HORNET), a + 0.05)).norm();
         // Into the arch, square to the bow.
         let inward = v3(along.y, -along.x, 0.0).norm();
         let inward = if inward.y > 0.0 { -inward } else { inward };
@@ -307,7 +308,7 @@ pub fn build(b: &mut Bench, s: &mut Shapes) {
         // Two short feet hold it to the bow.
         b.ink(mat::PLASTIC, 0x24272a);
         for s in [-0.5f32, 0.5] {
-            let q = bow(&RATTLER, a - s * w / 0.30);
+            let q = bow(plan(HORNET), a - s * w / 0.30);
             b.rod(m.point(v3(s * w, h * 0.3, -0.012)), q, 0.0075, 0.0095, 8);
         }
     }

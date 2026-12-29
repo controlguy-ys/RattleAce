@@ -36,11 +36,6 @@ pub const RUIN: usize = FIRST + 31;
 pub const BLIMP: usize = FIRST + 32;
 pub const CORE: usize = FIRST + 33;
 
-/// The places that a player can find, in kilometres, and from how near one has seen them.
-pub const FAMOUS: [(f32, f32, f32); 16] = [
-    (23.5, 7.0, 2.2), (-10.0, 17.5, 1.6), (8.5, 23.5, 1.6), (1.09, 11.97, 1.3), (17.4, 4.2, 1.3), (14.3, 6.6, 1.2), (11.2, -13.4, 1.4), (6.3, -12.1, 1.3),
-    (7.3, -14.6, 0.9), (14.6, -3.2, 1.0), (-6.3, -10.5, 0.35), (-13.0, 6.5, 1.1), (-1.7, -17.3, 1.4), (-12.0, -14.8, 1.4), (-4.0, -26.0, 2.6), (12.6, 9.6, 1.4),
-];
 /// The deck of the carrier: how high it is, half its length and half its width.
 pub const DECK: (f32, f32, f32) = (20.0, 166.0, 34.0);
 /// Where the wind and the listeners' dishes point.
@@ -825,28 +820,41 @@ impl Spots {
     // ------------------------------------------------------------ where everything is
     fn place(&mut self, land: &Land) {
         let on = |x: f32, z: f32| v3(x * 1000.0, max(height(land, x * 1000.0, z * 1000.0), 0.0), z * 1000.0);
+        let c = &land.chart;
+        let at = |k: usize| (c.famous[k].0, c.famous[k].1);
         self.put(TUNNEL, land.tube, 30_000.0, 0);
+        let sea = at(famous::WIND);
         // Wind over the sea to the east, and on the hills in the south.
         for i in 0..5 {
             for j in 0..5 {
-                let p = v3(22_300.0 + 640.0 * i as f32 + 160.0 * (j % 2) as f32, 0.0, 5_500.0 + 720.0 * j as f32);
+                let p = v3(sea.0 * 1000.0 - 1200.0 + 640.0 * i as f32 + 160.0 * (j % 2) as f32, 0.0, sea.1 * 1000.0 - 1500.0 + 720.0 * j as f32);
+                if height(land, p.x, p.z) > -3.0 {
+                    continue;
+                }
                 self.put(TURBINE, M34::yaw(-WIND_YAW, p), 22_000.0, 0);
                 self.put(BLADES, M34 { t: p + M34::yaw(-WIND_YAW, ZERO).dir(v3(0.0, 120.0, -7.4)), ..M34::yaw(-WIND_YAW, ZERO) }, 22_000.0, 1);
             }
         }
-        for (x, z) in [(1.2f32, 17.6f32), (1.7, 17.5), (2.2, 17.4), (2.7, 17.5), (3.2, 17.7), (15.6, 0.6), (15.2, 1.1), (14.8, 1.6), (14.5, 2.2), (-9.0, 8.9), (-8.4, 8.8), (-7.8, 8.7)] {
+        for (x, z) in c.mills {
             let p = on(x, z);
+            if p.y < 3.0 {
+                continue;
+            }
             self.put(TURBINE, M34::yaw(-WIND_YAW, p), 18_000.0, 0);
             self.put(BLADES, M34 { t: p + M34::yaw(-WIND_YAW, ZERO).dir(v3(0.0, 120.0, -7.4)), ..M34::yaw(-WIND_YAW, ZERO) }, 18_000.0, 1);
         }
-        for (x, z, a) in [(-10.0f32, 17.5f32, 0.2f32), (-10.42, 17.62, 1.1), (-9.6, 17.85, 2.4), (-12.6, 14.9, 0.7)] {
-            self.put(RIG, M34::yaw(-a, v3(x * 1000.0, 0.0, z * 1000.0)), 26_000.0, 0);
+        let q = at(famous::RIGS);
+        for (x, z, a) in [(0.0f32, 0.0f32, 0.2f32), (-0.42, 0.12, 1.1), (0.4, 0.35, 2.4), (-2.6, -2.6, 0.7)] {
+            let p = v3((q.0 + x) * 1000.0, 0.0, (q.1 + z) * 1000.0);
+            if height(land, p.x, p.z) < -5.0 {
+                self.put(RIG, M34::yaw(-a, p), 26_000.0, 0);
+            }
         }
         self.put(CARRIER, carrier(), 30_000.0, 0);
         self.put(DAM, M34::yaw(-1.95, v3(6365.0, LAKE + 9.0, -12_085.0)), 24_000.0, 0);
         self.put(WATER, M34::at(v3(3190.0, LAKE, -12_700.0)), 40_000.0, 0);
         let frame = |k: usize| {
-            let q = &PLACES[k];
+            let q = &c.places[k];
             M34::yaw(-q.turn, v3(q.x * 1000.0, q.high, q.z * 1000.0))
         };
         let m = frame(PLANT);
@@ -876,43 +884,54 @@ impl Spots {
             }
         }
         // On the peak: the highest place near by.
-        let mut top = on(-1.7, -17.3);
+        let peak = at(famous::PEAK);
+        let mut top = on(peak.0, peak.1);
         for i in -14..15 {
             for j in -14..15 {
-                let q = on(-1.7 + 0.024 * i as f32, -17.3 + 0.024 * j as f32);
+                let q = on(peak.0 + 0.024 * i as f32, peak.1 + 0.024 * j as f32);
                 if q.y > top.y {
                     top = q;
                 }
             }
         }
         self.put(DOMES, M34::at(top + UP * 6.0), 26_000.0, 0);
-        self.put(CASTLE, M34::yaw(0.4, on(-13.0, 6.5) + UP * 6.0), 22_000.0, 0);
+        self.put(CASTLE, M34::yaw(0.4, on(at(famous::CASTLE).0, at(famous::CASTLE).1) + UP * 6.0), 22_000.0, 0);
         self.put(RUIN, M34::yaw(-0.5, on(-12.0, -14.8) + UP * 2.0), 18_000.0, 0);
-        for (x, z, a) in [(14.45f32, -3.35f32, 0.6f32), (14.9, -2.95, 2.9), (14.25, -2.85, 4.4)] {
-            self.put(DIGGER, M34::yaw(a, on(x, z)), 14_000.0, 0);
+        let q = at(famous::MINE);
+        for (x, z, a) in [(-0.15f32, -0.15f32, 0.6f32), (0.3, 0.25, 2.9), (-0.35, 0.35, 4.4)] {
+            self.put(DIGGER, M34::yaw(a, on(q.0 + x, q.1 + z)), 14_000.0, 0);
         }
         // The light stands at the first dry place from the cape inland.
-        let mut p = on(15.75, 10.4);
+        let q = c.cape;
+        let mut p = on(q.0, q.1);
         for k in 0..60 {
-            let q = on(15.75 - 0.03 * k as f32, 10.4 - 0.006 * k as f32);
-            if q.y > 3.5 {
-                p = q;
+            let e = on(q.0 + q.2 * k as f32, q.1 + q.3 * k as f32);
+            if e.y > 3.5 {
+                p = e;
                 break;
             }
         }
         self.put(LIGHT, M34::at(p), 20_000.0, 0);
-        let mut r = Rng::new(123);
+        let mut r = Rng::new(123 + c.seed);
+        let ice = at(famous::ICE);
         for k in 0..30 {
             let (a, d) = (r.range(0.0, TAU), 3300.0 * r.f().sqrt());
-            let p = v3(-4000.0 + cos(a) * d * 1.5, 0.0, -26_000.0 + sin(a) * d);
-            self.put(BERG + k % 3, M34::yaw(r.range(0.0, TAU), p), 20_000.0, 0);
+            let p = v3(ice.0 * 1000.0 + cos(a) * d * 1.5, 0.0, ice.1 * 1000.0 + sin(a) * d);
+            let turn = r.range(0.0, TAU);
+            if abs(p.x) > 24_000.0 || abs(p.z) > 24_000.0 || height(land, p.x, p.z) < -20.0 {
+                self.put(BERG + k % 3, M34::yaw(turn, p), 20_000.0, 0);
+            }
         }
+        let q = at(famous::BALLOONS);
         for k in 0..16 {
-            let p = on(12.6 + r.range(-1.1, 1.1), 9.6 + r.range(-0.9, 0.9)) + UP * (110.0 + 330.0 * r.f());
+            let p = on(q.0 + r.range(-1.1, 1.1), q.1 + r.range(-0.9, 0.9)) + UP * (110.0 + 330.0 * r.f());
             self.put(BALLOON + k % 4, M34::yaw(r.range(0.0, TAU), p), 14_000.0, 2);
         }
         // Villages, each on the most level ground around where it should be.
-        for (k, (x, z)) in [(11.6f32, 3.6f32), (15.8, 8.2), (18.6, 0.6), (13.2, 11.6), (8.4, 6.2), (5.2, 5.4), (0.4, 6.0), (-4.6, 7.0), (-9.8, 8.0), (3.6, 17.6), (-0.8, 18.0), (7.4, 17.0), (10.2, 15.2), (17.2, -2.6), (-14.2, 10.0), (12.0, 0.8)].iter().enumerate() {
+        for (k, (x, z)) in c.villages.iter().enumerate() {
+            if abs(*x) > 24.0 {
+                continue;
+            }
             let mut best = (1e9, ZERO);
             for i in -8..9 {
                 for j in -8..9 {

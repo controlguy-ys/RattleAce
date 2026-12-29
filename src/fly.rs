@@ -6,12 +6,14 @@
 //! left, about +z rolls to the left.
 
 use crate::gpu::*;
+use crate::hangar::{Spec, plan, spec};
 use crate::math::*;
 
 pub const G: f32 = 9.81;
+/// The numbers below are those of the F/A-18E. Other types weigh and lift more or less than it.
 const MASS: f32 = 17600.0;
 const TURN: V3 = V3 { x: 215_000.0, y: 245_000.0, z: 38_000.0 };
-/// Where the aircraft balances.
+/// Where it balances. Every type has its own place for that, but its strips lie around it as they do here.
 pub const CG: V3 = V3 { x: 0.0, y: 0.0, z: 1.30 };
 pub const STRIPS: usize = 17;
 
@@ -39,6 +41,8 @@ pub struct Strip {
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Craft {
+    /// Its type, as a number in the hangar.
+    pub kind: u32,
     pub p: V3,
     pub v: V3,
     pub b: M34,
@@ -61,6 +65,8 @@ pub struct Craft {
     pub rud: [f32; 2],
     pub brake: f32,
     pub gear: f32,
+    /// How far wings that swing are swept back.
+    pub sweep: f32,
     pub brake_on: bool,
     pub gear_down: bool,
     // Engines: speed of the core and burner, and how far the nozzles are open.
@@ -115,8 +121,18 @@ fn shock(m: f32) -> f32 {
 const FLANK: f32 = 46.0;
 
 impl Craft {
+    pub fn spec(&self) -> &'static Spec {
+        spec(self.kind)
+    }
+    /// How much more its wings lift for its weight than those of the F/A-18E.
+    pub fn light(&self) -> f32 {
+        let s = self.spec();
+        s.wing * MASS / s.mass
+    }
     pub fn place(&mut self, p: V3, heading: f32, speed: f32) {
+        let kind = self.kind;
         *self = Craft { ..unsafe { std::mem::zeroed() } };
+        self.kind = kind;
         self.p = p;
         self.b = M34::yaw(-heading, ZERO);
         self.v = -self.b.z * speed;
@@ -143,6 +159,10 @@ impl Craft {
         // Its flank.
         self.strips[15] = one(v3(0.0, 0.0, -2.1), v3(-1.0, 0.0, 0.0), 17.0, 1.15, 0.9, 0.0, 0.5);
         self.strips[16] = one(v3(0.0, 0.0, 3.2), up, 9.0, 0.9, 0.7, 0.0, 0.5);
+        let wing = self.spec().wing;
+        for s in self.strips.iter_mut() {
+            s.area *= wing;
+        }
     }
 
     /// The angle by which the surface at strip `k` turns the air, and drag that this costs.
@@ -172,8 +192,10 @@ impl Craft {
         self.press = 0.5 * rho * speed * speed;
         self.alpha = gpu_atan2(-air_v.y, -air_v.z);
         self.beta = asin(air_v.x / speed);
-        let swell = squeeze(self.mach);
-        let wave = shock(self.mach);
+        let sp = self.spec();
+        // Wings that are swept back feel less of the speed, and lift less.
+        let swell = squeeze(self.mach) * (1.0 - 0.18 * self.sweep);
+        let wave = shock(self.mach) * sp.slick * (1.0 - 0.30 * self.sweep);
         let (mut force, mut moment) = (ZERO, ZERO);
         let (mut lifting, mut torn, mut dragging) = (0.0, 0.0, 0.0);
         for k in 0..STRIPS {
@@ -218,16 +240,16 @@ impl Craft {
             dragging += press * drag;
         }
         // The wings press the air down, and the tail flies in that a moment later.
-        let wash = 0.30 * lifting / 48.0 * 0.62;
+        let wash = 0.30 * lifting / (48.0 * sp.wing) * 0.62;
         self.wash += (wash - self.wash) * min(dt * speed / 7.0, 1.0);
         // The body, the brake and the wheels hold it back.
-        let body = 0.92 + wave * 40.0 + 3.6 * self.brake + 2.4 * self.gear;
+        let body = 0.92 * sp.slick + wave * 40.0 + 3.6 * self.brake + 2.4 * self.gear;
         let b = air_v * (-0.5 * rho * speed * body);
         force = force + b;
         dragging += 0.5 * rho * speed * speed * body;
         moment = moment + v3(0.0, 0.9, -0.2).cross(air_v * (-0.5 * rho * speed * 3.6 * self.brake)) * 0.25;
         // With a pedal down the body holds more to the side than a real one would, so that the path follows the nose.
-        force.x -= self.press * FLANK * self.beta * abs(self.pedal);
+        force.x -= self.press * FLANK * sp.wing * self.beta * abs(self.pedal);
         self.drag = dragging;
         self.buffet = max(smooth(0.05, 0.6, torn), 0.55 * smooth(0.93, 0.985, self.mach) * smooth(1.06, 0.99, self.mach)) * smooth(2000.0, 9000.0, self.press) + 0.20 * self.brake * smooth(4000.0, 20000.0, self.press);
         (force, moment)
@@ -240,30 +262,32 @@ impl Craft {
         let up = self.b.y.y;
         let q = self.press;
         // How much load the pilot asks for, and no more than the wings can give without letting go.
-        let most = mix(9.0, 13.0, self.sharp);
+        let sp = self.spec();
+        let heavy = sp.mass / MASS;
+        let most = mix(sp.load, sp.load + 4.0, self.sharp);
         let ask = if self.pull >= 0.0 { self.pull * (most - 1.0) } else { self.pull * 3.6 };
         let want = ask + if level { up } else { 0.0 };
         let steady = G / v * (self.load - up);
-        let limit = mix(mix(0.46, 0.54, self.sharp), 1.25, self.loose);
+        let limit = mix(mix(sp.angle, sp.angle + 0.08, self.sharp), 1.25, self.loose);
         let mut pitch = G / v * (want - up) + clamp((want - self.load) * 0.075, -0.5, 0.5);
         pitch = min(pitch, steady + (limit - self.alpha) * 3.0);
         pitch = max(pitch, steady + (-0.20 - self.alpha) * 3.0);
         if self.loose > 0.05 && self.pull > 0.0 {
-            pitch = mix(pitch, self.pull * 1.35, self.loose);
+            pitch = mix(pitch, self.pull * (1.35 + 2.0 * (sp.angle - 0.46)), self.loose);
         }
         let quick = clamp(q / 9000.0, 0.25, 1.0) * (1.0 - 0.55 * smooth(0.25, 0.6, self.alpha));
-        let roll = self.bank * 4.1 * quick;
+        let roll = self.bank * sp.roll * quick * (1.0 - 0.25 * self.sweep);
         // It rolls about the way it flies, so that the angle to the air does not turn into a slip.
         let (ca, sa) = (gpu_cos(self.alpha), gpu_sin(self.alpha));
         // The pedals ask for a slip, less of it the harder the air is, so that the load stays near two g. The
         // turn that comes with it is added.
-        let slip = self.beta + self.pedal * min(0.175, 4_650.0 / max(q, 1.0));
+        let slip = self.beta + self.pedal * min(0.175, 4_650.0 * heavy / sp.wing / max(q, 1.0));
         let yaw = -slip * 2.6 - G / v * self.side_load * abs(self.pedal) - roll * sa - G / v * self.b.x.y * -1.0 * 0.0;
         let to = v3(pitch, yaw + G / v * -self.b.x.y * ca * -1.0 * 0.0, -roll * ca);
         let accel = v3((to.x - self.w.x) * 5.5, (to.y - self.w.y) * 3.6, (to.z - self.w.z) * 9.0);
         let miss = v3(accel.x - self.wdot.x, accel.y - self.wdot.y, accel.z - self.wdot.z);
         let k = squeeze(self.mach);
-        let qq = max(q, 700.0);
+        let qq = max(q, 700.0) * sp.wing / heavy;
         // What one radian of each surface does to the turning.
         let by_tail = -qq * 10.0 * 3.3 * k * 6.25 / TURN.x;
         let by_rud = qq * 11.2 * 2.9 * k * 0.58 * 5.45 / TURN.y;
@@ -309,6 +333,9 @@ impl Craft {
         self.flap[1] = fast(self.flap[1], clamp(base - split * 0.45, -0.35, 0.65), 1.2);
         let nose = clamp(self.alpha * 1.35 + 0.02, -0.03, 0.50) * smooth(1.25, 0.90, self.mach);
         self.slat = fast(self.slat, nose, 0.9);
+        if plan(self.kind).swing > 0.0 {
+            self.sweep = fast(self.sweep, smooth(0.55, 1.05, self.mach), 0.30);
+        }
         self.brake = fast(self.brake, if self.brake_on { 1.0 } else { 0.0 }, 1.8);
         self.gear = fast(self.gear, if self.gear_down { 1.0 } else { 0.0 }, 0.30);
     }
@@ -328,32 +355,38 @@ impl Craft {
         let (rho, _) = air(self.p.y);
         let thin = gpu_pow(rho / 1.225, 0.72);
         let ram = 1.0 + 0.32 * smooth(0.4, 1.7, self.mach) - 0.10 * smooth(0.0, 0.35, self.mach);
-        self.thrust = (158_000.0 * (0.06 + 0.94 * self.core * self.core) + 96_000.0 * self.burn) * thin * ram;
+        let sp = self.spec();
+        // Inlets made for great speed go on pressing the air together. Past the greatest one the shock leaves its place.
+        let ram = ram + sp.ram * smooth(1.05, 2.5, self.mach);
+        let give = 1.0 - 0.8 * smooth(sp.top * 0.985, sp.top * 1.04, self.mach);
+        self.thrust = (sp.dry * (0.06 + 0.94 * self.core * self.core) + (sp.wet - sp.dry) * self.burn) * thin * ram * give;
+        let heavy = sp.mass / MASS;
 
         let (mut force, mut moment) = self.flow(wind, dt);
         force = force + v3(0.0, 0.0, -self.thrust);
-        self.load = force.y / (MASS * G);
-        self.side_load = force.x / (MASS * G);
+        self.load = force.y / (sp.mass * G);
+        self.side_load = force.x / (sp.mass * G);
         // Flow that breaks away shakes the wings, not only the picture.
         if self.buffet > 0.02 {
             let t = self.time * 61.0;
-            moment = moment + v3(gpu_sin(t * 1.3), 0.4 * gpu_sin(t * 0.9 + 1.0), 0.8 * gpu_sin(t * 1.9 + 2.0)) * (self.buffet * 26_000.0);
+            moment = moment + v3(gpu_sin(t * 1.3), 0.4 * gpu_sin(t * 0.9 + 1.0), 0.8 * gpu_sin(t * 1.9 + 2.0)) * (self.buffet * 26_000.0 * heavy);
         }
         // Close to the ground the wings ride on a cushion.
         let up = self.p.y - floor;
         if up < 14.0 {
             force.y += force.y.max(0.0) * 0.16 * (1.0 - max(up, 0.0) / 14.0);
         }
-        self.wheels(floor, &mut force, &mut moment);
-        let spin = v3(TURN.x * self.w.x, TURN.y * self.w.y, TURN.z * self.w.z);
+        self.wheels(floor, heavy, &mut force, &mut moment);
+        let inert = TURN * heavy;
+        let spin = v3(inert.x * self.w.x, inert.y * self.w.y, inert.z * self.w.z);
         let t = moment - self.w.cross(spin);
-        let accel = v3(t.x / TURN.x, t.y / TURN.y, t.z / TURN.z);
+        let accel = v3(t.x / inert.x, t.y / inert.y, t.z / inert.z);
         // The computer reads its gyros through a filter.
         self.wdot = self.wdot + (accel - self.wdot) * min(dt * 60.0, 1.0);
         self.w = self.w + accel * dt;
         let most = 6.5;
         self.w = v3(clamp(self.w.x, -most, most), clamp(self.w.y, -most, most), clamp(self.w.z, -most, most));
-        let a = self.b.dir(force) * (1.0 / MASS) - UP * G;
+        let a = self.b.dir(force) * (1.0 / sp.mass) - UP * G;
         self.v = self.v + a * dt;
         self.p = self.p + self.v * dt;
         let l = self.w.len();
@@ -364,7 +397,7 @@ impl Craft {
         }
     }
 
-    fn wheels(&mut self, floor: f32, force: &mut V3, moment: &mut V3) {
+    fn wheels(&mut self, floor: f32, heavy: f32, force: &mut V3, moment: &mut V3) {
         self.ground = false;
         if self.gear < 0.95 {
             return;
@@ -377,7 +410,7 @@ impl Craft {
             }
             self.ground = true;
             let v = self.v + self.b.dir(self.w.cross(r));
-            let press = clamp(deep * if k == 0 { 420_000.0 } else { 900_000.0 } - v.y * if k == 0 { 45_000.0 } else { 80_000.0 }, 0.0, 900_000.0);
+            let press = clamp(deep * if k == 0 { 420_000.0 } else { 900_000.0 } - v.y * if k == 0 { 45_000.0 } else { 80_000.0 }, 0.0, 900_000.0) * heavy;
             let mut f = v3(0.0, press, 0.0);
             let l = self.b.back(v);
             // Wheels roll ahead and hold to the side. The brake slows them. The front one turns with the pedals,
@@ -385,7 +418,7 @@ impl Craft {
             let most = min(0.55, 20.0 / max(l.z * l.z, 1.0));
             let turn = if k == 0 { clamp(self.pedal + self.bank * 0.5, -1.0, 1.0) * most } else { 0.0 };
             let (ct, st) = (gpu_cos(turn), gpu_sin(turn));
-            let hold = clamp(-(l.x * ct + l.z * st) * 60_000.0, -press * 0.5, press * 0.5);
+            let hold = clamp(-(l.x * ct + l.z * st) * 60_000.0 * heavy, -press * 0.5, press * 0.5);
             let roll = -l.z * 1.0;
             let stop = clamp(roll * 20_000.0, -1.0, 1.0) * press * (0.018 + if self.brake_on { 0.42 } else { 0.0 });
             f = f + (self.b.x * ct + self.b.z * st) * hold + self.b.z * stop;

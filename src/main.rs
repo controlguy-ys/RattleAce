@@ -8,6 +8,8 @@ mod cloud;
 mod film;
 mod frame;
 mod gpu;
+mod hangar;
+mod isle;
 mod jet;
 mod kern;
 mod land;
@@ -47,6 +49,9 @@ pub struct World {
     pub bench: mesh::Bench,
     pub swell: sea::Swell,
     pub town: town::Town,
+    pub maker: isle::Maker,
+    /// The types that are built: the player's, the enemy's, and that of the enemy's leaders.
+    pub kinds: [u32; 3],
     pub game: game::Game,
     /// How things stood half way through the mission.
     pub half: game::Game,
@@ -92,6 +97,20 @@ pub fn api_span(w: &mut World, what: u32) -> usize {
         19 => w.bench.ntris,
         20 => w.bench.nnodes,
         21 => (w.live.mode & 4) as usize,
+        22 => isle::STEPS as usize,
+        23 => place!(w, w.land.chart),
+        24 => place!(w, w.shapes.nodes),
+        25 => place!(w, w.shapes.tris),
+        26 => place!(w, w.shapes.faces),
+        27..=28 => w.bench.marks[what as usize - 27].0,
+        29..=30 => w.bench.marks[what as usize - 29].1,
+        31 => place!(w, w.land),
+        32 => std::mem::size_of::<land::Land>(),
+        33 => place!(w, w.paint.fit),
+        34 => scene::ISLAND as usize,
+        35 => scene::CRAFT as usize,
+        36 => scene::DONE as usize,
+        37 => place!(w, w.kinds),
         _ => 0,
     }
 }
@@ -99,6 +118,16 @@ pub fn api_span(w: &mut World, what: u32) -> usize {
 #[inline(never)]
 pub fn api_build(w: &mut World, step: u32) -> u32 {
     scene::build(w, step)
+}
+/// Makes the island with this number out of the picture of the first one, one step at a time. Gives 0 when done.
+#[inline(never)]
+pub fn api_make(w: &mut World, seed: u32, step: u32) -> u32 {
+    let World { land, picture, maker, .. } = w;
+    // The land is filled in from the picture afterwards, so until then there is room in it to work.
+    let land::Land { quad, flow, chart, .. } = land;
+    let half = unsafe { std::slice::from_raw_parts_mut(flow.as_mut_ptr() as *mut [f32; 2], land::N * land::N / 4) };
+    let full = unsafe { std::slice::from_raw_parts_mut(quad.as_mut_ptr() as *mut [f32; 2], land::N * land::N) };
+    isle::make(chart, &mut picture[..], half, full, maker, seed, step)
 }
 /// Goes on by `dt` millionths of a second, and gets everything ready for a picture of the given size.
 #[inline(never)]
@@ -108,6 +137,24 @@ pub fn api_step(w: &mut World, dt: u32) {
 #[inline(never)]
 pub fn api_stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode: u32) {
     scene::stage(w, width, height, ow, oh, mode);
+}
+/// Chooses the types for a mission. Gives a bit for each of the three that has to be built anew.
+#[inline(never)]
+pub fn api_dress(w: &mut World, mine: u32, mission: u32) -> u32 {
+    scene::dress(w, mine, mission)
+}
+/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v9/core.js for the order.
+#[inline(never)]
+pub fn api_type(_w: &mut World, k: u32, what: u32) -> i32 {
+    let (p, s) = (hangar::plan(k), hangar::spec(k));
+    let g = |i: usize| p.glove[i.min(p.glove.len() - 1)];
+    let list = [
+        s.top, s.load, s.roll, s.angle, s.wet / (s.mass * 9.81), s.short, s.long as f32, s.reach * 0.001, 1.0 / s.frail, s.seen, p.size(), s.wing / s.mass * 17_600.0,
+        p.root.0, p.root.1, p.root.2, p.tip.0, p.tip.1, p.tip.2, p.troot.0, p.troot.1, p.troot.2, p.ttip.0, p.ttip.1, p.ttip.2,
+        p.froot.0, p.froot.1, p.ftip.0, p.ftip.1, p.fhigh, p.fx, p.fy, p.lean, p.fins as f32, p.wide[0].0, p.wide[p.wide.len() - 1].0, p.pipe.0, p.pipe.2, p.pipes as f32,
+        p.flat as i32 as f32, p.swing, g(0).0, g(0).1, g(1).0, g(1).1, g(2).0, g(2).1, g(9).0, g(9).1, p.flap.0, p.flap.1, p.wy, p.cg,
+    ];
+    if (what as usize) < list.len() { (list[what as usize] * 1000.0) as i32 } else { 0 }
 }
 #[inline(never)]
 pub fn api_start(w: &mut World, mission: u32, level: u32) {
@@ -171,7 +218,8 @@ fn main() {
         let w: &mut World = zeroed();
         let p: &mut Pix = zeroed();
         let b: &mut cloud::Bake = zeroed();
-        println!("{} {}", api_span(w, n as u32), api_build(w, 0));
+        println!("{} {} {}", api_span(w, n as u32), api_make(w, n as u32, 0), api_build(w, 0));
+        println!("{} {}", api_dress(w, n as u32, n as u32), api_type(w, n as u32, n as u32));
         api_start(w, 0, 0);
         api_step(w, 1);
         api_stage(w, 8, 8, 8, 8, 0);

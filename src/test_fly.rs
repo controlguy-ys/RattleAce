@@ -1,6 +1,7 @@
 //! Flies without a picture, to see whether the numbers are those of a real aircraft.
 mod fly;
 mod gpu;
+mod hangar;
 mod math;
 use fly::*;
 use math::*;
@@ -17,6 +18,7 @@ fn run(c: &mut Craft, t: f32, f: impl Fn(&mut Craft)) {
 }
 fn main() {
     let mut c: Craft = unsafe { std::mem::zeroed() };
+    c.kind = hangar::HORNET;
     let new = |c: &mut Craft, h: f32, v: f32, t: f32| {
         c.place(v3(0.0, h, 0.0), 0.0, v);
         c.throttle = t;

@@ -3,9 +3,10 @@
 use crate::World;
 use crate::film::puff;
 use crate::fly::{CG, induced};
+use crate::hangar::{self, HORNET, MANTIS, Plan, plan};
 use crate::frame::*;
 use crate::game::{key, view};
-use crate::jet::{self, MANTIS, Plan, RATTLER, part};
+use crate::jet::{self, SLOTS, part};
 use crate::land::height;
 use crate::math::*;
 use crate::mesh::Bench;
@@ -13,27 +14,79 @@ use crate::places::*;
 use crate::war::*;
 use crate::*;
 
+/// The steps of building: first what is the same on every island, then the island, then the aircraft.
+pub const ISLAND: u32 = 2;
+pub const CRAFT: u32 = ISLAND + 2 + town::PARTS as u32;
+pub const DONE: u32 = CRAFT + 3;
+/// Builds what stands still, one step at a time. It can begin again with `ISLAND` or `CRAFT`, when only those change.
 pub fn build(w: &mut World, step: u32) -> u32 {
-    let World { bench, shapes, land, picture, tables, swell, sea, town, .. } = w;
-    const LAST: u32 = 5 + town::PARTS as u32;
+    let World { bench, shapes, land, picture, tables, swell, sea, town, kinds, .. } = w;
+    const HOUSES: u32 = ISLAND + 1;
+    const PLACES_: u32 = CRAFT - 1;
     match step {
         0 => {
             tables.fill(1.0);
             swell.start(sea, 11.0);
+            // A mesh without a root is none, so nothing begins at the first node.
+            (bench.nnodes, bench.ntris) = (1, 0);
+            if kinds[1] == 0 {
+                *kinds = [HORNET, MANTIS, MANTIS];
+            }
         }
-        1 => jet::build(bench, shapes, &RATTLER, 0),
-        2 => jet::build(bench, shapes, &MANTIS, part::COUNT),
-        3 => land.take(&picture[..]),
-        4 => pit::build(bench, shapes),
-        5..LAST => town.build(bench, shapes, land, step as usize - 5),
-        _ => {
+        1 => {
+            pit::build(bench, shapes);
             props::build(bench, shapes);
+            bench.marks[0] = (bench.nnodes, bench.ntris);
+        }
+        ISLAND => {
+            (bench.nnodes, bench.ntris) = bench.marks[0];
+            if land.chart.places[HOME].long == 0.0 {
+                land.chart.first();
+            }
+            land.take(&picture[..]);
+        }
+        HOUSES..PLACES_ => town.build(bench, shapes, land, (step - HOUSES) as usize),
+        PLACES_ => {
             town.out.build(bench, shapes, land);
+            bench.marks[1] = (bench.nnodes, bench.ntris);
+        }
+        CRAFT..DONE => {
+            let k = (step - CRAFT) as usize;
+            if k == 0 {
+                (bench.nnodes, bench.ntris) = bench.marks[1];
+            }
+            jet::build(bench, shapes, plan(kinds[k]), crate::mesh::mat::SKINS[k], SLOTS[k]);
+        }
+        _ => {
             game::start(w, 9, 0);
             return 0;
         }
     }
     step + 1
+}
+/// Says which types will be in the air: the player's, and for each mission others of the other side. Gives a bit for
+/// each that has to be built anew.
+pub fn dress(w: &mut World, mine: u32, mission: u32) -> u32 {
+    use hangar::*;
+    let east = mine >= 6 && mine != MANTIS;
+    // Those that come in numbers, and those that lead them.
+    let (many, lead): (&[u32], &[u32]) = if east { (&[2, 3, 1], &[1, 4, 0, 5]) } else { (&[6, 8, 6], &[8, 9, 7, 8]) };
+    let k = (w.land.chart.seed.wrapping_mul(2_654_435) >> 7).wrapping_add(match mission {
+        2 => 2,
+        4 => 1,
+        10 => 3,
+        _ => 0,
+    }) as usize;
+    let foes = if mission == 3 || mission == 9 { [MANTIS, MANTIS] } else { [many[k % many.len()], lead[k % lead.len()]] };
+    let want = [mine.min(TYPES as u32 - 1), foes[0], foes[1]];
+    let mut new = 0;
+    for n in 0..3 {
+        if w.kinds[n] != want[n] {
+            new |= 1 << n;
+        }
+    }
+    w.kinds = want;
+    new
 }
 fn halton(i: u32, b: u32) -> f32 {
     let (mut f, mut r, mut i) = (1.0, 0.0, i);
@@ -124,6 +177,8 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
     let g = &mut w.game;
     let i = g.input;
     let c = &g.me;
+    let own = plan(c.kind);
+    let (cg, big) = (own.balance(), own.size());
     // Which one it is.
     let shot = g.follow;
     if shot >= 0 {
@@ -193,7 +248,7 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
                 g.cam = c.b;
             }
             let side = c.b.x * (g.look.0 * 0.06);
-            g.off = c.b.dir(pit::EYE - CG + g.head) + side;
+            g.off = c.b.dir(pit::EYE - cg + g.head) + side;
             g.cam.t = ZERO;
             // The eyes rest a little below the horizon, where glass and instruments are.
             w.live.cam = m.then(&M34::pitch(if watch { 0.0 } else { -0.165 * smooth(1.2, 0.2, abs(g.look.0)) }));
@@ -201,20 +256,21 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
         }
         view::NOSE => {
             w.live.cam = c.b.then(&turn);
-            g.off = c.b.dir(v3(0.0, 0.25, -10.6) - CG);
+            g.off = c.b.dir(v3(0.0, 0.25, own.wide[0].0 - 0.85) - cg);
             g.fov = 0.50;
         }
         view::FIN => {
-            // Between the tips of the fins, over the back of the aircraft.
+            // Between the tips of the fins, over the back of the aircraft, or on top of the only one.
+            let y = own.fy + own.fhigh * cos(own.lean) + if own.fins == 2 { -0.49 } else { 0.40 };
             w.live.cam = c.b.then(&turn).then(&M34::pitch(-0.10));
-            g.off = c.b.dir(v3(0.0, 2.75, 6.6) - CG);
+            g.off = c.b.dir(v3(0.0, y, (own.ftip.0 + own.ftip.1) * 0.5 - 0.35) - cg);
             g.fov = 0.60;
         }
         view::WING => {
             // Beside the right wing, looking along the body.
-            let at = v3(8.9, 1.55, 5.4);
+            let at = v3(own.tip.0 + 2.15, own.wy + 1.53, own.tip.2 + 0.45);
             w.live.cam = c.b.then(&M34::facing(v3(-0.4, 0.55, -8.0) - at, UP)).then(&turn);
-            g.off = c.b.dir(at - CG);
+            g.off = c.b.dir(at - cg);
             g.fov = 0.52;
         }
         view::FRONT => {
@@ -223,7 +279,7 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
             g.cam = if g.reset { to } else { lean(&g.cam, &to, 6.5, real) };
             let m = g.cam.then(&turn);
             w.live.cam = m;
-            g.off = m.dir(v3(-1.6, 0.4, 19.5 * zoom));
+            g.off = m.dir(v3(-1.6, 0.4, 19.5 * zoom * big));
             g.fov = 0.42;
         }
         view::ORBIT => {
@@ -233,7 +289,7 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
             g.cam = if g.reset { to } else { lean(&g.cam, &to, 1.6, real) };
             let m = g.cam.then(&M34::yaw(-g.look.0, ZERO)).then(&M34::pitch(g.look.1));
             w.live.cam = m;
-            g.off = m.dir(v3(0.0, 0.6, 21.0 * zoom));
+            g.off = m.dir(v3(0.0, 0.6, 21.0 * zoom * big));
             g.fov = 0.42;
         }
         view::PASS => {
@@ -291,14 +347,14 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
         }
         view::TITLE => {
             let a = g.title * 0.055 + 5.1;
-            let far = 24.0 + 4.0 * sin(g.title * 0.11);
+            let far = (24.0 + 4.0 * sin(g.title * 0.11)) * big;
             let d = v3(sin(a), 0.13 + 0.17 * sin(g.title * 0.083 + 0.6), cos(a)).norm();
             let flat = M34 { x: v3(0.0, 0.0, 0.0), ..M34::facing(-c.b.z, UP) };
             let flat = M34 { x: flat.y.cross(flat.z), ..flat };
             let o = flat.dir(d) * far;
             // Off the middle, so that there is room for words.
             let m = M34::facing(-o, UP);
-            g.off = o + m.x * i[key::FAR] * 1.0 - m.y * 0.4;
+            g.off = o + m.x * i[key::FAR] * big - m.y * 0.4;
             w.live.cam = m;
             g.fov = 0.36;
         }
@@ -307,8 +363,8 @@ pub fn cameras(w: &mut World, real: f32, dt: f32) {
             g.cam = if g.reset { to } else { lean(&g.cam, &to, if watch { 7.0 } else { 5.5 }, real) };
             let m = g.cam.then(&turn);
             let back = zoom * if g.view == view::AWAY { 2.1 } else { 1.0 };
-            let far = 15.6 * back + 1.7 * c.burn + clamp((c.thrust - c.drag) * 6e-6, -1.0, 1.6);
-            g.off = m.dir(v3(0.0, 3.35 * mix(1.0, back, 0.8), far)) + if watch { ZERO } else { c.b.dir(v3(0.0, 0.0, 1.4)) };
+            let far = 15.6 * back * big + 1.7 * c.burn + clamp((c.thrust - c.drag) * 6e-6, -1.0, 1.6);
+            g.off = m.dir(v3(0.0, 3.35 * mix(1.0, back, 0.8) * big, far)) + if watch { ZERO } else { c.b.dir(v3(0.0, 0.0, 1.4)) };
             w.live.cam = m;
             g.fov = 0.445 + 0.035 * c.burn + 0.03 * smooth(250.0, 420.0, c.speed);
         }
@@ -349,6 +405,7 @@ pub struct Pose {
     pub nozzle: f32,
     pub gear: f32,
     pub burn: f32,
+    pub sweep: f32,
 }
 struct Stage<'a> {
     live: &'a mut Live,
@@ -371,15 +428,22 @@ impl Stage<'_> {
                 let d = (b - a).norm();
                 if side == 0 { d } else { v3(d.x, -d.y, -d.z) }
             };
-            let mut go = |me: &mut Self, k: usize, a: V3, b: V3, now: f32, old: f32| {
+            // Wings that swing carry their edges with them.
+            let sweep = |b: &M34, k: f32| if p.swing > 0.0 { hinge(b, flip(p.pivot()), UP, if side == 0 { -p.swing * k } else { p.swing * k }) } else { *b };
+            let (mw, ww) = (sweep(m, s.sweep), sweep(was, o.sweep));
+            if p.swing > 0.0 {
+                self.put(first + part::PANEL + side, &mw, &ww, flags, 0, 0.0);
+            }
+            let go = |me: &mut Self, k: usize, on: (&M34, &M34), a: V3, b: V3, now: f32, old: f32| {
                 let (q, d) = (flip(a), ax(a, b));
-                me.put(first + k + side, &hinge(m, q, d, now), &hinge(was, q, d, old), flags, 0, 0.0);
+                me.put(first + k + side, &hinge(on.0, q, d, now), &hinge(on.1, q, d, old), flags, 0, 0.0);
             };
-            go(self, part::SLAT, w.line(p.root.0, 0.15), w.line(p.tip.0, 0.15), -s.slat, -o.slat);
-            go(self, part::FLAP, w.line(p.root.0, 0.75), w.line(p.flap.0, 0.75), s.flap[side], o.flap[side]);
-            go(self, part::AILERON, w.line(p.flap.0, 0.75), w.line(p.flap.1, 0.75), s.ail[side], o.ail[side]);
+            let on = (&mw, &ww);
+            go(self, part::SLAT, on, w.line(p.root.0, 0.15), w.line(p.tip.0, 0.15), -s.slat, -o.slat);
+            go(self, part::FLAP, on, w.line(p.root.0, 0.75), w.line(p.flap.0, 0.75), s.flap[side], o.flap[side]);
+            go(self, part::AILERON, on, w.line(p.flap.0, 0.75), w.line(p.flap.1, 0.75), s.ail[side], o.ail[side]);
             let c = v3(p.troot.0, p.ty, p.taxis);
-            go(self, part::TAIL, c, c + v3(1.0, t.droop, 0.0), s.tail[side], o.tail[side]);
+            go(self, part::TAIL, (m, was), c, c + v3(1.0, t.droop, 0.0), s.tail[side], o.tail[side]);
             let (a, b) = (up.point(f.line(0.0, 0.69)), up.point(f.line(p.fhigh, 0.69)));
             let d = (b - a).norm();
             let (q, d) = (flip(a), if side == 0 { d } else { v3(-d.x, d.y, d.z) });
@@ -388,22 +452,27 @@ impl Stage<'_> {
         if !near {
             return;
         }
-        let q = v3(0.0, jet::curve(p.top, -1.9) + jet::curve(p.mid, -1.9), -1.9);
+        let q = v3(0.0, jet::curve(p.top, p.brake) + jet::curve(p.mid, p.brake), p.brake);
         let x = v3(1.0, 0.0, 0.0);
         self.put(first + part::BRAKE, &hinge(m, q, x, -0.95 * s.brake), &hinge(was, q, x, -0.95 * o.brake), flags, 0, 0.0);
-        for side in 0..2 {
-            let c = v3(if side == 0 { p.pod.0 } else { -p.pod.0 }, p.pod.1, p.pod.3 + 0.08);
-            let k = p.pod_w[p.pod_w.len() - 1].1 / 0.60;
-            for n in 0..12 {
-                let r = M34::about(v3(0.0, 0.0, 1.0), TAU * n as f32 / 12.0);
-                let at = M34 { t: c + r.dir(v3(0.0, 0.60 * k, 0.0)), ..r }.scaled(v3(k, k, 1.0));
-                let bend = |z: f32| M34::pitch(mix(0.30, -0.03, z));
-                self.put(first + part::PETAL, &m.then(&at).then(&bend(s.nozzle)), &was.then(&at).then(&bend(o.nozzle)), flags, 0, s.burn * 0.8);
+        for side in 0..p.pipes {
+            let c = v3(if side == 0 { p.pipe.0 } else { -p.pipe.0 }, p.pipe.1, p.pipe.2 + if p.flat { 0.02 } else { 0.08 });
+            let k = p.bore;
+            // Some turn with the tailplanes.
+            let ring = |s: &Pose| M34 { t: c, ..if p.vector { M34::pitch((s.tail[0] + s.tail[1]) * 0.30) } else { IDENT } };
+            let (rs, ro) = (m.then(&ring(s)), was.then(&ring(o)));
+            let n = if p.flat { 2 } else { 12 };
+            for q in 0..n {
+                let r = M34::about(v3(0.0, 0.0, 1.0), TAU * q as f32 / n as f32);
+                let at = M34 { t: r.dir(v3(0.0, if p.flat { jet::FLAT.1 } else { 0.60 } * k, 0.0)), ..r }.scaled(v3(k, k, 1.0));
+                let bend = |z: f32| M34::pitch(if p.flat { mix(0.20, -0.02, z) } else { mix(0.30, -0.03, z) });
+                self.put(first + part::PETAL, &rs.then(&at).then(&bend(s.nozzle)), &ro.then(&at).then(&bend(o.nozzle)), flags, 0, s.burn * 0.8);
             }
         }
         if s.gear > 0.01 {
             let up = |g: f32| (1.0 - g) * 1.62;
-            let (n, l) = (v3(0.0, -0.77, -5.2), v3(1.75, -0.87, 2.5));
+            let ((nz, ny), (lx, ly, lz)) = p.legs;
+            let (n, l) = (v3(0.0, ny, nz), v3(lx, ly, lz));
             self.put(first + part::NOSE_GEAR, &hinge(m, n, x, up(s.gear)).moved_by(n), &hinge(was, n, x, up(o.gear)).moved_by(n), flags, 0, 1.0);
             let open = |g: f32| smooth(0.0, 0.3, g) * 1.45;
             for side in [1.0f32, -1.0] {
@@ -414,7 +483,7 @@ impl Stage<'_> {
                     let r = M34::about(v3(0.0, 0.0, 1.0), -open(g));
                     b.then(&M34 { t: v3(at.x * side, at.y, at.z), ..t }).then(&r)
                 };
-                let (a, b) = (v3(1.98, -0.80, 2.0), v3(0.26, -0.66, -5.6));
+                let (a, b) = (v3(lx + 0.23, ly + 0.07, lz - 0.5), v3(0.26, ny + 0.11, nz - 0.4));
                 self.put(first + part::MAIN_DOOR, &door(m, a, s.gear), &door(was, a, o.gear), flags, 0, 0.0);
                 self.put(first + part::NOSE_DOOR, &door(m, b, s.gear), &door(was, b, o.gear), flags, 0, 0.0);
             }
@@ -432,8 +501,11 @@ impl MovedBy for M34 {
 }
 
 fn pose_of(c: &fly::Craft) -> Pose {
-    Pose { slat: c.slat, flap: c.flap, ail: c.ail, tail: c.tail, rud: c.rud, brake: c.brake, nozzle: c.nozzle, gear: c.gear, burn: c.burn }
+    Pose { slat: c.slat, flap: c.flap, ail: c.ail, tail: c.tail, rud: c.rud, brake: c.brake, nozzle: c.nozzle, gear: c.gear, burn: c.burn, sweep: c.sweep }
 }
+
+/// Where the second pilot sits, counted from the first.
+const REAR: V3 = V3 { x: 0.0, y: 0.02, z: 1.95 };
 
 pub fn place(w: &mut World) {
     let World { live, bench, game: g, land, .. } = w;
@@ -468,23 +540,29 @@ pub fn place(w: &mut World) {
 
     // ------------------------------------------------ the player
     let c = &g.me;
+    let own = plan(c.kind);
+    let cg = own.balance();
     let now = pose_of(c);
     let was = if reset { now } else { g.pose };
     g.pose = now;
     let shown = g.alive;
-    let m = M34 { t: rel(c.p) - c.b.dir(CG), ..c.b };
+    let m = M34 { t: rel(c.p) - c.b.dir(cg), ..c.b };
     let wb = if reset { c.b } else { g.drawn_b };
     let wp = if reset { c.p } else { g.drawn_p };
-    let o = M34 { t: old(wp) - wb.dir(CG), ..wb };
+    let o = M34 { t: old(wp) - wb.dir(cg), ..wb };
     (g.drawn_b, g.drawn_p) = (c.b, c.p);
     if shown {
-        s.craft(&RATTLER, 0, &m, &o, &now, &was, flag::OWN | flag::SHELL, true);
+        s.craft(own, 0, &m, &o, &now, &was, flag::OWN | flag::SHELL, true);
         let inside = g.view == view::PIT;
         s.put(pit::TUB, &m, &o, flag::OWN, 0, 1.0);
         if inside {
             s.put(pit::GLASS, &m, &o, flag::OWN | flag::GHOST, 0, 0.0);
         }
         s.put(pit::PILOT, &m, &o, flag::OWN | if inside { flag::UNSEEN } else { 0 }, 0, 0.0);
+        if own.seats == 2 {
+            let q = M34::at(REAR);
+            s.put(pit::PILOT, &m.then(&q), &o.then(&q), flag::OWN, 0, 0.0);
+        }
         let hands = |c: (f32, f32, f32, f32)| {
             let a = M34 { t: pit::STICK_AT, ..M34::pitch(c.0 * 0.20).then(&M34::roll(-c.1 * 0.22)) };
             let b = M34 { t: pit::LEVER_AT, ..M34::pitch(0.42 - c.2 * 0.95) };
@@ -505,18 +583,22 @@ pub fn place(w: &mut World) {
             let q = |p: f32| M34::at(v3(pit::PEDAL_AT.x * side, pit::PEDAL_AT.y, pit::PEDAL_AT.z - 0.045 * p * side));
             s.put(pit::PEDAL, &m.then(&q(p)), &o.then(&q(p0)), flag::OWN, 0, 0.0);
         }
-        let mut hang = |mesh: usize, x: f32, y: f32, z: f32| {
-            let q = M34::at(v3(x, y, z));
-            s.put(mesh, &m.then(&q), &o.then(&q), flag::OWN, 0, 0.0);
+        let mut hang = |mesh: usize, q: (f32, f32, f32)| {
+            // Those inside the body are not seen.
+            if q.1 < 50.0 {
+                let q = M34::at(v3(q.0, q.1, q.2));
+                s.put(mesh, &m.then(&q), &o.then(&q), flag::OWN, 0, 0.0);
+            }
         };
-        for (k, x) in [(0usize, 3.45f32), (1, -3.45)] {
+        for k in 0..2 {
             if g.rail[k] < 0.4 && g.missiles > k as i32 {
-                hang(props::MISSILE, x, -0.51, 0.95);
+                hang(props::MISSILE, own.rails[k]);
             }
         }
-        for (k, x, y, z) in [(0usize, 4.907f32, -0.60f32, 2.55f32), (1, -4.907, -0.60, 2.55), (2, 6.92, -0.195, 3.75), (3, -6.92, -0.195, 3.75)] {
+        for k in 0..4 {
             if g.rail2[k] < 0.5 && g.specials > k as i32 {
-                hang(if k < 2 { props::LONG_MISSILE } else { props::MISSILE }, x, y, z);
+                let q = own.rails[k + 2];
+                hang(if abs(q.0) > own.tip.0 - 0.1 { props::MISSILE } else { props::LONG_MISSILE }, q);
             }
         }
     }
@@ -531,16 +613,24 @@ pub fn place(w: &mut World) {
         if far > 26000.0 {
             continue;
         }
-        let m = M34 { t: rel(j.p) - j.b.dir(CG), ..j.b };
-        let o = if reset { m } else { M34 { t: old(j.drawn_p) - j.drawn_b.dir(CG), ..j.drawn_b } };
+        let plan = plan(g.war.types[j.kind as usize]);
+        let cg = plan.balance();
+        let m = M34 { t: rel(j.p) - j.b.dir(cg), ..j.b };
+        let o = if reset { m } else { M34 { t: old(j.drawn_p) - j.drawn_b.dir(cg), ..j.drawn_b } };
         let l = clamp(j.load - 1.0, -2.0, 8.0);
         let r = clamp(j.roll * 0.10, -0.40, 0.40);
-        let canard = if j.kind == 1 { 1.0 } else { -1.0 };
-        let q = Pose { slat: 0.04 * l, flap: [0.03 * l - r * 0.4, 0.03 * l + r * 0.4], ail: [-r, r], tail: [canard * 0.03 * l - r * 0.25, canard * 0.03 * l + r * 0.25], rud: [-r * 0.3, -r * 0.3], brake: 0.0, nozzle: j.burn, gear: 0.0, burn: j.burn };
-        let plan = if j.kind == 1 { &MANTIS } else { &RATTLER };
-        s.craft(plan, j.kind as usize * part::COUNT, &m, &o, &q, &q, 0, far < 420.0);
+        // Canards turn the other way.
+        let canard = if plan.taxis < 0.0 { 1.0 } else { -1.0 };
+        let q = Pose { slat: 0.04 * l, flap: [0.03 * l - r * 0.4, 0.03 * l + r * 0.4], ail: [-r, r], tail: [canard * 0.03 * l - r * 0.25, canard * 0.03 * l + r * 0.25], rud: [-r * 0.3, -r * 0.3], brake: 0.0, nozzle: j.burn, gear: 0.0, burn: j.burn, sweep: smooth(210.0, 330.0, j.v.len()) };
+        s.craft(plan, SLOTS[j.kind as usize], &m, &o, &q, &q, 0, far < 420.0);
         if far < 420.0 {
-            s.put(pit::PILOT, &m.then(&M34::at(v3(0.0, -0.06, if j.kind == 1 { 0.62 } else { 0.0 }))), &o.then(&M34::at(v3(0.0, -0.06, if j.kind == 1 { 0.62 } else { 0.0 }))), 0, 0, 0.0);
+            let seat = |q: V3| (m.then(&M34::at(q)), o.then(&M34::at(q)));
+            let (a, b) = seat(v3(0.0, -0.06, plan.bow + 5.72 + if plan.taxis < 0.0 { 0.05 } else { 0.0 }));
+            s.put(pit::PILOT, &a, &b, 0, 0, 0.0);
+            if plan.seats == 2 {
+                let (a, b) = seat(REAR);
+                s.put(pit::PILOT, &a, &b, 0, 0, 0.0);
+            }
         }
     }
     for j in g.war.jets.iter_mut() {
@@ -677,8 +767,8 @@ pub fn place(w: &mut World) {
     if (m.t - eye).len() < 7000.0 {
         for (x, z, a) in [(-27.0f32, 62.0f32, 0.9f32), (-28.0, 40.0, 0.9), (-28.0, 18.0, 0.9), (26.0, 66.0, -0.9), (25.0, -24.0, -0.9), (24.0, -46.0, -0.9)] {
             let q = m.then(&M34::yaw(a, v3(x, spots::DECK.0 + 2.35, z)));
-            let rest = Pose { slat: 0.0, flap: [0.3; 2], ail: [0.0; 2], tail: [0.12; 2], rud: [0.0; 2], brake: 0.0, nozzle: 0.5, gear: 1.0, burn: 0.0 };
-            s.craft(&RATTLER, 0, &M34 { t: rel(q.t), ..q }, &M34 { t: old(q.t), ..q }, &rest, &rest, flag::GROUND, false);
+            let rest = Pose { slat: 0.0, flap: [0.3; 2], ail: [0.0; 2], tail: [0.12; 2], rud: [0.0; 2], brake: 0.0, nozzle: 0.5, gear: 1.0, burn: 0.0, sweep: 1.0 };
+            s.craft(own, 0, &M34 { t: rel(q.t), ..q }, &M34 { t: old(q.t), ..q }, &rest, &rest, flag::GROUND, false);
         }
     }
     // The next gates of a course.
@@ -711,9 +801,9 @@ pub fn place(w: &mut World) {
             let p = at(-560.0 + 34.0 * i as f32, 375.0);
             if (p - eye).len() < 6000.0 {
                 let (a, b) = still(p + UP * 1.05, q.turn - 0.5 * PI);
-                let rest = Pose { slat: 0.0, flap: [0.3; 2], ail: [0.0; 2], tail: [0.12; 2], rud: [0.0; 2], brake: 0.0, nozzle: 0.5, gear: 1.0, burn: 0.0 };
+                let rest = Pose { slat: 0.0, flap: [0.3; 2], ail: [0.0; 2], tail: [0.12; 2], rud: [0.0; 2], brake: 0.0, nozzle: 0.5, gear: 1.0, burn: 0.0, sweep: 1.0 };
                 let up = M34::at(v3(0.0, 1.30, 0.0));
-                s.craft(&RATTLER, 0, &a.then(&up), &b.then(&up), &rest, &rest, flag::GROUND, true);
+                s.craft(own, 0, &a.then(&up), &b.then(&up), &rest, &rest, flag::GROUND, true);
             }
         }
     }
@@ -848,6 +938,8 @@ fn smoke(w: &mut World) {
     let (anchor, off) = (g.anchor, g.off);
     let rel = |p: V3| (p - anchor) - off;
     let ahead = -l.cam.z;
+    let own = plan(g.me.kind);
+    let cg = own.balance();
     let mut n = 0usize;
     let light = l.sunny * 0.155 + l.sky_up * 0.75;
     let hazy = l.sky_side * 0.85;
@@ -875,27 +967,31 @@ fn smoke(w: &mut World) {
             return;
         }
         for s in [1.0f32, -1.0] {
-            let a = m.point(v3(plan.pod.0 * s, plan.pod.1, plan.pod.3 + 0.55));
+            if plan.pipes == 1 && s < 0.0 {
+                continue;
+            }
+            let a = m.point(v3(plan.pipe.0 * s, plan.pipe.1, plan.pipe.2 + 0.55));
             let long = 2.4 + 5.6 * burn;
             let b = a + m.z * long;
             if ahead.dot(a) > 0.3 || ahead.dot(b) > 0.3 {
-                add(puffs, Puff { p: a, to: b, size: 0.95, kind: puff::FLAME, color: v3(1.0, 0.40, 0.14), alpha: 1.0, heat: 1.6 + 2.2 * burn, seed: seed + s * 0.21 + 0.3, ..blank }, a.len());
+                add(puffs, Puff { p: a, to: b, size: 0.95 * plan.bore, kind: puff::FLAME, color: v3(1.0, 0.40, 0.14), alpha: 1.0, heat: 1.6 + 2.2 * burn, seed: seed + s * 0.21 + 0.3, ..blank }, a.len());
                 add(puffs, Puff { p: a - m.z * 0.3, size: 1.9 * burn, kind: puff::GLOW, color: v3(5.0, 2.2, 0.9), alpha: burn, ..blank }, a.len() + 0.1);
             }
         }
     };
     if g.alive {
-        let m = M34 { t: rel(g.me.p) - g.me.b.dir(CG), ..g.me.b };
-        flame(puffs, &m, &RATTLER, g.me.burn, 0.0);
-        let q = RATTLER.pod;
-        l.hot_at = [m.point(v3(q.0, q.1, q.3 + 0.4)), m.point(v3(-q.0, q.1, q.3 + 0.4))];
+        let m = M34 { t: rel(g.me.p) - g.me.b.dir(cg), ..g.me.b };
+        flame(puffs, &m, own, g.me.burn, 0.0);
+        let q = own.pipe;
+        l.hot_at = [m.point(v3(q.0, q.1, q.2 + 0.4)), m.point(v3(-q.0, q.1, q.2 + 0.4))];
         l.hot_to = m.z;
     }
     l.hot = if g.alive && g.view != view::PIT && g.view != view::NOSE && g.view != view::SHOT { g.me.core * 0.65 + g.me.burn * 0.55 } else { 0.0 };
     for (k, j) in g.war.jets.iter().enumerate() {
         if j.on && (j.p - g.me.p).len() < 9000.0 {
-            let m = M34 { t: rel(j.p) - j.b.dir(CG), ..j.b };
-            flame(puffs, &m, if j.kind == 1 { &MANTIS } else { &RATTLER }, j.burn, 0.17 * k as f32);
+            let p = plan(g.war.types[j.kind as usize]);
+            let m = M34 { t: rel(j.p) - j.b.dir(p.balance()), ..j.b };
+            flame(puffs, &m, p, j.burn, 0.17 * k as f32);
         }
     }
     for (k, s) in g.war.shots.iter().enumerate() {
@@ -970,16 +1066,16 @@ fn smoke(w: &mut World) {
         let wet = smooth(5200.0, 1500.0, c.p.y);
         let pulled = smooth(4.6, 8.2, abs(c.load)) * wet;
         let cone = smooth(0.945, 0.985, c.mach) * smooth(1.045, 1.0, c.mach) * wet * smooth(5000.0, 1200.0, c.p.y);
-        let m = M34 { t: rel(c.p) - c.b.dir(CG), ..c.b };
+        let m = M34 { t: rel(c.p) - c.b.dir(cg), ..c.b };
         if pulled > 0.02 {
             for k in 0..46 {
                 let h = hash2(k, 3);
                 let (a, b, e) = (unit(h), unit(h.wrapping_mul(0x9E3779B1)), unit(h.wrapping_mul(0x85EBCA77)));
                 let s = if k & 1 == 0 { 1.0 } else { -1.0 };
                 let t = fract(b + l.time * (5.0 + 3.0 * e));
-                let x = mix(1.1, 6.2, a);
-                let z = mix(-1.9, 2.4, a) + 0.3 + t * mix(6.4, 2.6, a);
-                let q = m.point(v3(x * s, 0.30 + 0.34 * e + 0.25 * t, z));
+                let x = mix(own.root.0 - 0.8, own.tip.0 - 0.55, a);
+                let z = mix(own.root.1 - 0.2, own.tip.1 - 0.35, a) + 0.3 + t * mix(own.root.2 - own.root.1 - 0.4, own.tip.2 - own.tip.1 + 0.4, a);
+                let q = m.point(v3(x * s, own.wy + 0.28 + 0.34 * e + 0.25 * t, z));
                 let far = q.len();
                 let size = 0.55 + 0.75 * t + 0.35 * e;
                 let v = pulled * smooth(0.0, 0.15, t) * smooth(1.0, 0.5, t) * (0.16 + 0.22 * e);
@@ -997,6 +1093,8 @@ fn smoke(w: &mut World) {
             }
         }
         if g.flow {
+            // The threads are counted from where the strips are.
+            let m = M34 { t: rel(c.p) - c.b.dir(CG), ..c.b };
             stream(l, c, &m, &blank, puffs, &mut add);
         }
     }
@@ -1147,7 +1245,7 @@ fn stream(l: &Live, c: &fly::Craft, m: &M34, blank: &Puff, puffs: &mut [Puff; MA
 
 // ---------------------------------------------------------------- what the page needs to know
 fn report(w: &mut World) {
-    let World { live: l, game: g, .. } = w;
+    let World { live: l, game: g, land, .. } = w;
     let c = &g.me;
     let low = c.p.y - g.floor;
     let deg = 1.0 / DEG;
@@ -1155,7 +1253,11 @@ fn report(w: &mut World) {
         c.speed, c.p.y, low, c.mach, c.load, c.alpha * deg, c.heading() * deg, c.throttle, c.burn, g.hp, g.missiles as f32, g.specials as f32, g.ammo as f32, g.flares as f32, g.weapon as f32,
         g.rail[0], g.rail[1], g.rail2[0], g.rail2[1], g.rail2[2], g.rail2[3], g.locked as i32 as f32, g.lock, g.target as f32, g.warn, g.view as f32, g.mission as f32, g.phase as f32, g.total, g.war.score as f32, g.war.kills as f32, g.ended as f32, g.nsays as f32,
     ];
+    let kinds = g.war.types;
     let r = &mut g.report;
+    for k in 0..3 {
+        r[972 + k] = kinds[k] as f32;
+    }
     r[..33].copy_from_slice(&head);
     for k in 0..16 {
         r[33 + k] = g.says[k] as f32;
@@ -1194,7 +1296,7 @@ fn report(w: &mut World) {
         (r[969], r[970], r[971]) = (q.x, q.y, q.z);
     }
     r[968] = if g.ngates > 0 { 1.0 } else if g.fuse > 0.0 { 2.0 } else { 0.0 };
-    for (k, q) in spots::FAMOUS.iter().enumerate() {
+    for (k, q) in land.chart.famous.iter().enumerate() {
         (r[976 + k * 2], r[977 + k * 2]) = (q.0, q.1);
     }
     let mut n = 0;
@@ -1207,7 +1309,7 @@ fn report(w: &mut World) {
         let q = (p - g.anchor) - g.off;
         let (kind, side, hp, goal) = if k < 100 {
             let j = &g.war.jets[k as usize];
-            (0.0, j.side as f32, j.hp / if j.ace > 0.5 { 180.0 } else { 100.0 }, j.goal)
+            (j.kind as f32, j.side as f32, j.hp / if j.ace > 0.5 { 180.0 } else { 100.0 }, j.goal)
         } else {
             let s = &g.war.sites[(k - 100) as usize];
             (10.0 + s.kind as f32, 1.0, s.hp / s.full, s.goal)

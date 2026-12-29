@@ -31,6 +31,8 @@ pub struct Land {
     /// The tunnel: its axes, with `z` pointing back to its first mouth, where its floor begins, and how long it is.
     pub tube: M34,
     pub long: f32,
+    /// Where things are on this island.
+    pub chart: Chart,
 }
 
 /// Where a ray is inside the rock that the tunnel leaves out: from when until when.

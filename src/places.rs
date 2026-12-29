@@ -24,6 +24,7 @@ pub fn river(s1: f32, s2: f32, c1: f32, c2: f32) -> (f32, f32) {
 }
 
 #[derive(Clone, Copy)]
+#[repr(C)]
 pub struct Place {
     pub x: f32,
     pub z: f32,
@@ -61,11 +62,11 @@ pub const LAKE: f32 = 556.0;
 /// The gorge from the lake down to the sea: its middle in kilometres, and the height of its bed.
 pub static GORGE: [(f32, f32, f32); 7] = [(5.7, -11.8, 462.0), (6.65, -12.16, 455.0), (7.25, -12.98, 335.0), (7.17, -14.2, 220.0), (7.75, -15.3, 120.0), (8.4, -16.2, 30.0), (8.25, -17.4, -14.0)];
 /// Roads from village to village, as stretches from one place to the next, in kilometres.
-pub static ROADS: [(f32, f32, f32, f32); 24] = [
-    (5.7, 9.2, 8.4, 6.2), (8.4, 6.2, 11.6, 3.6), (11.6, 3.6, 13.4, 5.4), (13.4, 5.4, 16.6, 4.4), (15.1, 5.0, 15.8, 8.2), (15.8, 8.2, 13.2, 11.6),
-    (13.2, 11.6, 10.2, 15.2), (10.2, 15.2, 7.4, 17.0), (7.4, 17.0, 3.6, 17.6), (3.6, 17.6, 2.05, 15.6), (3.6, 17.6, -0.8, 18.0), (2.05, 8.4, 0.4, 6.0),
-    (0.4, 6.0, 5.2, 5.4), (5.2, 5.4, 8.4, 6.2), (-2.4, 9.0, -4.6, 7.0), (-4.6, 7.0, -9.8, 8.0), (-9.8, 8.0, -14.2, 10.0), (11.6, 3.6, 12.0, 0.8),
-    (12.0, 0.8, 14.0, -1.9), (12.0, 0.8, 15.6, -1.2), (15.6, -1.2, 17.2, -2.6), (17.2, -2.6, 18.6, 0.6), (18.6, 0.6, 17.6, 3.6), (0.4, 6.0, -4.6, 7.0),
+pub static ROADS: [[f32; 4]; 24] = [
+    [5.7, 9.2, 8.4, 6.2], [8.4, 6.2, 11.6, 3.6], [11.6, 3.6, 13.4, 5.4], [13.4, 5.4, 16.6, 4.4], [15.1, 5.0, 15.8, 8.2], [15.8, 8.2, 13.2, 11.6],
+    [13.2, 11.6, 10.2, 15.2], [10.2, 15.2, 7.4, 17.0], [7.4, 17.0, 3.6, 17.6], [3.6, 17.6, 2.05, 15.6], [3.6, 17.6, -0.8, 18.0], [2.05, 8.4, 0.4, 6.0],
+    [0.4, 6.0, 5.2, 5.4], [5.2, 5.4, 8.4, 6.2], [-2.4, 9.0, -4.6, 7.0], [-4.6, 7.0, -9.8, 8.0], [-9.8, 8.0, -14.2, 10.0], [11.6, 3.6, 12.0, 0.8],
+    [12.0, 0.8, 14.0, -1.9], [12.0, 0.8, 15.6, -1.2], [15.6, -1.2, 17.2, -2.6], [17.2, -2.6, 18.6, 0.6], [18.6, 0.6, 17.6, 3.6], [0.4, 6.0, -4.6, 7.0],
 ];
 /// The way of the gorge at `t` from 0 to 6, bent smoothly through its points.
 pub fn gorge(t: f32) -> (f32, f32, f32) {
@@ -89,3 +90,56 @@ pub const TUBE_H: f32 = 66.0;
 pub const HALL_W: f32 = 105.0;
 pub const HALL_H: f32 = 120.0;
 pub const HALL: f32 = 230.0;
+
+/// The places that a player can find, in kilometres, and from how near one has seen them.
+pub static FAMOUS: [(f32, f32, f32); 16] = [
+    (23.5, 7.0, 2.2), (-10.0, 17.5, 1.6), (8.5, 23.5, 1.6), (1.09, 11.97, 1.3), (17.4, 4.2, 1.3), (14.3, 6.6, 1.2), (11.2, -13.4, 1.4), (6.3, -12.1, 1.3),
+    (7.3, -14.6, 0.9), (14.6, -3.2, 1.0), (-6.3, -10.5, 0.35), (-13.0, 6.5, 1.1), (-1.7, -17.3, 1.4), (-12.0, -14.8, 1.4), (-4.0, -26.0, 2.6), (12.6, 9.6, 1.4),
+];
+pub mod famous {
+    pub const WIND: usize = 0;
+    pub const RIGS: usize = 1;
+    pub const PLANT: usize = 4;
+    pub const SOLAR: usize = 5;
+    pub const ARRAY: usize = 6;
+    pub const MINE: usize = 9;
+    pub const CASTLE: usize = 11;
+    pub const PEAK: usize = 12;
+    pub const RUIN: usize = 13;
+    pub const ICE: usize = 14;
+    pub const BALLOONS: usize = 15;
+}
+pub const MOST_ROADS: usize = 28;
+pub const VILLAGES: usize = 16;
+static HAMLETS: [(f32, f32); VILLAGES] = [(11.6, 3.6), (15.8, 8.2), (18.6, 0.6), (13.2, 11.6), (8.4, 6.2), (5.2, 5.4), (0.4, 6.0), (-4.6, 7.0), (-9.8, 8.0), (3.6, 17.6), (-0.8, 18.0), (7.4, 17.0), (10.2, 15.2), (17.2, -2.6), (-14.2, 10.0), (12.0, 0.8)];
+static MILLS: [(f32, f32); 12] = [(1.2, 17.6), (1.7, 17.5), (2.2, 17.4), (2.7, 17.5), (3.2, 17.7), (15.6, 0.6), (15.2, 1.1), (14.8, 1.6), (14.5, 2.2), (-9.0, 8.9), (-8.4, 8.8), (-7.8, 8.7)];
+
+/// Where things are on this island. What the missions need is in the same place on every one; the rest is not.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Chart {
+    /// The number of the island. Zero is the one that comes with the game.
+    pub seed: u32,
+    pub nroads: u32,
+    pub roads: [[f32; 4]; MOST_ROADS],
+    pub places: [Place; 8],
+    pub famous: [(f32, f32, f32); 16],
+    pub villages: [(f32, f32); VILLAGES],
+    pub mills: [(f32, f32); 12],
+    /// How high the edge of the mine is.
+    pub brim: f32,
+    /// Where to look for a cape with a light, and which way leads inland.
+    pub cape: (f32, f32, f32, f32),
+    /// By how many metres the snow comes lower down, and how much of the land is desert.
+    pub cold: f32,
+    pub dry: f32,
+}
+impl Chart {
+    pub fn first(&mut self) {
+        (self.seed, self.nroads) = (0, ROADS.len() as u32);
+        self.roads[..ROADS.len()].copy_from_slice(&ROADS);
+        (self.places, self.famous, self.villages, self.mills) = (PLACES, FAMOUS, HAMLETS, MILLS);
+        (self.brim, self.cape) = (520.0, (15.75, 10.4, -0.03, -0.006));
+        (self.cold, self.dry) = (0.0, 0.0);
+    }
+}

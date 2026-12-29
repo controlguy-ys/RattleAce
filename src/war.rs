@@ -4,6 +4,8 @@
 use crate::film::puff;
 use crate::fly::{G, air};
 use crate::gpu::*;
+use crate::hangar::{plan, spec};
+use crate::jet::{SLOTS, part};
 use crate::land::{Land, height, under};
 use crate::math::*;
 use crate::props;
@@ -231,6 +233,8 @@ pub struct War {
     /// Whether they may use their long missiles, and what the player aims at.
     pub heavy: bool,
     pub mark: i32,
+    /// The types in the air: that of the player and his wingmen, that of the enemy, and that of his leaders.
+    pub types: [u32; 3],
 }
 
 impl War {
@@ -333,10 +337,18 @@ impl War {
         self.nextchunk = (k + 1) % CHUNKS;
     }
     /// Breaks an aircraft into its parts.
-    pub fn wreck(&mut self, first: u32, b: &M34, p: V3, v: V3) {
+    pub fn wreck(&mut self, kind: u32, b: &M34, p: V3, v: V3) {
+        let first = SLOTS[kind as usize] as u32;
+        let q = plan(self.types[kind as usize]);
+        let along = |a: (f32, f32, f32), b: (f32, f32, f32), s: f32, c: f32| v3(mix(a.0, b.0, s), 0.0, mix(mix(a.1, b.1, s), mix(a.2, b.2, s), c));
+        let (flap, ail, slat, tail) = (along(q.root, q.tip, 0.27, 0.87), along(q.root, q.tip, 0.68, 0.87), along(q.root, q.tip, 0.5, 0.08), along(q.troot, q.ttip, 0.5, 0.5));
+        let fin = v3(q.fx + 0.4, q.fy + q.fhigh * 0.45, mix(q.froot.1, q.ftip.1, 0.45));
         self.boom(p, v, 1.7, false);
         // Wings and tails fly off; the body goes on burning.
-        for (mesh, x, y, z) in [(4u32, 3.2, 0.0, 4.6), (5, -3.2, 0.0, 4.6), (6, 5.2, 0.0, 4.4), (7, -5.2, 0.0, 4.4), (8, 3.3, -0.2, 7.6), (9, -3.3, -0.2, 7.6), (10, 2.0, 1.6, 7.6), (11, -2.0, 1.6, 7.6), (2, 4.4, 0.0, 0.8), (3, -4.4, 0.0, 0.8), (1, 0.0, 0.9, -5.0), (12, 0.0, 0.9, -0.8)] {
+        for (mesh, x, y, z) in [(4u32, flap.x, q.wy, flap.z), (5, -flap.x, q.wy, flap.z), (6, ail.x, q.wy, ail.z), (7, -ail.x, q.wy, ail.z), (8, tail.x, q.ty, tail.z), (9, -tail.x, q.ty, tail.z), (10, fin.x, fin.y, fin.z), (11, -fin.x, fin.y, fin.z), (2, slat.x, q.wy, slat.z), (3, -slat.x, q.wy, slat.z), (1, 0.0, 0.9, -5.0), (12, 0.0, 0.9, -0.8)] {
+            if mesh == 11 && q.fins == 1 {
+                continue;
+            }
             let at = v3(x, y, z);
             let d = b.dir(at).norm();
             let (a, c, e) = (self.rnd(), self.rnd(), self.any());
@@ -344,6 +356,12 @@ impl War {
         }
         let a = self.rnd();
         self.chunk(first, b, p, v * 0.92, 1.0 + 1.5 * a, 1.0, ZERO);
+        if q.swing > 0.0 {
+            for (n, s) in [(0u32, 1.0f32), (1, -1.0)] {
+                let (at, c, e) = (v3(s * mix(q.root.0, q.tip.0, 0.5), q.wy, slat.z + 1.0), self.rnd(), self.any());
+                self.chunk(first + part::PANEL as u32 + n, b, p + b.dir(at), v * 0.86 + b.x * (s * 24.0) + e * 9.0, 2.0 + 4.0 * c, 0.6, at);
+            }
+        }
     }
 
     // ------------------------------------------------------------ targets
@@ -368,6 +386,7 @@ impl War {
     }
     pub fn harm(&mut self, k: i32, much: f32, mine: bool) {
         if k == PLAYER {
+            let much = if much < 90.0 { much * spec(self.types[0]).frail } else { much };
             self.hurt += much;
             if much > 10.0 {
                 // Time to get over it.
@@ -420,7 +439,7 @@ impl War {
                         self.trails[t as usize].fed = false;
                     }
                 }
-                self.wreck(kind * 18, &b, p, v);
+                self.wreck(kind, &b, p, v);
                 self.tell(event::KILL, p, 2.0);
                 if mine && side == 1 {
                     self.kills += 1;
@@ -623,7 +642,8 @@ impl War {
     }
 
     // ------------------------------------------------------------ pilots
-    pub fn spawn(&mut self, k: usize, p: V3, heading: f32, side: u32, kind: u32, ace: f32, home: V3, goal: bool) {
+    pub fn spawn(&mut self, k: usize, p: V3, heading: f32, side: u32, ace: f32, home: V3, goal: bool) {
+        let kind = if side == 0 { 0 } else if ace < 0.5 { 1 } else { 2 };
         let b = M34::yaw(-heading, ZERO);
         let seed = 77 + k as u32 * 31;
         self.jets[k] = Jet { on: true, p, v: -b.z * 230.0, b, was: M34 { t: p, ..b }, hp: if ace > 0.5 { 180.0 } else { 100.0 }, side, kind, ace, mode: 0, clock: 0.0, target: NOBODY, home, roll: 0.0, load: 1.0, burn: 0.0, reload: 6.0 + k as f32 * 1.7, flares: 3 + (ace * 4.0) as u32, threat: 0.0, dying: 0.0, trail: [-1, -1], seed, gun: 0.0, goal, low: 420.0, drawn_p: p, drawn_b: b };
@@ -635,6 +655,10 @@ impl War {
                 continue;
             }
             j.was = M34 { t: j.p, ..j.b };
+            if j.clock == 0.0 && j.side == 1 {
+                // Not inside a mountain.
+                j.p.y = max(j.p.y, height(land, j.p.x, j.p.z) + 300.0);
+            }
             j.clock += dt;
             j.threat = max(j.threat - dt * 0.4, 0.0);
             let speed = j.v.len();
@@ -686,6 +710,9 @@ impl War {
             let mut want = (j.home - j.p).norm();
             let mut pull = 3.0;
             let mut fast = 235.0;
+            // Some types are quicker or turn better than others.
+            let (quick, agile) = if j.side == 1 { spec(self.types[j.kind as usize]).foe } else { (1.0, 1.0) };
+            let shy = spec(self.types[0]).seen;
             let skill = 0.45 + 0.30 * self.hard + 0.35 * j.ace;
             let leash = if self.order == 1 || self.order == 3 { 15_000.0 } else { 6500.0 };
             if j.side == 0 && (t == NOBODY || !there || far > leash) {
@@ -701,7 +728,7 @@ impl War {
                 let lead = clamp(far / 900.0, 0.0, 2.2) * (0.5 + 0.5 * skill);
                 want = (to + tv * lead).norm();
                 pull = 4.2 + 3.6 * skill;
-                fast = clamp(230.0 + (far - 700.0) * 0.05, 190.0, 350.0);
+                fast = clamp((230.0 + (far - 700.0) * 0.05) * quick, 190.0, 350.0 * quick);
                 let ahead = nose.dot(to) / max(far, 1.0);
                 if j.mode == 1 {
                     want = (j.b.y * 0.7 + nose + v3(0.0, 0.35, 0.0)).norm();
@@ -722,7 +749,7 @@ impl War {
                 }
                 j.reload -= dt;
                 let long = j.side == 0 && self.heavy && t < 100;
-                let reach = if long { 6000.0 } else { 3600.0 };
+                let reach = if long { 6000.0 } else if t == PLAYER { 3600.0 * shy } else { 3600.0 };
                 if ahead > 0.90 && far > 650.0 && far < reach && j.reload < 0.0 && (t != PLAYER || self.room()) && town.clear(j.p, tp) {
                     j.reload = ((13.0 - 5.0 * skill) + 6.0 * self.rnd()) * if long { 1.5 } else if j.side == 0 { 2.4 } else { 1.0 };
                     let (p, b, v) = (j.p - j.b.y * 0.9, j.b, j.v);
@@ -775,6 +802,7 @@ impl War {
             if j.p.y > 7600.0 {
                 want.y = min(want.y, -0.1);
             }
+            pull *= agile;
             // From where to go, to the load and the bank that lead there.
             let across = want - nose * want.dot(nose);
             let off = atan2(across.len(), want.dot(nose));
@@ -784,7 +812,7 @@ impl War {
             let need = clamp(l.len() / G, 0.0, most + 0.6);
             let l = l.norm();
             let bank = atan2(l.dot(j.b.x), l.dot(j.b.y));
-            let quick = 2.6 + 1.2 * skill;
+            let quick = (2.6 + 1.2 * skill) * (0.5 + 0.5 * agile);
             j.roll = ease(j.roll, clamp(bank * 3.6, -quick, quick), 7.0, dt);
             j.load = ease(j.load, need * max(cos(bank), -0.12), 5.0, dt);
             let pitch = G / max(speed, 60.0) * (j.load - j.b.y.y);
@@ -806,8 +834,10 @@ impl War {
                 j.trail = [self.trail(2, 9.0, 1.3, 0.12, 0.35, v3(0.9, 0.92, 0.95), 0.30), self.trail(2, 9.0, 1.3, 0.12, 0.35, v3(0.9, 0.92, 0.95), 0.30)];
             }
             if j.trail[0] >= 0 {
+                let own = plan(self.types[j.kind as usize]);
+                let tip = own.wing_tip(0.3) - own.balance();
                 for (n, s) in [1.0f32, -1.0].iter().enumerate() {
-                    let q = j.p + j.b.x * (5.4 * s) + j.b.z * 5.6;
+                    let q = j.p + j.b.dir(v3(tip.x * s, tip.y, tip.z));
                     self.feed(j.trail[n], q, hard);
                     if hard <= 0.0 && j.trail[n] >= 0 {
                         self.trails[j.trail[n] as usize].fed = false;
@@ -882,9 +912,10 @@ impl War {
                 let heli = s.kind == props::HELI;
                 let armed = s.kind == props::LAUNCHER || s.kind == props::SHIP || heli;
                 if armed && self.me_on {
+                    let shy = spec(self.types[0]).seen;
                     s.aim = s.aim + clamp(turn(s.aim, atan2(d.x, -d.z)), -1.2 * dt, 1.2 * dt);
                     // Whoever stays behind houses is not seen.
-                    if (if heli { far < 3400.0 && far > 600.0 } else { far < 5200.0 && d.y > 120.0 }) && s.reload < 0.0 && self.room() && town.clear(s.p + UP * 5.0, self.me) {
+                    if (if heli { far < 3400.0 * shy && far > 600.0 } else { far < 5200.0 * shy && d.y > 120.0 }) && s.reload < 0.0 && self.room() && town.clear(s.p + UP * 5.0, self.me) {
                         s.reload = ((27.0 - 14.0 * self.hard) + 7.0 * self.rnd()) * if heli { 2.2 } else if s.ends[0].x != 0.0 { 1.4 } else { 1.0 };
                         let dir = (d.norm() + UP * 0.35).norm();
                         let b = M34::facing(dir, UP);

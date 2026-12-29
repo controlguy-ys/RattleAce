@@ -3,6 +3,7 @@
 use crate::World;
 use crate::fly::*;
 use crate::gpu::*;
+use crate::hangar::plan;
 use crate::land::height;
 use crate::math::*;
 use crate::places::*;
@@ -166,7 +167,26 @@ fn on(q: &Place, a: f32, b: f32) -> V3 {
     v3(q.x * 1000.0 + a * s + b * c, q.high, q.z * 1000.0 - a * c + b * s)
 }
 
+/// The nearest ground that is dry and not too steep, for what has to stand somewhere. On some islands the sea has taken
+/// the place that was meant.
+fn ashore(w: &World, p: V3) -> V3 {
+    let fit = |q: V3| {
+        let h = height(&w.land, q.x, q.z);
+        let far = |x: f32, z: f32| abs(height(&w.land, q.x + x, q.z + z) - h);
+        h > 5.0 && max(max(far(40.0, 0.0), far(-40.0, 0.0)), max(far(0.0, 40.0), far(0.0, -40.0))) < 34.0
+    };
+    for k in 0..400 {
+        // Round and round, wider each time.
+        let (a, r) = (2.4 * k as f32, 95.0 * (k as f32).sqrt());
+        let q = v3(p.x + sin(a) * r, p.y, p.z + cos(a) * r);
+        if fit(q) {
+            return q;
+        }
+    }
+    p
+}
 fn site(w: &mut World, k: usize, p: V3, yaw: f32, kind: u32, hp: f32, v: V3, goal: bool) {
+    let p = if kind == props::LAUNCHER && w.land.chart.seed != 0 { ashore(w, p) } else { p };
     let y = if kind == props::SHIP { 0.0 } else { height(&w.land, p.x, p.z) };
     w.game.war.sites[k] = Site { on: true, p: v3(p.x, y, p.z), yaw, kind, hp, full: hp, v, reload: 5.0 + k as f32 * 2.3, goal, down: 0.0, aim: yaw, ends: [ZERO; 2], drawn_p: v3(p.x, y, p.z), drawn_yaw: yaw };
 }
@@ -190,6 +210,7 @@ fn cruise(w: &mut World, k: usize, n: i32) {
 pub fn start(w: &mut World, mission: u32, hard: u32) {
     let keep = w.game.input;
     let base = w.game.base_view;
+    let kinds = w.kinds;
     unsafe { std::ptr::write_bytes(&mut w.game as *mut Game as *mut u8, 0, std::mem::size_of::<Game>()) };
     let g = &mut w.game;
     g.input = keep;
@@ -199,8 +220,10 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
     g.war.seed = 0x1234567 + mission * 977;
     g.war.hard = hard as f32 * 0.5;
     g.war.wind = v3(6.0, 0.0, 3.0);
+    (g.war.types, g.me.kind) = (kinds, kinds[0]);
+    let sp = g.me.spec();
     (g.hp, g.alive, g.pace) = (100.0, true, 1.0);
-    (g.missiles, g.specials, g.ammo, g.flares) = ([70, 58, 44][hard.min(2) as usize], 16, 1800, [40, 28, 24][hard.min(2) as usize]);
+    (g.missiles, g.specials, g.ammo, g.flares) = (([70, 58, 44][hard.min(2) as usize] as f32 * sp.short) as i32, sp.long, 1800, [40, 28, 24][hard.min(2) as usize]);
     (g.target, g.follow) = (NOBODY, -1);
     g.war.mark = NOBODY;
     g.multi = [NOBODY; 4];
@@ -278,14 +301,19 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
             g.view = view::TITLE;
         }
     }
+    if mission != 0 {
+        let (p, v) = (g.me.p, g.me.v);
+        let over = |t: f32| height(&w.land, p.x + v.x * t, p.z + v.z * t);
+        g.me.p.y = max(p.y, max(over(0.0), max(over(4.0), over(9.0))) + 230.0);
+    }
     g.me.core = max(g.me.core, 0.7 * (mission != 0) as i32 as f32);
     g.night = l.night;
     (g.war.me, g.war.me_v, g.war.me_b, g.war.me_on) = (g.me.p, g.me.v, g.me.b, true);
     let (h, p) = (g.me.heading(), g.me.p);
     let b = g.me.b;
     if mission >= 1 && mission <= 4 || mission == 10 {
-        g.war.spawn(JETS - 1, p + b.x * 52.0 + b.z * 40.0, h, 0, 0, 0.3, p, false);
-        g.war.spawn(JETS - 2, p - b.x * 52.0 + b.z * 46.0, h, 0, 0, 0.3, p, false);
+        g.war.spawn(JETS - 1, p + b.x * 52.0 + b.z * 40.0, h, 0, 0.3, p, false);
+        g.war.spawn(JETS - 2, p - b.x * 52.0 + b.z * 46.0, h, 0, 0.3, p, false);
     }
     // People live here in every mission; whom they fight for differs.
     let base = PLACES[BASE];
@@ -411,6 +439,29 @@ fn course(w: &mut World, mission: u32) {
         }
     }
     w.game.ngates = n as u32;
+    if mission != 6 {
+        // Over the hills of this island, and high enough that the way between two gates is free as well.
+        for k in 0..n {
+            let q = w.game.gates[k];
+            if inside(&w.land, q).is_some() || mission == 8 && k < 7 {
+                continue;
+            }
+            let mut most = 0.0;
+            for i in 0..24 {
+                let (a, r) = (TAU * i as f32 / 8.0, 70.0 + 90.0 * (i / 8) as f32);
+                most = max(most, height(&w.land, q.x + sin(a) * r, q.z + cos(a) * r));
+            }
+            for i in 1..5 {
+                let e = w.game.gates[(k + 1).min(n - 1)];
+                let p = mix3(q, e, i as f32 / 10.0);
+                most = max(most, height(&w.land, p.x, p.z));
+                let e = w.game.gates[k.max(1) - 1];
+                let p = mix3(q, e, i as f32 / 10.0);
+                most = max(most, height(&w.land, p.x, p.z));
+            }
+            w.game.gates[k].y = max(q.y, most + 110.0);
+        }
+    }
 }
 /// Which way a gate looks: from the one before to the one after.
 pub fn gate_way(g: &Game, k: usize) -> V3 {
@@ -451,7 +502,7 @@ fn fly_course(w: &mut World, dt: f32) {
 /// Notes which of the island's places the player has seen from near by.
 fn explore(w: &mut World) {
     let g = &mut w.game;
-    for (k, q) in spots::FAMOUS.iter().enumerate() {
+    for (k, q) in w.land.chart.famous.iter().enumerate() {
         let (x, z) = (g.me.p.x - q.0 * 1000.0, g.me.p.z - q.1 * 1000.0);
         if g.found >> k & 1 == 0 && x * x + z * z < q.2 * q.2 * 1e6 && (k != 10 || inside(&w.land, g.me.p).is_some()) {
             g.found |= 1 << k;
@@ -474,7 +525,7 @@ fn explore(w: &mut World) {
             for n in 0..2 {
                 let at = km(q.0 + 0.4 * n as f32, q.1, 0.0);
                 let y = max(height(&w.land, at.x, at.z), 0.0) + 900.0;
-                g.war.spawn(k * 2 + n, v3(at.x, y, at.z), atan2(p.x - at.x, at.z - p.z), 1, 1, 0.1 * k as f32, at, false);
+                g.war.spawn(k * 2 + n, v3(at.x, y, at.z), atan2(p.x - at.x, at.z - p.z), 1, 0.1 * k as f32, at, false);
             }
             say(w, 69);
             return;
@@ -488,7 +539,7 @@ fn world_goes_on(w: &mut World, dt: f32) {
     g.steam_t -= dt;
     if g.steam_t < 0.0 {
         g.steam_t = 0.42;
-        let q = &PLACES[PLANT];
+        let q = &w.land.chart.places[PLANT];
         let m = M34::yaw(-q.turn, v3(q.x * 1000.0, q.high, q.z * 1000.0));
         if (m.t - eye).len() < 13_000.0 {
             for x in [-170.0f32, -50.0, 70.0, 190.0] {
@@ -559,7 +610,7 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
             for n in 0..2 {
                 // Numbers that no mission uses.
                 let k = JETS - 4 + n;
-                w.game.war.spawn(k, p - b.z * 2600.0 + b.x * (240.0 * (n as f32 - 0.5)) + UP * 150.0, h, 1, 1, 0.0, p, false);
+                w.game.war.spawn(k, p - b.z * 2600.0 + b.x * (240.0 * (n as f32 - 0.5)) + UP * 150.0, h, 1, 0.0, p, false);
                 let j = &mut w.game.war.jets[k];
                 (j.reload, j.gun, j.flares) = (1e9, 1e9, 0);
             }
@@ -605,9 +656,9 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
         15 => {
             // To one of the places, or on the deck of the carrier.
             let k = a as usize;
-            if k < spots::FAMOUS.len() && w.game.alive && (w.game.mission == 0 || w.game.mission == 5) {
+            if k < FAMOUS.len() && w.game.alive && (w.game.mission == 0 || w.game.mission == 5) {
                 let (gate, ground) = (k == 10, k == 2);
-                let q = spots::FAMOUS[k];
+                let q = w.land.chart.famous[k];
                 let g = &mut w.game;
                 if ground {
                     let m = spots::carrier();
@@ -616,7 +667,11 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
                     (g.me.gear, g.me.gear_down, g.me.throttle, g.me.core) = (1.0, true, 0.0, 0.1);
                 } else {
                     let (at, h) = if gate { (w.land.tube.point(v3(0.0, 40.0, 2300.0)), atan2(-w.land.tube.z.x, w.land.tube.z.z)) } else { (km(q.0 - 2.4, q.1 + 1.5, 0.0), 1.01) };
-                    let low = max(height(&w.land, at.x, at.z), max(height(&w.land, q.0 * 1000.0, q.1 * 1000.0), 0.0));
+                    let mut low = max(height(&w.land, q.0 * 1000.0, q.1 * 1000.0), 0.0);
+                    for i in 0..9 {
+                        let u = i as f32 / 8.0;
+                        low = max(low, height(&w.land, mix(at.x, q.0 * 1000.0, u), mix(at.z, q.1 * 1000.0, u)));
+                    }
                     let y = if gate { at.y + 30.0 } else { low + if k == 3 { 1300.0 } else { 420.0 } };
                     g.me.place(v3(at.x, y, at.z), h, 225.0);
                     (g.me.throttle, g.me.core) = (0.6, 0.75);
@@ -729,7 +784,8 @@ fn weapons(w: &mut World, dt: f32) {
     let (tp, _, there) = g.war.about(g.target);
     let d = tp - g.me.p;
     let far = d.len();
-    let reach = if g.weapon == 1 { 6500.0 } else if g.target >= 100 { 4200.0 } else { 3300.0 };
+    let long = g.me.spec().reach;
+    let reach = if g.weapon == 1 { long } else if g.target >= 100 { 4200.0 } else { 3300.0 };
     // What stands behind a house cannot be locked.
     g.hidden = there && far < 7000.0 && !w.town.clear(g.me.p, tp);
     let seen = there && far < reach && nose.dot(d) > 0.88 * far && !g.hidden;
@@ -746,7 +802,7 @@ fn weapons(w: &mut World, dt: f32) {
         for k in 0..JETS as i32 {
             let (p, _, there) = g.war.about(k);
             let d = p - g.me.p;
-            if n < 4 && there && k != g.target && g.war.jets[k as usize].side == 1 && d.len() < 6500.0 && nose.dot(d) > 0.80 * d.len() {
+            if n < 4 && there && k != g.target && g.war.jets[k as usize].side == 1 && d.len() < long && nose.dot(d) > 0.80 * d.len() {
                 g.multi[n] = k;
                 n += 1;
             }
@@ -762,13 +818,19 @@ fn weapons(w: &mut World, dt: f32) {
     let pressed = fire && g.held <= 0.0;
     g.held = if fire { g.held + dt } else { 0.0 };
     let b = g.me.b;
-    let at = |x: f32, y: f32, z: f32| g.me.p + b.dir(v3(x, y, z) - CG);
+    let own = plan(g.me.kind);
+    let cg = own.balance();
+    let at = |x: f32, y: f32, z: f32| g.me.p + b.dir(v3(x, y, z) - cg);
+    // From where one leaves: its rail, or the bay in the belly.
+    let rail = |k: usize| {
+        let q = own.rails[k];
+        if q.1 < 50.0 { at(q.0, q.1 - 0.10, q.2 + 0.4) } else { at(if k & 1 == 0 { 0.5 } else { -0.5 }, -1.25, 0.6) }
+    };
     if pressed && g.alive {
         if g.weapon == 0 {
             let side = if g.rail[0] <= g.rail[1] { 0 } else { 1 };
             if g.missiles > 0 && g.rail[side] <= 0.0 {
-                let s = if side == 0 { 1.0 } else { -1.0 };
-                let k = g.war.launch(PLAYER, at(3.45 * s, -0.62, 1.6), &b, g.me.v, if g.locked { g.target } else { NOBODY }, 0);
+                let k = g.war.launch(PLAYER, rail(side), &b, g.me.v, if g.locked { g.target } else { NOBODY }, 0);
                 g.rail[side] = 3.4;
                 g.missiles -= 1;
                 if g.locked && k >= 0 {
@@ -782,8 +844,7 @@ fn weapons(w: &mut World, dt: f32) {
                 if g.rail2[n] > 0.0 || g.specials <= 0 {
                     continue;
                 }
-                let s = if n % 2 == 0 { 1.0 } else { -1.0 };
-                let k = g.war.launch(PLAYER, at((4.95 - 0.2 * (n / 2) as f32) * s, -0.55, 2.4), &b, g.me.v, to, 2);
+                let k = g.war.launch(PLAYER, rail(n + 2), &b, g.me.v, to, 2);
                 g.rail2[n] = 7.0;
                 g.specials -= 1;
                 if first && k >= 0 {
@@ -875,7 +936,7 @@ fn script(w: &mut World, dt: f32) {
         (1, 0) => {
             if g.clock > 7.0 {
                 for k in 0..4 {
-                    g.war.spawn(k, km(-6.0 + 0.45 * k as f32, 9.5 - 0.2 * k as f32, 3800.0 + 90.0 * k as f32), PI + 0.35, 1, 1, 0.0, p, true);
+                    g.war.spawn(k, km(-6.0 + 0.45 * k as f32, 9.5 - 0.2 * k as f32, 3800.0 + 90.0 * k as f32), PI + 0.35, 1, 0.0, p, true);
                 }
                 next(g);
                 talk = 12;
@@ -892,7 +953,7 @@ fn script(w: &mut World, dt: f32) {
                 for k in 0..5 {
                     let a = 0.5 * k as f32;
                     let d = v3(sin(a - 1.0), 0.0, -cos(a - 1.0)) * 7800.0;
-                    g.war.spawn(k, v3(p.x + d.x, 3700.0 + 200.0 * k as f32, p.z + d.z), a - 1.0 + PI, 1, 1, if k == 0 { 0.6 } else { 0.0 }, p, true);
+                    g.war.spawn(k, v3(p.x + d.x, 3700.0 + 200.0 * k as f32, p.z + d.z), a - 1.0 + PI, 1, if k == 0 { 0.6 } else { 0.0 }, p, true);
                 }
                 next(g);
                 talk = 14;
@@ -907,7 +968,7 @@ fn script(w: &mut World, dt: f32) {
         (2, 0) => {
             if g.clock > 9.0 {
                 for k in 0..3 {
-                    g.war.spawn(k, km(-2.0 + 0.5 * k as f32, 7.0, 2600.0 + 120.0 * k as f32), -1.7, 1, 1, 0.0, p, false);
+                    g.war.spawn(k, km(-2.0 + 0.5 * k as f32, 7.0, 2600.0 + 120.0 * k as f32), -1.7, 1, 0.0, p, false);
                 }
                 next(g);
                 talk = 22;
@@ -918,7 +979,7 @@ fn script(w: &mut World, dt: f32) {
                 next(g);
                 talk = 23;
                 for k in 4..7 {
-                    g.war.spawn(k, km(-3.4 + 0.3 * k as f32, -9.0, 1900.0 + 150.0 * k as f32), PI, 1, 1, if k == 4 { 0.5 } else { 0.0 }, p, false);
+                    g.war.spawn(k, km(-3.4 + 0.3 * k as f32, -9.0, 1900.0 + 150.0 * k as f32), PI, 1, if k == 4 { 0.5 } else { 0.0 }, p, false);
                 }
             }
         }
@@ -934,7 +995,7 @@ fn script(w: &mut World, dt: f32) {
         (3, 0) => {
             if g.clock > 8.0 {
                 for k in 0..3 {
-                    g.war.spawn(k, km(7.0 + 0.5 * k as f32, 9.0, 4200.0 + 150.0 * k as f32), PI - 0.4, 1, 1, 0.55 + 0.25 * hard, p, true);
+                    g.war.spawn(k, km(7.0 + 0.5 * k as f32, 9.0, 4200.0 + 150.0 * k as f32), PI - 0.4, 1, 0.55 + 0.25 * hard, p, true);
                 }
                 next(g);
                 talk = 32;
@@ -951,7 +1012,7 @@ fn script(w: &mut World, dt: f32) {
                 for k in 0..if hard < 0.25 { 3 } else { 4 } {
                     let a = 1.4 * k as f32;
                     let d = v3(sin(a), 0.0, -cos(a)) * 6800.0;
-                    g.war.spawn(k, v3(p.x + d.x, 4300.0, p.z + d.z), a + PI, 1, 1, if k == 0 { 1.4 } else { 0.7 }, p, true);
+                    g.war.spawn(k, v3(p.x + d.x, 4300.0, p.z + d.z), a + PI, 1, if k == 0 { 1.4 } else { 0.7 }, p, true);
                 }
                 next(g);
                 talk = 34;
@@ -967,7 +1028,7 @@ fn script(w: &mut World, dt: f32) {
             if g.clock > 9.0 {
                 // Fighters cover them, low over the roofs.
                 for k in 0..if hard < 0.75 { 1 } else { 2 } {
-                    g.war.spawn(k, km(2.6 + 0.5 * k as f32, 8.0, 900.0 + 120.0 * k as f32), PI + 0.6, 1, 1, 0.0, p, false);
+                    g.war.spawn(k, km(2.6 + 0.5 * k as f32, 8.0, 900.0 + 120.0 * k as f32), PI + 0.6, 1, 0.0, p, false);
                     g.war.jets[k].low = 170.0;
                 }
                 next(g);
@@ -997,7 +1058,7 @@ fn script(w: &mut World, dt: f32) {
                 talk = 45;
                 for k in 0..if hard < 0.75 { 2 } else { 3 } {
                     let a = 0.9 + 0.7 * k as f32;
-                    g.war.spawn(k, v3(1500.0 + 6200.0 * sin(a), 900.0 + 90.0 * k as f32, 12000.0 - 6200.0 * cos(a)), a + PI, 1, 1, if k == 0 { 0.9 + 0.4 * hard } else { 0.2 }, p, true);
+                    g.war.spawn(k, v3(1500.0 + 6200.0 * sin(a), 900.0 + 90.0 * k as f32, 12000.0 - 6200.0 * cos(a)), a + PI, 1, if k == 0 { 0.9 + 0.4 * hard } else { 0.2 }, p, true);
                     g.war.jets[k].low = 150.0;
                 }
             }
@@ -1011,7 +1072,7 @@ fn script(w: &mut World, dt: f32) {
         (10, 0) => {
             if g.clock > 8.0 {
                 for k in 0..if hard < 0.25 { 1 } else { 2 } {
-                    g.war.spawn(k, km(-6.8 + 0.4 * k as f32, -12.6, 1700.0 + 120.0 * k as f32), -1.2, 1, 1, 0.0, p, false);
+                    g.war.spawn(k, km(-6.8 + 0.4 * k as f32, -12.6, 1700.0 + 120.0 * k as f32), -1.2, 1, 0.0, p, false);
                 }
                 next(g);
                 talk = 102;
@@ -1058,7 +1119,7 @@ fn script(w: &mut World, dt: f32) {
                     g.war.boom(m.point(v3(0.0, 30.0, z)), -m.z * (if z > 0.0 { -60.0 } else { 60.0 }), 4.0, true);
                 }
                 for k in 0..if hard < 0.25 { 2 } else { 3 } {
-                    g.war.spawn(k, km(-1.2 + 0.4 * k as f32, -5.2, 1500.0 + 130.0 * k as f32), -2.4, 1, 1, if k == 0 { 0.7 + 0.4 * hard } else { 0.1 }, p, true);
+                    g.war.spawn(k, km(-1.2 + 0.4 * k as f32, -5.2, 1500.0 + 130.0 * k as f32), -2.4, 1, if k == 0 { 0.7 + 0.4 * hard } else { 0.1 }, p, true);
                 }
                 talk = 105;
             } else if g.fuse <= 0.0 {
@@ -1200,7 +1261,10 @@ pub fn step(w: &mut World, real: f32) {
             }
             let mut wall = false;
             if far < 1e8 {
-                let strong = min(c.press * 0.0032, 62.0);
+                let sp = c.spec();
+                let strong = min(c.press * 0.0032 * c.light() * min(sp.angle / 0.46, 1.0) * (1.0 - 0.18 * c.sweep), min(62.0, sp.load * 7.3));
+                // Whoever rolls slowly has to begin sooner.
+                let slow = clamp(4.1 / sp.roll, 1.0, 1.6);
                 let keep = if g.saving > 0.0 { g.dodge } else { ZERO };
                 let t = if g.saving > 0.0 { 0.55 } else { 0.25 };
                 // It goes on rolling as it does now.
@@ -1208,7 +1272,7 @@ pub fn step(w: &mut World, real: f32) {
                 let lift = c.b.y * cos(roll) + c.b.x * sin(roll);
                 let low = |q: V3| under(land, q) + room;
                 let later = w.town.way_out(c.p + c.v * t + up * (0.5 * t * t), c.v + up * t, lift, strong, low, keep, 1.0).1;
-                if far < 0.8 || later < 1.0 {
+                if far < 0.8 * slow || later < slow {
                     // Where no way is safe, as deep in a gorge, the pilot's own may be the best.
                     let q = w.town.way_out(c.p, c.v, c.b.y, strong, low, keep, 0.0);
                     if q.2 > far + 0.3 {
@@ -1270,24 +1334,24 @@ pub fn step(w: &mut World, real: f32) {
             }
         }
         if help && g.mission == 6 && !g.me.ground {
-            let right = (-g.me.b.z).cross(UP).norm();
+            let right = g.me.v.cross(UP).norm();
             let mut push = ZERO;
-            for t in [0.45f32, 0.95] {
+            for (t, much) in [(0.45f32, 1.0f32), (0.95, 1.0), (1.45, 0.7)] {
                 let p = g.me.p + g.me.v * t;
                 for side in [-1.0f32, 1.0] {
                     for d in [26.0f32, 60.0] {
                         let q = p + right * (side * d);
                         let rise = under(&w.land, q) + 6.0 - q.y;
-                        push = push - right * (side * clamp(rise * 0.5, 0.0, 22.0));
+                        push = push - right * (side * much * clamp(rise * 0.5, 0.0, 48.0));
                     }
                 }
                 let low = p.y - under(&w.land, p);
-                push = push + UP * clamp((30.0 - low) * 1.4, 0.0, 34.0);
+                push = push + UP * (much * clamp((30.0 - low) * 1.4, 0.0, 34.0));
             }
             let l = push.len();
             let speed = g.me.v.len();
             if l > 0.1 {
-                let push = push * (min(l, 52.0) / l);
+                let push = push * (min(l, 85.0) / l);
                 g.me.v = (g.me.v + push * dt).norm() * speed;
             }
         }
@@ -1325,14 +1389,19 @@ pub fn step(w: &mut World, real: f32) {
         let c = &g.me;
         // Wings, nose or belly in the ground.
         let mut touch = low < 1.0;
-        for q in [v3(6.7, -0.2, 4.0), v3(-6.7, -0.2, 4.0), v3(0.0, -0.4, -9.5), v3(0.0, -0.8, 7.0)] {
-            let e = c.p + c.b.dir(q - CG);
+        let own = plan(c.kind);
+        let cg = own.balance();
+        let (tip, z0, z1) = (own.wing_tip(c.sweep), own.wide[0].0, own.pipe.2);
+        let left = v3(-tip.x, tip.y, tip.z);
+        for q in [tip, left, v3(0.0, -0.4, z0 + 0.25), v3(0.0, -0.8, z1 - 0.35)] {
+            let e = c.p + c.b.dir(q - cg);
             touch |= e.y < w.town.stand(&w.land, e) - 0.4;
         }
         // A house, a bridge or a mast.
         let mut wall = false;
-        for q in [v3(0.0, 0.0, -10.5), v3(0.0, 0.0, -3.0), v3(0.0, 0.0, 5.0), v3(6.7, -0.2, 4.0), v3(-6.7, -0.2, 4.0), v3(3.4, -0.1, 2.0), v3(-3.4, -0.1, 2.0), v3(2.4, 2.6, 8.0), v3(-2.4, 2.6, 8.0)] {
-            wall |= w.town.hits(c.p + c.b.dir(q - CG), 0.2);
+        let fin = v3(own.fx + own.fhigh * sin(own.lean), own.fy + own.fhigh * cos(own.lean) - 0.6, own.ftip.1);
+        for q in [v3(0.0, 0.0, z0 - 0.75), v3(0.0, 0.0, -3.0), v3(0.0, 0.0, z1 - 2.3), tip, left, tip * 0.5, left * 0.5, fin, v3(-fin.x, fin.y, fin.z)] {
+            wall |= w.town.hits(c.p + c.b.dir(q - cg), 0.2);
         }
         wall &= g.view != view::TITLE;
         // Under a bridge and out on the other side.
@@ -1382,12 +1451,15 @@ pub fn step(w: &mut World, real: f32) {
         let wet = smooth(6000.0, 2500.0, g.me.p.y);
         let hard = smooth(3.6, 6.8, abs(g.me.load)) * wet;
         let high = smooth(6800.0, 7600.0, g.me.p.y);
+        let own = plan(g.me.kind);
+        let cg = own.balance();
+        let tip = own.wing_tip(g.me.sweep);
         for (n, s) in [1.0f32, -1.0].iter().enumerate() {
             if hard > 0.02 {
                 if g.trails[n] < 0 {
                     g.trails[n] = g.war.trail(2, 5.0, 1.7, 0.07, 0.30, v3(0.92, 0.94, 0.97), 0.50);
                 }
-                let p = g.me.p + g.me.b.dir(v3(6.80 * s, -0.20, 5.1) - CG);
+                let p = g.me.p + g.me.b.dir(v3(tip.x * s, tip.y, tip.z) - cg);
                 let t = g.trails[n];
                 g.war.feed(t, p, hard);
             } else if g.trails[n] >= 0 {
@@ -1398,7 +1470,7 @@ pub fn step(w: &mut World, real: f32) {
                 if g.contrails[n] < 0 {
                     g.contrails[n] = g.war.trail(3, 26.0, 9.0, 0.7, 0.55, v3(0.95, 0.96, 0.98), 0.75);
                 }
-                let p = g.me.p + g.me.b.dir(v3(1.36 * s, -0.2, 26.0) - CG);
+                let p = g.me.p + g.me.b.dir(v3(max(own.pipe.0, 0.4) * s, own.pipe.1, own.pipe.2 + 18.65) - cg);
                 let t = g.contrails[n];
                 g.war.feed(t, p, high);
             } else if g.contrails[n] >= 0 {

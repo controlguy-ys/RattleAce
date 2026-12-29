@@ -4,8 +4,8 @@ const rows = () => Array.from({ length: r[119] }, (_, i) => [...r.subarray(120 +
 function fly(order, heavy, secs = 34) {
   // The player keeps going round, far above the ground, and shoots at nobody.
   I.fill(0); I[12] = 1; I[17] = 1; g.call('start', 1, 0); while (r[27] < 1 && r[28] < 30) step(); const said = order ? g.call('command', 16, order, 0, 0) : 0; if (heavy) g.call('command', 16, 4, 0, 0);
-  I[1] = .35; let beside = 0, n = 0, near = 0, apart = 0, both = 0, long = 0, kills = 0, foes = rows().filter(q => q[5] > 0).length; for (let i = 0; i < 30; i++) step(); const mark = rows().find(q => q[5] > 0 && q[4] === 0)[7]; g.call('command', 14, mark, 0, 0);
-  for (let t = 0; t < secs; t += 1 / 60) { step(); if (r[23] !== mark && rows().some(q => q[7] === mark)) g.call('command', 14, mark, 0, 0); const q = rows(), w = q.filter(k => k[4] === 0 && k[5] === 0), e = q.filter(k => k[4] === 0 && k[5] > 0), m = e.find(k => k[7] === mark); for (const k of w) { n++; beside += k[3]; if (m) { near += Math.min(far(k, m), 15000); long++; } } if (w.length === 2) { apart += far(w[0], w[1]); both++; } kills = foes - e.length; }
+  I[1] = .35; let beside = 0, n = 0, near = 0, apart = 0, both = 0, long = 0, kills = 0, foes = rows().filter(q => q[5] > 0).length; for (let i = 0; i < 30; i++) step(); const mark = rows().find(q => q[5] > 0 && q[4] < 10)[7]; g.call('command', 14, mark, 0, 0);
+  for (let t = 0; t < secs; t += 1 / 60) { step(); if (r[23] !== mark && rows().some(q => q[7] === mark)) g.call('command', 14, mark, 0, 0); const q = rows(), w = q.filter(k => k[4] < 10 && k[5] === 0), e = q.filter(k => k[4] < 10 && k[5] > 0), m = e.find(k => k[7] === mark); for (const k of w) { n++; beside += k[3]; if (m) { near += Math.min(far(k, m), 15000); long++; } } if (w.length === 2) { apart += far(w[0], w[1]); both++; } kills = foes - e.length; }
   return { said, beside: beside / n, near: near / long, apart: apart / both, kills };
 }
 const tell = q => `from the player ${q.beside.toFixed(0)} m, from his target ${q.near.toFixed(0)} m, from each other ${q.apart.toFixed(0)} m, enemies down ${q.kills}`;

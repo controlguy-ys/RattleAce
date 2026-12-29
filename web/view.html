@@ -1,14 +1,15 @@
 <!DOCTYPE html><meta charset="utf-8"><title>view</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@400;600;700&display=swap"><style>body{margin:0;background:#000}canvas{width:100vw;height:100vh;display:block}</style><canvas id="c"></canvas>
 <script type="module">
-import { load } from './v8/core.js'; import { makeCard } from './v8/card.js'; import { paint, displays } from './v8/paint.js';
+import { load } from './v9/core.js'; import { makeCard } from './v9/card.js'; import { paint, dress, displays } from './v9/paint.js';
 const T0 = performance.now(), log = window.log = []; const c = document.getElementById('c');
 try {
   const g = window.g = await load(); log.push('load ' + Math.round(performance.now() - T0)); let t0 = performance.now(); await paint(g); log.push('paint ' + Math.round(performance.now() - t0));
-  for (let s = 0; ;) { const t = performance.now(); s = g.call('build', s); log.push('build ' + s + ' ' + Math.round(performance.now() - t)); if (!s) break; } log.push('tris ' + g.call('span', 19) + ' nodes ' + g.call('span', 20));
+  const query = new URLSearchParams(location.search), seed = +(query.get('map') ?? 0); let mark = performance.now(); const tell = n => { log.push(n + ' ' + Math.round(performance.now() - mark)); mark = performance.now(); }; await g.island(seed); tell('island'); g.call('dress', +(query.get('jet') ?? 3), 9); await g.build(0, 0); tell('build'); dress(g); tell('skins'); log.push('tris ' + g.call('span', 19) + ' nodes ' + g.call('span', 20));
   const q = new URLSearchParams(location.search), W = +(q.get('w') ?? 1280), H = +(q.get('h') ?? 720), k = +(q.get('k') ?? 1); c.width = W; c.height = H; t0 = performance.now();
   const card = window.card = await makeCard({ ...g, canvas: c, kernels: g.kernels }); log.push('shaders ' + Math.round(performance.now() - t0)); await card.settle(); log.push('ready ' + Math.round(performance.now() - T0)); const show = displays(g);
   // do: [[seconds, {input index: value}, [command, a], ..], ..]
-  window.play = async ({ mission, hard = 1, todo = [], view, n = 24, dt = 16667, poke }) => {
+  window.play = async ({ mission, hard = 1, todo = [], view, n = 24, dt = 16667, poke, jet, as }) => {
+    if (jet !== undefined) { const m = g.call('dress', jet, as ?? mission ?? 9); if (m) { await g.build(g.steps.craft, g.steps.done); g.call('start', mission ?? 9, hard); card.send([...g.shapes(false), ...dress(g, m)]); } }
     g.input.fill(0); g.input[12] = 1; if (mission !== undefined) g.call('start', mission, hard); if (view !== undefined) g.call('command', 8, view, 0, 0);
     for (const [sec, keys = {}, ...cmds] of todo) { for (const [i, v] of Object.entries(keys)) g.input[i] = v; for (const [a, b = 0, c = 0, d = 0] of cmds) g.call('command', a, b, c, d); for (let t = 0; t < sec; t += dt / 1e6) g.call('step', dt); }
     if (poke) new Function('g', poke)(g); let cpu = 0;

@@ -386,7 +386,7 @@ impl Town {
     /// Everything on one block between four streets.
     fn block(&mut self, b: &mut Bench, land: &Land, i: i32, j: i32) {
         const WALLS: [u32; 8] = [0x6d6a66, 0x5a5652, 0x4c5257, 0x7a736a, 0x3f454b, 0x5f5a66, 0x55504a, 0x6a4a40];
-        let r = &mut Rng::new((i * 7919 + j * 104_729 + 77) as u32);
+        let r = &mut Rng::new((i * 7919 + j * 104_729 + 77) as u32 ^ land.chart.seed.wrapping_mul(0x9E37_79B1));
         let (x0, x1) = (i as f32 * BLOCK + setback(i), (i + 1) as f32 * BLOCK - setback(i + 1));
         let (z0, z1) = (j as f32 * BLOCK + setback(j), (j + 1) as f32 * BLOCK - setback(j + 1));
         let (cx, cz) = ((x0 + x1) * 0.5, (z0 + z1) * 0.5);

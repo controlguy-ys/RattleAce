@@ -1,8 +1,11 @@
-// Loads the game without a picture, for tests on the command line.
-import fs from 'node:fs';
-export async function core(names = false) {
-  const x = (await WebAssembly.instantiate(fs.readFileSync('out/ace.wasm'), { env: { panic: i => { throw new Error('rattle panic ' + i); } } })).instance.exports, base = Math.ceil(x.heapBase.value / 4096) * 4096, big = v => BigInt(Math.trunc(v));
-  x.memory.grow(Math.ceil((base + Number(x.size()) - x.memory.buffer.byteLength) / 65536) + 1); const call = (n, ...a) => Number(x[n](big(base), ...a.map(big)) ?? 0n), at = n => base + call('span', n);
-  const r = fs.readFileSync('out/land.raw'), px = new Uint32Array(x.memory.buffer, at(5), 2048 * 2048); for (let i = 0; i < px.length; i++) px[i] = r[i * 3] | r[i * 3 + 1] << 8 | r[i * 3 + 2] << 16;
-  for (let s = 0; ;) { s = call('build', s); if (!s) break; } return { call, at, memory: x.memory, input: new Float32Array(x.memory.buffer, at(9), 64), report: new Float32Array(x.memory.buffer, at(10), 1024) };
+// Loads the game without a picture, for tests on the command line. SEED=n takes another island, and JET=n another
+// aircraft, counted as in src/hangar.rs. With `bare` only the land is made.
+import fs from 'node:fs'; import { wrap } from '../web/v9/core.js';
+export async function core({ seed = +(process.env.SEED ?? 0), jet = +(process.env.JET ?? 3), bare = false } = {}) {
+  const x = (await WebAssembly.instantiate(fs.readFileSync('out/ace.wasm'), { env: { panic: i => { throw new Error('rattle panic ' + i); } } })).instance.exports, base = Math.ceil(x.heapBase.value / 4096) * 4096;
+  x.memory.grow(Math.ceil((base + Number(x.size()) - x.memory.buffer.byteLength) / 65536) + 1);
+  const r = fs.readFileSync('out/land.raw'), g = wrap(x, base, to => { for (let i = 0; i < 2048 * 2048; i++) { to[i * 4] = r[i * 3]; to[i * 4 + 1] = r[i * 3 + 1]; to[i * 4 + 2] = r[i * 3 + 2]; to[i * 4 + 3] = 255; } });
+  await g.island(0); g.first = g.chart().famous; if (seed) await g.island(seed); if (bare) return g;
+  // As the page does it: the types for the mission first, then the mission.
+  await g.build(0, 0); const call = g.call; g.jet = jet; g.call = (name, ...a) => { if (name === 'start' && call('dress', g.jet, a[0])) for (let s = g.steps.craft; s < g.steps.done;) s = call('build', s); return call(name, ...a); }; g.call('start', 9, 0); return g;
 }

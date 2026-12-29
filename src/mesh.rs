@@ -41,6 +41,10 @@ pub mod mat {
     pub const STREET: u32 = 19;
     /// The lake in the mountains.
     pub const WATER: u32 = 20;
+    /// The paint of the enemy's leaders.
+    pub const SKIN3: u32 = 21;
+    /// Whose paint goes with each of the three kinds of aircraft that are in the air at once.
+    pub const SKINS: [u32; 3] = [PAINT, SKIN2, SKIN3];
 }
 
 #[derive(Clone, Copy)]
@@ -103,6 +107,8 @@ pub struct Bench {
     pub nnodes: usize,
     pub ntris: usize,
     pub nmesh: usize,
+    /// How much there was when all that is the same on every island was done, and when the island was.
+    pub marks: [(usize, usize); 2],
     pub soup: [[Corner; 3]; SOUP],
     pub ink: [[u32; 2]; SOUP],
     pub n: usize,

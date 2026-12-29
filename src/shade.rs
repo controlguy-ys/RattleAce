@@ -15,11 +15,13 @@ pub const PIT: usize = 1024;
 pub const SCREEN_W: usize = 1024;
 pub const SCREEN_H: usize = 512;
 
-/// Pictures that the page paints when it starts: both aircraft and the cockpit's lettering.
+/// Pictures that the page paints when it starts: three aircraft and the cockpit's lettering.
 #[repr(C, align(16))]
 pub struct Paint {
-    pub skin: [[u32; SKIN_W * SKIN_H]; 2],
+    pub skin: [[u32; SKIN_W * SKIN_H]; 3],
     pub pit: [u32; PIT * PIT],
+    /// By how much each aircraft is shrunk to fit its picture.
+    pub fit: [f32; 4],
 }
 
 /// A place on a surface and what it is like there. Colors are light, not numbers for a screen.
@@ -90,29 +92,31 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
     let pv = gpu_half_b(f.uv[0]) * c + gpu_half_b(f.uv[1]) * u + gpu_half_b(f.uv[2]) * v;
     let m = t.mat;
     // Pictures are read in one place, whichever it is.
-    let painted = m == mat::PAINT || m == mat::SKIN2;
+    let painted = m == mat::PAINT || m == mat::SKIN2 || m == mat::SKIN3;
     if painted || m == mat::LABEL || m == mat::SCREEN {
         let mut at = (0u32, 0.0, 0.0);
         if painted {
-            let row = (p.z + 10.0) * 51.2;
+            let who = if m == mat::PAINT { 0u32 } else if m == mat::SKIN2 { 1 } else { 2 };
+            let k = 51.2 * w.paint.fit[who as usize];
+            let row = p.z * k + 512.0;
             let col = if ln.y > 0.55 {
-                (p.x + 7.5) * 51.2
+                p.x * k + 384.0
             } else if ln.y < -0.55 {
-                768.0 + (p.x + 7.5) * 51.2
+                p.x * k + 1152.0
             } else {
-                clamp((p.y + 1.2) * 51.2, 1.0, 254.0) + if ln.x > 0.0 { 1536.0 } else { 1792.0 }
+                clamp((p.y + 1.2) * k, 1.0, 254.0) + if ln.x > 0.0 { 1536.0 } else { 1792.0 }
             };
-            at = (if m == mat::PAINT { 0 } else { 1 }, col, row);
+            at = (who, col, row);
         } else if m == mat::LABEL {
-            at = (2, pu * PIT as f32, pv * PIT as f32);
+            at = (3, pu * PIT as f32, pv * PIT as f32);
         } else {
-            at = (3, pu * SCREEN_W as f32, pv * SCREEN_H as f32);
+            at = (4, pu * SCREEN_W as f32, pv * SCREEN_H as f32);
         }
-        let (wide, high) = if at.0 < 2 { (SKIN_W as u32, SKIN_H as u32) } else if at.0 == 2 { (PIT as u32, PIT as u32) } else { (SCREEN_W as u32, SCREEN_H as u32) };
+        let (wide, high) = if at.0 < 3 { (SKIN_W as u32, SKIN_H as u32) } else if at.0 == 3 { (PIT as u32, PIT as u32) } else { (SCREEN_W as u32, SCREEN_H as u32) };
         let (x, y) = (clamp(at.1 - 0.5, 0.0, wide as i32 as f32 - 1.01), clamp(at.2 - 0.5, 0.0, high as i32 as f32 - 1.01));
         let (i, j) = (x.floor(), y.floor());
         let k = j as i32 as u32 * wide + i as i32 as u32;
-        let read = |k: u32| if at.0 < 2 { w.paint.skin[at.0 as usize][k as usize] } else if at.0 == 2 { w.paint.pit[k as usize] } else { w.screens[k as usize] };
+        let read = |k: u32| if at.0 < 3 { w.paint.skin[at.0 as usize][k as usize] } else if at.0 == 3 { w.paint.pit[k as usize] } else { w.screens[k as usize] };
         let (c, a) = blend4(read(k), read(k + 1), read(k + wide), read(k + wide + 1), x - i, y - j);
         s.color = c;
         if painted {
@@ -506,6 +510,8 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
     // Meadows, dry and lush.
     let mut c = mix3(h(0x6f7a42), h(0x8f8a54), smooth(0.35, 0.75, a1 * 0.6 + b2 * 0.4));
     c = mix3(c, h(0x55682f), smooth(0.4, 0.7, b1) * 0.7);
+    let (cold, dry) = (land.chart.cold, land.chart.dry);
+    c = mix3(c, mix3(h(0xa87f52), h(0xcbab78), smooth(0.3, 0.7, a1 * 0.5 + b2 * 0.5)), dry);
     c = c * (0.72 + 0.35 * a3 + 0.30 * (b4 - 0.3) * near);
     let mut rough = 0.92;
     let mut glow = 0.0;
@@ -529,7 +535,7 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
         let e = max(size * 0.5, 0.4);
         let hedge = max(smooth(3.4 + e, 3.4 - e, min(fu, 1.0 - fu) * 235.0), smooth(3.0 + e, 3.0 - e, min(fv, 1.0 - fv) * 128.0)) * smooth(26.0, 5.0, size);
         f = mix3(f, h(0x2c3d1e), hedge * smooth(0.25, 0.45, b3));
-        let farm = level * smooth(0.36, 0.46, b1 + (a2 - 0.5) * 0.3);
+        let farm = level * smooth(0.36, 0.46, b1 + (a2 - 0.5) * 0.3 - 0.22 * dry);
         c = mix3(c, f, farm);
         // Lanes between districts.
         let lane = max(smooth(4.0 + e, 4.0 - e, abs(x - (dx + 0.5) * 1900.0 + (a1 - 0.5) * 220.0)), smooth(4.0 + e, 4.0 - e, abs(z - (dz + 0.5) * 1700.0 + (b1 - 0.5) * 180.0))) * smooth(30.0, 6.0, size);
@@ -538,7 +544,7 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
 
     // Woods: crowns that catch the light one by one.
     let grown = smooth(0.42, 0.50, a1 * 0.45 + b2 * 0.40 + a2 * 0.25 - level * 0.16 + smooth(0.02, 0.12, steep) * 0.10);
-    let wood = grown * smooth(1250.0, 950.0, y + (a2 - 0.5) * 350.0) * smooth(0.52, 0.36, steep) * smooth(6.0, 16.0, y);
+    let wood = grown * smooth(1250.0, 950.0, y + (a2 - 0.5) * 350.0) * smooth(0.52, 0.36, steep) * smooth(6.0, 16.0, y) * (1.0 - 0.94 * dry);
     if wood > 0.0 {
         let k = 1.0 / 7.5;
         let (u, v) = (x * k, z * k);
@@ -570,37 +576,40 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
     let seam = noise(w, x * (1.0 / 900.0), y * (1.0 / 95.0), z * (1.0 / 900.0)).0;
     let rock = mix3(h(0x6d665d), h(0x9a9084), seam) * (0.55 + 0.45 * a3 + 0.40 * (b4 - 0.35) * near);
     let rock = mix3(rock, h(0x4d4a47), smooth(0.45, 0.75, b2) * 0.6);
+    let rock = rock * mix3(ONE, v3(1.45, 0.92, 0.62), dry);
     c = mix3(c, rock, stone);
     // Gravel and water where streams run.
     let bed = smooth(0.66, 0.80, wet + (b3 - 0.5) * 0.10) * smooth(0.20, 0.08, steep);
     c = mix3(c, h(0x8d877c) * (0.6 + 0.6 * a4), bed * 0.75);
-    let water = smooth(0.86, 0.90, wet) * smooth(0.10, 0.04, steep);
+    let water = smooth(0.86, 0.90, wet - 0.05 * dry) * smooth(0.10, 0.04, steep);
     c = mix3(c, h(0x223238), water);
     rough = mix(rough, 0.12, water);
     if water > 0.5 {
         n = v3(n.x * 0.1, 1.0, n.z * 0.1).norm();
     }
     // Snow lies where it is high and not too steep.
-    let white = smooth(1180.0, 1620.0, y + (a1 - 0.5) * 520.0 + (a3 - 0.5) * 160.0 - n.z * 240.0) * smooth(0.46, 0.30, steep + (a3 - 0.5) * 0.14);
+    let white = smooth(1180.0, 1620.0, y + cold + (a1 - 0.5) * 520.0 + (a3 - 0.5) * 160.0 - n.z * 240.0) * smooth(0.46, 0.30, steep + (a3 - 0.5) * 0.14);
+    // Trees stand out of it.
+    let white = white * (1.0 - 0.40 * wood * smooth(0.0, 600.0, cold));
     c = mix3(c, v3(0.80, 0.83, 0.88) * (0.90 + 0.14 * a3), white);
     rough = mix(rough, 0.62, white);
     // Beaches.
-    let sand = smooth(7.5, 2.5, y + (a2 - 0.5) * 5.0) * smooth(0.16, 0.06, steep);
+    let sand = smooth(7.5, 2.5, y + (a2 - 0.5) * 5.0) * smooth(0.16, 0.06, steep) * smooth(1500.0, 1000.0, cold);
     c = mix3(c, h(0xc9b88e) * (0.8 + 0.3 * a4), sand);
     c = mix3(c, h(0x6b6350), smooth(1.6, 0.2, y) * 0.7);
     rough = mix(rough, 0.35, smooth(1.4, 0.2, y));
 
     // Roads through the country.
-    if y > 2.0 && y < 460.0 && z > -5000.0 && size < 9.0 {
+    if y > 2.0 && y < 460.0 && size < 9.0 {
         // They bend a little, as the ground wants it.
         let (kx, kz) = ((x + (a1 - 0.5) * 420.0) * 0.001, (z + (b1 - 0.5) * 420.0) * 0.001);
         let mut near = 1e9;
         let mut k = 0;
-        while k < ROADS.len() as u32 {
-            let q = ROADS[k as usize];
-            let (dx, dz) = (q.2 - q.0, q.3 - q.1);
-            let t = clamp(((kx - q.0) * dx + (kz - q.1) * dz) / (dx * dx + dz * dz), 0.0, 1.0);
-            let (ex, ez) = (kx - q.0 - dx * t, kz - q.1 - dz * t);
+        while k < w.land.chart.nroads {
+            let q = &w.land.chart.roads[k as usize];
+            let (dx, dz) = (q[2] - q[0], q[3] - q[1]);
+            let t = clamp(((kx - q[0]) * dx + (kz - q[1]) * dz) / (dx * dx + dz * dz), 0.0, 1.0);
+            let (ex, ez) = (kx - q[0] - dx * t, kz - q[1] - dz * t);
             near = min(near, ex * ex + ez * ez);
             k += 1;
         }
@@ -614,7 +623,7 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
     // Gravel and concrete under what has been built.
     let mut k = 5;
     while k < 8 {
-        let q = &PLACES[k as usize];
+        let q = &w.land.chart.places[k as usize];
         let (a, b) = within(q, x, z);
         let on = smooth(40.0, -30.0, max(abs(a) - q.long * 900.0, abs(b) - q.wide * 900.0) + (a3 - 0.5) * 90.0);
         let grid = max(band(fract(a * (1.0 / 130.0)) - 0.5, 0.030, e_of(size) * 0.008), band(fract(b * (1.0 / 130.0)) - 0.5, 0.030, e_of(size) * 0.008));
@@ -666,7 +675,8 @@ pub fn ground(w: &World, p: V3, far: f32, size: f32) -> Spot {
 pub fn far_ground(w: &World, p: V3) -> Spot {
     let n = upward(&w.land, p.x, p.z, 48.0);
     let steep = 1.0 - n.y;
-    let c = mix3(h(0x5b6a38), h(0x7a7268), max(smooth(0.17, 0.33, steep), smooth(1050.0, 1500.0, p.y)));
-    let c = mix3(c, v3(0.8, 0.83, 0.88), smooth(1250.0, 1600.0, p.y) * smooth(0.46, 0.30, steep));
+    let (cold, dry) = (w.land.chart.cold, w.land.chart.dry);
+    let c = mix3(mix3(h(0x5b6a38), h(0xb8935f), dry), h(0x7a7268), max(smooth(0.17, 0.33, steep), smooth(1050.0, 1500.0, p.y)));
+    let c = mix3(c, v3(0.8, 0.83, 0.88), smooth(1250.0, 1600.0, p.y + cold) * smooth(0.46, 0.30, steep));
     Spot { n, color: c, rough: 1.0, metal: 0.0, glow: 0.0, open: 0.9 }
 }
