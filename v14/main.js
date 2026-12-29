@@ -132,7 +132,8 @@ function pick(x, y) {
 }
 
 // ---------------------------------------------------------------- pictures
-let forget = true, scale = .85, tier = 2, highest = 2, last = 0, count = 0, fps = 60, shownAt = 0;
+// More points than that nobody sees, and the card stays cooler.
+const FULL = .85; let forget = true, scale = .72, tier = 2, highest = 2, last = 0, count = 0, fps = 60, shownAt = 0;
 function sizes() {
   const w = root.clientWidth, h = root.clientHeight, d = devicePixelRatio || 1, tiers = [540, 900, 1080, 1300], q = set.quality === 'auto' ? tier : +set.quality; let ow = w * d, oh = h * d; const most = Math.min(1, tiers[q] / Math.min(ow, oh), Math.sqrt(2_390_000 / (ow * oh))); ow = Math.max(64, Math.floor(ow * most)); oh = Math.max(64, Math.floor(oh * most));
   const k = Math.min(set.quality === 'auto' ? scale : [.5, .67, .85, 1][q], Math.sqrt(1_470_000 / (ow * oh))); if (canvas.width !== ow || canvas.height !== oh) { canvas.width = ow; canvas.height = oh; } return [Math.max(48, Math.round(ow * k / 8) * 8), Math.max(48, Math.round(oh * k / 8) * 8), ow, oh, q];
@@ -143,8 +144,8 @@ let pace = {}, calmAt = 0, ticks = 0, drew = 0, since = 0, roof = 9, roofAt = 0;
 function adapt(now) {
   if (now - since < 800) return; const s = (now - since) / 1000, rate = drew / s, hz = ticks / s, load = card.total; ticks = drew = 0; since = now; pace = { fps: Math.round(rate), hz: Math.round(hz), load: +load.toFixed(1), scale: +scale.toFixed(2), tier }; if (now < calmAt) return; if (set.quality !== 'auto' || s > 2 || state === 'pause' || card.seen < 5) return;
   const goal = Math.min(tier ? 56 : 36, hz * .92), least = tier ? .45 : .62, was = scale; if (now - roofAt > 12000) roof = 9;
-  if (rate < goal && load > (tier ? 7 : 14)) { roof = scale; roofAt = now; scale *= Math.max(.82, rate / goal * .97); if (scale < least && tier > 0) { tier--; scale = .75; roof = 9; } } else if (load < (tier ? 10 : 20)) { const to = scale * 1.09; if (to < roof * .98) scale = to; if (scale > 1.02 && tier && tier < highest) { tier++; scale = .72; } }
-  scale = Math.max(least, Math.min(1, scale)); if (Math.abs(scale - was) < .015) scale = was; else card.forget();
+  if (rate < goal && load > (tier ? 7 : 14)) { roof = scale; roofAt = now; scale *= Math.max(.82, rate / goal * .97); if (scale < least && tier > 0) { tier--; scale = .75; roof = 9; } } else if (load < (tier ? 10 : 20)) { const to = scale * 1.09; if (to < roof * .98) scale = to; if (scale > FULL * 1.02 && tier && tier < highest) { tier++; scale = .72; } }
+  scale = Math.max(least, Math.min(FULL, scale)); if (Math.abs(scale - was) < .015) scale = was; else card.forget();
 }
 function frame(now) {
   requestAnimationFrame(frame); ticks++; if (!g || busy || card.lost || document.hidden) return; const real = Math.min((now - last) / 1000, .1); if (state !== 'play') padMenu(); if (card.busy > 1) return; last = now; drew++; fps += (1 / Math.max(real, .001) - fps) * .05;
