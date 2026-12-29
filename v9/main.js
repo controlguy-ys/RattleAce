@@ -1,18 +1,41 @@
 // The page around the game: loading, menus, settings, and the loop that asks Rattle for one picture after another.
-import { load } from './core.js'; import { makeCard } from './card.js'; import { paint, displays } from './paint.js'; import { makeHud } from './hud.js'; import { makeInput, I } from './input.js'; import { makeSound } from './sound.js'; import { makeTouch } from './touch.js'; import { makeMap } from './map.js'; import { LINES, SPEAKERS, MISSIONS, COURSES, FREE, ALL, PLACES, KEYS, SONY, ORDERS, TOUCHES, VIEWS, own } from './text.js';
+import { load } from './core.js'; import { makeCard } from './card.js'; import { paint, dress, displays } from './paint.js'; import { makeHud } from './hud.js'; import { makeInput, I } from './input.js'; import { makeSound } from './sound.js'; import { makeTouch } from './touch.js'; import { makeMap } from './map.js'; import { JETS, SIDES, LINES, SPEAKERS, MISSIONS, COURSES, FREE, ALL, PLACES, KEYS, SONY, ORDERS, TOUCHES, VIEWS, own } from './text.js';
 const $ = i => document.getElementById(i), root = $('root'), canvas = $('view');
-const set = Object.assign({ hard: 1, quality: 'auto', shotcam: 1, view: 0, real: false, mouse: false, sense: 1, invert: false, all: .8, music: .5, stats: false, easy: true, way: 'expert', pads: 'on', size: 1, stick: 1 }, (() => { try { return JSON.parse(localStorage.getItem('rattler.set') ?? '{}'); } catch { return {}; } })());
+const set = Object.assign({ hard: 1, quality: 'auto', shotcam: 1, view: 0, real: false, mouse: false, sense: 1, invert: false, all: .8, music: .5, stats: false, easy: true, way: 'expert', pads: 'on', size: 1, stick: 1, jet: 3, isle: 0 }, (() => { try { return JSON.parse(localStorage.getItem('rattler.set') ?? '{}'); } catch { return {}; } })());
 const keep = () => { try { localStorage.setItem('rattler.set', JSON.stringify(set)); } catch { /* it works without */ } };
-let best = {}; try { best = JSON.parse(localStorage.getItem('rattler.best') ?? '{}'); } catch { /* none yet */ }
+// Records and places found belong to an island: the one that comes with the game has the plain names.
+const read = (k, none) => { try { return JSON.parse(localStorage.getItem(k) ?? 'null') ?? none; } catch { return none; } }, write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* only for this visit then */ } }, of = k => k + (set.isle ? '.' + set.isle : '');
+{ const q = new URLSearchParams(location.search).get('map'); if (q !== null && /^\d{1,6}$/.test(q)) set.isle = +q; } if (!(set.isle >= 0 && set.isle < 1e6)) set.isle = 0; if (!(set.jet >= 0 && set.jet < 10)) set.jet = 3;
+let best = read(of('rattler.best'), {});
 const bar = $('load').querySelector('i'), say = (s, k) => { if (s) $('load-text').textContent = s; bar.style.width = `${k * 100}%`; };
-let found = new Set(); try { found = new Set(JSON.parse(localStorage.getItem('rattler.found') ?? '[]')); } catch { /* none yet */ }
+let found = new Set(read(of('rattler.found'), []));
 let state = 'load', tab = 0, map, g, card, hud, input, thumbs, seen = null, sound = makeSound(), show, mission = 1, touch = false;
 
 // ---------------------------------------------------------------- menus
 const time = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`, exact = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
 const course = id => COURSES.find(q => q.id === id), medal = (q, t) => ['금', '은', '동'][q.medal.findIndex(m => t <= m)] ?? '';
 for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => { tab = +b.dataset.tab; missions(); };
-function missions() { for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-selected', +b.dataset.tab === tab); $('missions').replaceChildren(...[MISSIONS, COURSES, FREE][tab].map(m => { const b = document.createElement('button'), n = document.createElement('b'), s = document.createElement('span'), e = document.createElement('em'); n.textContent = m.name; s.textContent = m.goal; e.textContent = m.id === 0 ? `장소 ${found.size} / ${PLACES.length}` : !best[m.id] ? m.sky : m.medal ? `${exact(best[m.id])} ${medal(m, best[m.id])}` : `${best[m.id].toLocaleString()}점`; b.append(n, e, s); b.onclick = () => begin(m.id); return b; })); }
+function missions() { for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-selected', +b.dataset.tab === tab); $('hangar').hidden = tab !== 3; $('missions').hidden = tab === 3; if (tab === 3) return hangar(); $('missions').replaceChildren(...[MISSIONS, COURSES, FREE][tab].map(m => { const b = document.createElement('button'), n = document.createElement('b'), s = document.createElement('span'), e = document.createElement('em'); n.textContent = m.name; s.textContent = m.goal; e.textContent = m.id === 0 ? `장소 ${found.size} / ${PLACES.length}` : !best[m.id] ? m.sky : m.medal ? `${exact(best[m.id])} ${medal(m, best[m.id])}` : `${best[m.id].toLocaleString()}점`; b.append(n, e, s); b.onclick = () => begin(m.id); return b; })); }
+// The aircraft: a button for each, and what the one at hand can do. It flies behind the menu at once.
+const make = (tag, text, name) => { const e = document.createElement(tag); if (text) e.textContent = text; if (name) e.className = name; return e; };
+function hangar() {
+  const T = g.type(set.jet), bars = [['최고 속도', T.top / 2.83, `마하 ${T.top.toFixed(2)} · ${(Math.round(T.top * 106.2) * 10).toLocaleString()} km/h`], ['가속', (T.push - .75) / .85, ''], ['선회', (T.load - 5.2) / 4.4, `${T.load.toFixed(1)} G`], ['롤', (T.roll - 1.4) / 3.5, ''], ['무장', (T.short * 58 + T.long * 2.2) / 112, `${Math.round(T.short * 58)} + ${T.long}`], ['내구', (T.hull - .6) / .65, T.seen < .8 ? '스텔스' : '']];
+  $('jets').replaceChildren(...SIDES.flatMap(([side, a, z]) => [make('span', side), ...JETS.slice(a, z).map(([name, nick], i) => { const b = make('button'), k = a + i; b.append(make('b', name), make('i', nick)); b.setAttribute('aria-pressed', k === set.jet); b.onclick = () => wear(k); return b; })]));
+  $('spec').replaceChildren(...bars.flatMap(([n, v, s]) => { const d = make('dd'), i = make('i'); i.style.width = `${Math.max(6, Math.min(100, v * 100))}%`; d.append(make('span', '', 'much'), make('em', s)); d.firstChild.append(i); return [make('dt', n), d]; }));
+}
+let busy = false;
+// Builds the types that a mission needs, where they are not there yet, and hands them to the card.
+async function outfit(jet, id) { const m = g.call('dress', jet, id); if (!m) return; busy = true; await g.build(g.steps.craft, g.steps.done); await card.idle(); card.send([...g.shapes(false), ...dress(g, m)]); busy = false; }
+async function wear(k) { if (busy || k === set.jet) return; set.jet = k; keep(); hangar(); $('jets').querySelector('[aria-pressed=true]').focus(); await outfit(k, mission); g.call('start', 9, 0); forget = true; }
+// Another island: its land is made and washed out anew, then the city and everything else is put on it.
+async function travel(n) {
+  if (busy || n === set.isle) return isle(); busy = true; set.isle = n; keep(); $('load').classList.remove('gone'); $('load').hidden = false; say('섬 만드는 중', .02); await breathe(); await breathe();
+  await raise((s, k) => say(s, k)); await card.idle(); card.send([g.ground(), ...g.shapes(true)]); map.fresh(); best = read(of('rattler.best'), {}); found = new Set(read(of('rattler.found'), [])); busy = false; missions(); isle(); toTitle(); say('', 1); $('load').classList.add('gone');
+}
+const raise = async tell => { await g.island(set.isle, k => tell('', .02 + .78 * k)); tell('도시 세우는 중', .80); await g.build(g.steps.island, g.steps.done, s => tell('', .80 + .018 * (s - g.steps.island))); };
+const climate = () => { const { cold, dry } = g.chart(); return dry > .5 ? '사막' : cold > 1500 ? '겨울' : cold > 500 ? '한랭' : '온대'; };
+function isle() { $('isle').value = set.isle || ''; $('climate').textContent = climate(); $('home').hidden = !set.isle; }
+$('isle').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); }); $('isle').addEventListener('change', e => travel(+e.target.value || 0)); $('isle').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') e.target.blur(); }); $('dice').onclick = () => travel(1 + Math.floor(Math.random() * 999999)); $('home').onclick = () => travel(0);
 const button = s => input?.sony() ? s.replace(/\b(LB|RB|LT|RT|View|Menu|[ABXY])\b/g, q => SONY[q]) : s;
 function keys() { $('keys').classList.toggle('wide', !touch); $('key-list').replaceChildren(...(touch ? TOUCHES : [['', '키보드 · 마우스', '게임패드'], ...KEYS.map(([a, b, c]) => [a, b, button(c)])]).flatMap(([k, ...v]) => { const a = document.createElement('dt'); a.textContent = k; return [a, ...v.map(q => { const b = document.createElement('dd'); b.textContent = q; return b; })]; })); }
 $('s-view').replaceChildren(...VIEWS.map(([k, n]) => new Option(n, k)));
@@ -30,7 +53,9 @@ document.addEventListener('click', e => { if (e.target.closest?.('button')) { so
 
 // Everything that changes between flying and the menus.
 function go(to) { state = to; root.classList.toggle('play', to === 'play'); menu.was = null; if (to !== 'play' && document.pointerLockElement) document.exitPointerLock(); }
-function begin(id, half) {
+// Aircraft of the other side differ from mission to mission, so they may have to be built first.
+function begin(id, half) { if (busy) return; const go = () => fly(id, half); return half ? go() : outfit(set.jet, id).then(go); }
+function fly(id, half) {
   const old = half && g.call('command', 12, 0, 0, 0); mission = id; sound.start(); sound.volume(set.all, set.music); sound.hush(false); if (!old) g.call('start', id, set.hard); g.call('command', 8, set.view, 0, 0); g.call('command', 5, 0, 0, 0); input.clear(); input.grab(); hud.clear(); const r = g.report; said = old ? r[32] : 0; kills = old ? [r[30], r[59]] : [0, 0]; ended = 0; queue.length = 0; line = null; $('radio').replaceChildren();
   for (const s of ['title', 'pause', 'end']) $(s).hidden = true; $('touch').hidden = !touch; thumbs.hello(); go('play'); forget = true; calmAt = performance.now() + 1500; document.activeElement?.blur?.();
 }
@@ -45,16 +70,16 @@ addEventListener('pointerdown', e => { if (e.pointerType === 'touch') { if (!tou
 // The end of a course: the time, what missed gates cost, and the medal.
 const sheet = (name, rows, show) => { $('end-name').textContent = name; $('end-list').replaceChildren(...rows.flatMap(([a, b]) => { const x = document.createElement('dt'), y = document.createElement('dd'); x.textContent = a; y.textContent = b; return [x, y]; })); for (const b of ['next', 'back']) $('end').querySelector(`[data-go=${b}]`).hidden = !show.includes(b); $('end').hidden = false; $('touch').hidden = true; $('end').querySelector('button:not([hidden])').focus(); };
 function arrive() {
-  const r = g.report, q = course(mission), t = r[963] + r[964], old = best[mission]; go('end'); queue.length = 0; line = null; $('radio').replaceChildren(); if (!old || t < old) { best[mission] = +t.toFixed(2); try { localStorage.setItem('rattler.best', JSON.stringify(best)); } catch { /* only for this visit then */ } }
-  sheet(!old || t < old ? '새 기록' : '완주', [['코스', q.name], ['시간', exact(r[963])], ['놓친 링', r[964] ? `${r[964] / 3}개 · +${r[964]}초` : '없음'], ['기록', exact(t)], ['메달', medal(q, t) || '없음'], ['다음 메달', (m => m ? exact(m) : '전부 땄다')([...q.medal].reverse().find(m => t > m))], ['최고', exact(best[mission])]], ['next']);
+  const r = g.report, q = course(mission), t = r[963] + r[964], old = best[mission]; go('end'); queue.length = 0; line = null; $('radio').replaceChildren(); if (!old || t < old) { best[mission] = +t.toFixed(2); write(of('rattler.best'), best); }
+  sheet(!old || t < old ? '새 기록' : '완주', [['코스', q.name], ['기체', JETS[set.jet][0]], ['시간', exact(r[963])], ['놓친 링', r[964] ? `${r[964] / 3}개 · +${r[964]}초` : '없음'], ['기록', exact(t)], ['메달', medal(q, t) || '없음'], ['다음 메달', (m => m ? exact(m) : '전부 땄다')([...q.medal].reverse().find(m => t > m))], ['최고', exact(best[mission])]], ['next']);
 }
 // The map holds the flight still while it is open.
 function chart() { if (state !== 'play') return; go('pause'); g.call('command', 5, 1, 0, 0); $('touch').hidden = true; input.clear(); sound.hush(true); map.open(); }
 function finish(won) {
   if (won && course(mission)) return arrive();
   const r = g.report, m = ALL.find(q => q.id === mission), hp = Math.round(r[9]), score = Math.round(r[29] + (won ? 3000 + hp * 20 + Math.max(0, 600 - r[28]) * 5 : 0)); go('end'); queue.length = 0; line = null; $('radio').replaceChildren(); $('end-name').textContent = won ? '임무 완료' : r[31] === 3 ? '방어 실패' : '격추당함';
-  if (won && score > (best[mission] ?? 0)) { best[mission] = score; try { localStorage.setItem('rattler.best', JSON.stringify(best)); } catch { /* only for this visit then */ } }
-  $('end-list').replaceChildren(...[['임무', m.name], ['시간', time(r[28])], ['격추', r[30]], ['지상 · 함선', r[59]], ['점수', score.toLocaleString()]].flatMap(([a, b]) => { const x = document.createElement('dt'), y = document.createElement('dd'); x.textContent = a; y.textContent = b; return [x, y]; })); $('end').querySelector('[data-go=next]').hidden = !won; $('end').querySelector('[data-go=back]').hidden = won || !r[57]; $('end').hidden = false; $('touch').hidden = true; $('end').querySelector('button:not([hidden])').focus();
+  if (won && score > (best[mission] ?? 0)) { best[mission] = score; write(of('rattler.best'), best); }
+  $('end-list').replaceChildren(...[['임무', m.name], ['기체', JETS[set.jet][0]], ['시간', time(r[28])], ['격추', r[30]], ['지상 · 함선', r[59]], ['점수', score.toLocaleString()]].flatMap(([a, b]) => { const x = document.createElement('dt'), y = document.createElement('dd'); x.textContent = a; y.textContent = b; return [x, y]; })); $('end').querySelector('[data-go=next]').hidden = !won; $('end').querySelector('[data-go=back]').hidden = won || !r[57]; $('end').hidden = false; $('touch').hidden = true; $('end').querySelector('button:not([hidden])').focus();
 }
 
 // A gamepad walks through the menus: up and down, A to choose, B to go back.
@@ -65,7 +90,7 @@ function padMenu() {
   if ($('map').open) { const n = +(hit[1] || hit[3]) - +(hit[0] || hit[2]); if (n) map.step(n); else if (hit[4] && !$('map-go').hidden) $('map-go').click(); else if (hit[5] || hit[6] || hit[7]) $('map').close(); return; }
   const open = [$('settings'), $('keys')].find(d => d.open), box = open ?? ['pause', 'end', 'title'].map($).find(s => !s.hidden); if (!box) return; const list = [...box.querySelectorAll('button, select, input')].filter(e => e.offsetParent && !e.dataset.tab), i = list.indexOf(document.activeElement), e = list[i], turn = +hit[3] - +hit[2];
   // On the title, left and right go from one tab to the next.
-  if (turn && box === $('title') && !e?.closest('.row')) { tab = (tab + turn + 3) % 3; missions(); $('missions').firstElementChild.focus(); }
+  if (turn && box === $('title') && !e?.closest('.row')) { tab = (tab + turn + 4) % 4; missions(); (tab === 3 ? $('jets').querySelector('[aria-pressed=true]') : $('missions').firstElementChild).focus(); }
   else if (turn && e?.tagName === 'SELECT') { e.selectedIndex = Math.max(0, Math.min(e.length - 1, e.selectedIndex + turn)); e.dispatchEvent(new Event('input', { bubbles: true })); } else if (turn && e?.type === 'range') { if (turn > 0) e.stepUp(2); else e.stepDown(2); e.dispatchEvent(new Event('input', { bubbles: true })); }
   else if (hit[0] || hit[1] || turn) { const to = list[i < 0 ? 0 : (i + (hit[1] || turn > 0 ? 1 : -1) + list.length) % list.length]; to?.focus(); to?.scrollIntoView({ block: 'nearest' }); }
   else if (hit[4]) e?.click(); else if (hit[5]) { if (open) open.close(); else if (state === 'pause') resume(); } else if (hit[6] && !open && state === 'pause') resume();
@@ -86,7 +111,7 @@ function talk(r, dt) {
   if (r[30] > kills[0]) hud.flash('격추', '#f4fff8', `${r[30]}`); if (r[59] > kills[1]) hud.flash('파괴', '#f4fff8'); kills = [r[30], r[59]];
 }
 
-function discover(k) { if (found.has(k)) return; found.add(k); try { localStorage.setItem('rattler.found', JSON.stringify([...found])); } catch { /* only for this visit then */ } hud.flash(PLACES[k], '#ffd27a', `장소 발견 ${found.size} / ${PLACES.length}`); sound.click(1250, .1); setTimeout(() => sound.click(1660, .1), 130); }
+function discover(k) { if (found.has(k)) return; found.add(k); write(of('rattler.found'), [...found]); hud.flash(PLACES[k], '#ffd27a', `장소 발견 ${found.size} / ${PLACES.length}`); sound.click(1250, .1); setTimeout(() => sound.click(1660, .1), 130); }
 // A finger on an enemy, or close to it, makes it the target.
 function pick(x, y) {
   const b = root.getBoundingClientRect(), k = $('hud').width / b.width; let to = null, best = 46; for (const t of seen?.targets ?? []) { if (t.side <= 0) continue; const p = seen.at(t.p), d = Math.hypot(p.x / k + b.x - x, p.y / k + b.y - y); if (p.front && d < best) { best = d; to = t; } }
@@ -109,8 +134,8 @@ function adapt(now) {
   scale = Math.max(least, Math.min(1, scale)); if (Math.abs(scale - was) < .015) scale = was; else card.forget();
 }
 function frame(now) {
-  requestAnimationFrame(frame); ticks++; if (!g || card.lost || document.hidden) return; const real = Math.min((now - last) / 1000, .1); if (state !== 'play') padMenu(); if (card.busy > 1) return; last = now; drew++; fps += (1 / Math.max(real, .001) - fps) * .05;
-  if (state === 'title') { g.input.fill(0); g.input[I.FAR] = root.clientWidth > 900 ? -3.4 : 0; } else if (state === 'end') g.input.fill(0); else input.poll(real); if (state !== 'pause') g.call('step', Math.max(1, real * 1e6)); else g.call('step', 1);
+  requestAnimationFrame(frame); ticks++; if (!g || busy || card.lost || document.hidden) return; const real = Math.min((now - last) / 1000, .1); if (state !== 'play') padMenu(); if (card.busy > 1) return; last = now; drew++; fps += (1 / Math.max(real, .001) - fps) * .05;
+  if (state === 'title') { g.input.fill(0); g.input[I.FAR] = root.clientWidth > 900 ? (tab === 3 ? -5 : -3.4) : 0; } else if (state === 'end') g.input.fill(0); else input.poll(real); if (state !== 'pause') g.call('step', Math.max(1, real * 1e6)); else g.call('step', 1);
   const [w, h, ow, oh, q] = sizes(); card.draw(w, h, ow, oh, (forget ? 1 : 0) | (q === 0 ? 2 : 0)); forget = false; adapt(now); const r = g.report; root.classList.toggle('pit', state === 'play' && r[25] === 1);
   const bare = touch && set.pads === 'off' && !$('touch').classList.contains('intro'); if (touch && state === 'play') thumbs.show(r);
   seen = hud.draw(r, real, { hidden: state !== 'play', touch, bare, stats: set.stats, stick: input.stick(), rudder: touch ? (bare ? ['‹', '›'] : null) : input.gamepad() ? [button('LB'), button('RB')] : ['Q', 'E'] }); if (now - shownAt > (r[25] === 1 ? 66 : 400)) { shownAt = now; const b = Math.asin(Math.max(-1, Math.min(1, -r[83]))); show(r, { targets: seen.targets, shots: seen.shots, pitch: b, bank: Math.atan2(-r[77], r[80]), line: r[24] < 9000 ? 'MISSILE' : r[14] ? 'MRM  ' + (r[21] > 0 ? 'LOCK' : 'SRCH') : 'SRM  ' + (r[21] > 0 ? 'LOCK' : 'SRCH') }); card.screens = true; }
@@ -120,13 +145,13 @@ function frame(now) {
 }
 
 // Lets the page draw between steps. Timers would crawl in a page that is not in view.
-const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
+const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
 async function main() {
   try {
-    if (!navigator.gpu) throw new Error('no-webgpu'); say('불러오는 중', .05); g = await load({ progress: () => say('', .25) }); await paint(g); say('기체 조립 중', .35); for (let s = 0; ;) { s = g.call('build', s); say('', .35 + .05 * (s || 6)); await breathe(); if (!s) break; }
+    if (!navigator.gpu) throw new Error('no-webgpu'); say('불러오는 중', .05); g = await load({ progress: () => say('', .2) }); await paint(g); if (set.isle) say('섬 만드는 중', .2); await g.island(set.isle, k => say('', .2 + .25 * k)); say('기체 조립 중', .45); g.call('dress', set.jet, mission); await g.build(0, 0, s => say('', .45 + .013 * (s || 15))); dress(g);
     say('셰이더 준비 중', .66); card = await makeCard({ ...g, canvas, kernels: g.kernels, progress: (a, b) => say('', .66 + .28 * a / b) }); say('구름 만드는 중', .95); await card.settle(); g.kernels = null; tier = /intel/i.test(card.name) || touch ? 0 : 2; if (!tier) scale = .7; card.onlost = () => { $('load').hidden = false; $('load').classList.remove('gone'); say('그래픽 장치 연결이 끊겼습니다. 페이지를 새로 고치세요.', 0); };
     hud = makeHud($('hud')); const order = a => { const q = state === 'play' ? g.call('command', 16, a, 0, 0) : 0; if (q > 1) { hud.flash(ORDERS[q - 2], '#8dffb0'); sound.click(900, .06); } return q; }, command = (k, a = 0) => { if (state === 'play') { g.call('command', k, a, 0, 0); if (k === 1 || k === 4 || k === 14) sound.click(k === 4 ? 700 : 1250, .05); } }, playing = () => state === 'play';
-    thumbs = makeTouch({ root, set, command, pause, playing, report: g.report, pick }); thumbs.save = () => { $('s-pads').value = set.pads; keep(); }; input = makeInput({ input: g.input, report: g.report, set, command, order, pause, playing, root, touch: thumbs, chart }); thumbs.chart = chart; const travel = k => g.call('command', 15, k, 0, 0); travel.can = () => mission === 0 || mission === 5; map = makeMap({ memory: g.memory, at: g.at(5), report: g.report, found: () => found, go: Object.assign(k => { travel(k); hud.clear(); forget = true; }, { can: travel.can }), closed: () => { if (state === 'pause') resume(); } }); show = displays(g); missions(); apply(); toTitle(); say('', 1); last = performance.now(); requestAnimationFrame(frame); $('load').classList.add('gone'); window.rattler = { g, card, begin, get state() { return state; }, get pace() { return pace; } };
+    thumbs = makeTouch({ root, set, command, pause, playing, report: g.report, pick }); thumbs.save = () => { $('s-pads').value = set.pads; keep(); }; input = makeInput({ input: g.input, report: g.report, set, command, order, pause, playing, root, touch: thumbs, chart }); thumbs.chart = chart; const hop = k => g.call('command', 15, k, 0, 0); hop.can = () => mission === 0 || mission === 5; map = makeMap({ memory: g.memory, at: g.at(5), chart: g.chart, report: g.report, found: () => found, go: Object.assign(k => { hop(k); hud.clear(); forget = true; }, { can: hop.can }), closed: () => { if (state === 'pause') resume(); } }); show = displays(g); missions(); isle(); apply(); toTitle(); say('', 1); last = performance.now(); requestAnimationFrame(frame); $('load').classList.add('gone'); window.rattler = { g, card, begin, wear, travel, get set() { return set; }, get busy() { return busy; }, get state() { return state; }, get pace() { return pace; } };
   } catch (e) {
     console.error(e); const m = String(e.message ?? e); say(m === 'no-webgpu' ? '이 게임은 WebGPU가 필요합니다. 최신 크롬이나 엣지, 사파리 26 이상에서 하드웨어 가속을 켜고 열어 주세요.' : m === 'small-buffers' ? '그래픽 메모리가 부족해 실행할 수 없습니다. 데스크톱에서 열어 주세요.' : `시작하지 못했습니다: ${m}`, 0); window.rattler = { failed: m };
   }

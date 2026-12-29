@@ -1,56 +1,76 @@
-// Paints the pictures that Rattle's surfaces read: the skins of both aircraft, the lettering of the cockpit, and,
+// Paints the pictures that Rattle's surfaces read: the skins of the aircraft, the lettering of the cockpit, and,
 // while the game runs, its displays. Lines are drawn here because browsers have fonts.
 const PX = 51.2, W = 2048, H = 1024;
 const make = (w, h) => { const c = new OffscreenCanvas(w, h), g = c.getContext('2d', { willReadFrequently: true }); return g; };
 let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, between = (a, b) => a + (b - a) * rnd();
 
-function skin(kind) {
-  seed = 11 + kind * 97; const c = make(W, H), r = make(W, H);
-  const P = kind ? { top: '#59697a', low: '#8fa0ae', dark: '#33424f', mid: '#7d8c99', line: 'rgba(12,18,24,.55)', accent: '#c9a227' } : { top: '#79838a', low: '#98a1a7', dark: '#5f6a72', mid: '#8a949b', line: 'rgba(20,24,28,.50)', accent: '#c4501f' };
+// Colors of each type, in the order of src/hangar.rs: from above, from below, from the side, a darker shade, the nose, the fins where they differ, and an accent.
+const LOOKS = [
+  { top: '#99a0a4', low: '#b9bfc1', mid: '#a2a9ad', dark: '#8a9196', nose: '#8d9397', fin: '#1f2328', accent: '#d8a21e', how: 'plain' }, { top: '#7a8893', low: '#8e9ba4', mid: '#82909b', dark: '#53667a', nose: '#6a7782', accent: '#2f6fa8', how: 'soft' },
+  { top: '#66727a', low: '#9ba5aa', mid: '#8a959b', dark: '#4f5a62', nose: '#5a6368', accent: '#b8402a', how: 'soft' }, { top: '#79838a', low: '#98a1a7', mid: '#8a949b', dark: '#5f6a72', nose: '#6d757b', accent: '#c4501f', how: 'soft' },
+  { top: '#8b9297', low: '#9aa1a5', mid: '#8b9297', dark: '#666f77', nose: '#7f868b', accent: '#39464f', how: 'soft' }, { top: '#6f767a', low: '#7a8185', mid: '#72797d', dark: '#8f979b', nose: '#767d81', accent: '#40474b', how: 'edges' },
+  { top: '#87958f', low: '#a7b4b8', mid: '#93a19e', dark: '#566a5c', nose: '#5d6d62', accent: '#a8281e', how: 'soft' }, { top: '#8d959a', low: '#b3bbbe', mid: '#979fa4', dark: '#7f878c', nose: '#474d52', accent: '#a8281e', how: 'plain' },
+  { top: '#4a5c6c', low: '#a3bccb', mid: '#5c7082', dark: '#37475699', nose: '#d5d9d9', accent: '#c23a24', how: 'soft' }, { top: '#92a3af', low: '#c2ced5', mid: '#a3b3be', dark: '#50667a', nose: '#aab6be', accent: '#1f4f86', how: 'pixel' },
+  { top: '#59697a', low: '#8fa0ae', mid: '#7d8c99', dark: '#33424f', nose: '#a3adb4', accent: '#c9a227', how: 'splinter' },
+];
+export const fit = T => Math.min(1, 7.4 / (T.tx + .1), 9.85 / Math.max(-T.nose, T.tail, T.ft, T.pz + .9));
+function skin(type, foe, T) {
+  const P = LOOKS[type], kind = foe ? 1 : 0, F = fit(T); seed = type === 3 ? 11 : type === 10 ? 108 : 11 + type * 97; const c = make(W, H), r = make(W, H), line = kind ? 'rgba(12,18,24,.55)' : 'rgba(20,24,28,.50)', mix = (a, b, t) => a + (b - a) * t;
   r.fillStyle = 'rgb(120,120,120)'; r.fillRect(0, 0, W, H);
   // Each view is drawn in metres; `at` moves into it.
-  const views = { top: [0, 7.5, 768], low: [768, 7.5, 768], right: [1536, 1.2, 256], left: [1792, 1.2, 256] };
-  const at = (v, f, both = true) => { const [x, o, w] = views[v]; for (const g of both ? [c, r] : [c]) { g.save(); g.beginPath(); g.rect(x, 0, w, H); g.clip(); g.translate(x + o * PX, 10 * PX); g.scale(PX, PX); f(g, g === c); g.restore(); } };
-  const base = { top: P.top, low: P.low, right: P.mid, left: P.mid };
-  for (const v in views) at(v, g => { g.fillStyle = base[v]; g.fillRect(-9, -11, 18, 22); }, false);
-  const shape = (g, pts) => { g.beginPath(); pts.forEach(([x, z], i) => i ? g.lineTo(x, z) : g.moveTo(x, z)); g.closePath(); g.fill(); };
-  if (kind) {
-    // Splinters.
+  const views = { top: [0, 384, 768], low: [768, 384, 768], right: [1536, 1.2 * PX * F, 256], left: [1792, 1.2 * PX * F, 256] };
+  const at = (v, f, both = true) => { const [x, o, w] = views[v]; for (const g of both ? [c, r] : [c]) { g.save(); g.beginPath(); g.rect(x, 0, w, H); g.clip(); g.translate(x + o, H / 2); g.scale(PX * F, PX * F); f(g, g === c); g.restore(); } };
+  const base = { top: P.top, low: P.low, right: P.mid, left: P.mid }, finTop = T.vy + T.vh * Math.cos(T.lean), wing = t => { const x = mix(T.rx, T.tx, t), l = mix(T.rl, T.tl, t), e = mix(T.rt, T.tt, t); return [x, l, e]; };
+  for (const v in views) at(v, g => { g.fillStyle = base[v]; g.fillRect(-13, -14, 26, 28); }, false);
+  const shape = (g, pts) => { g.beginPath(); pts.forEach(([x, z], i) => i ? g.lineTo(x, z) : g.moveTo(x, z)); g.closePath(); g.fill(); }, blur = 7 * F;
+  if (P.how === 'splinter') {
     for (const v of ['top', 'right', 'left']) at(v, g => { for (let i = 0; i < 34; i++) { const x = between(-7, 7), z = between(-10, 10), s = between(1.0, 3.4), a = between(-.7, .7); g.fillStyle = [P.dark, P.mid, '#46586a', '#a9b6bf'][i % 4]; g.save(); g.translate(x, z); g.rotate(a); shape(g, [[-s * .5, -s], [s * .35, -s * .7], [s * .6, s * .5], [-s * .2, s]]); g.restore(); } }, false);
-  } else {
-    // Two soft-edged grays.
-    at('top', g => { g.filter = 'blur(7px)'; g.fillStyle = P.dark; for (const s of [-1, 1]) { shape(g, [[1.0 * s, -3.4], [2.1 * s, -1.8], [5.0 * s, 1.0], [6.9 * s, 3.0], [6.9 * s, 5.2], [4.4 * s, 4.2], [2.0 * s, 1.2]]); shape(g, [[2.0 * s, 5.8], [4.7 * s, 8.0], [4.7 * s, 9.6], [2.4 * s, 8.4]]); } shape(g, [[-.6, -4], [.6, -4], [1.2, 2], [.9, 8], [-.9, 8], [-1.2, 2]]); g.filter = 'none'; }, false);
-    for (const v of ['right', 'left']) at(v, g => { g.filter = 'blur(7px)'; g.fillStyle = P.dark; shape(g, [[1.3, 3.6], [3.6, 5.6], [3.6, 8.2], [1.6, 7.6]]); g.filter = 'none'; }, false);
+  } else if (P.how === 'pixel') {
+    // Patches with stepped edges, dark towards the middle and the leading edges.
+    for (const v of ['top', 'right', 'left']) at(v, g => { const q = .34, n = (i, j) => { let h = Math.imul(i * 73856093 ^ j * 19349663, 0x5bd1e995); h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); return ((h ^ h >>> 15) >>> 0) / 4294967296; }, m = (x, z) => { const i = Math.floor(x), j = Math.floor(z), u = x - i, w = z - j; return mix(mix(n(i, j), n(i + 1, j), u), mix(n(i, j + 1), n(i + 1, j + 1), u), w); }; for (let x = -9; x < 9; x += q) for (let z = -11; z < 11; z += q) { const e = m(x * .42 + 3, z * .30) + (n(Math.round(x / q), Math.round(z / q)) - .5) * .30; if (e > .56) { g.fillStyle = e > .74 ? '#3f5466' : P.dark; g.fillRect(x, z, q + .01, q + .01); } } }, false);
+  } else if (P.how === 'edges') {
+    // Paler bands along every edge and joint.
+    for (const v of ['top', 'low']) at(v, g => { g.strokeStyle = P.dark; g.globalAlpha = .75; g.lineWidth = .26; for (const s of [-1, 1]) { g.beginPath(); [[T.g0x, T.g0z], [T.g1x, T.g1z], [T.rx, T.rl], [T.tx, T.tl], [T.tx, T.tt], [T.rx, T.rt]].forEach(([x, z], i) => i ? g.lineTo(x * s, z) : g.moveTo(x * s, z)); g.stroke(); g.beginPath(); [[T.ex, T.el], [T.fx, T.fl], [T.fx, T.ft], [T.ex, T.et], [T.ex, T.el]].forEach(([x, z], i) => i ? g.lineTo(x * s, z) : g.moveTo(x * s, z)); g.stroke(); } g.lineWidth = .16; for (const z of [-3.4, -.4, 2.6]) { g.beginPath(); g.moveTo(-1.7, z); g.lineTo(-.8, z - .35); g.lineTo(0, z); g.lineTo(.8, z - .35); g.lineTo(1.7, z); g.stroke(); } g.globalAlpha = 1; }, false);
+  } else if (P.how === 'soft') {
+    // Two soft-edged shades: the darker one over the back, the middle of the wings and the tailplanes.
+    const [a, al, ae] = wing(.12), [m, ml, me] = wing(.55), [t, tl, te] = wing(1);
+    at('top', g => { g.filter = `blur(${blur}px)`; g.fillStyle = P.dark; for (const s of [-1, 1]) { shape(g, [[a * .42 * s, al - 1.7], [a * s, al - .4], [m * s, ml - .3], [(t + .2) * s, tl - .1], [(t + .2) * s, te + .2], [m * s, mix(ml, me, .8)], [a * s, mix(al, ae, .45)]]); shape(g, [[T.ex * s, T.el], [T.fx * s * 1.03, T.fl], [T.fx * s * 1.03, T.ft + .1], [(T.ex + .3) * s, mix(T.el, T.et, .85)]]); } shape(g, [[-.6, -4], [.6, -4], [1.2, 2], [.9, 8], [-.9, 8], [-1.2, 2]]); g.filter = 'none'; }, false);
+    for (const v of ['right', 'left']) at(v, g => { g.filter = `blur(${blur}px)`; g.fillStyle = P.dark; shape(g, [[mix(T.vy, finTop, .34), T.vl], [finTop + .3, T.wl - .5], [finTop + .3, T.wt + .4], [mix(T.vy, finTop, .45), T.vt + .2]]); g.filter = 'none'; }, false);
   }
+  if (P.fin) for (const v of ['right', 'left']) at(v, g => { g.fillStyle = P.fin; g.fillRect(T.vy + .55, T.vl - .8, 6, T.wt - T.vl + 2); }, false);
   // Radome, and darker edges of the wings.
-  for (const v in views) at(v, (g, color) => { g.fillStyle = color ? (kind ? '#a3adb4' : '#6d757b') : 'rgb(150,150,150)'; g.fillRect(-2, -10, 6, 2.05); });
+  for (const v in views) at(v, (g, color) => { g.fillStyle = color ? P.nose : 'rgb(150,150,150)'; g.fillRect(-3, -14, 7, 14 + T.nose + 1.80); });
   // Panels: strips along the body cut into plates, some a shade off.
   const panels = (g, color, x0, x1, z0, z1, nx, nz) => {
     const xs = [...Array(nx + 1)].map((_, i) => x0 + (x1 - x0) * (i + (i && i < nx ? between(-.18, .18) : 0)) / nx);
     for (let i = 0; i < nx; i++) { const zs = [z0]; while (zs.at(-1) < z1 - .5) zs.push(zs.at(-1) + between(.45, 1.7) * (z1 - z0) / nz * 1.0); zs.push(z1);
       for (let k = 0; k + 1 < zs.length; k++) { const a = between(-.05, .05); g.fillStyle = color ? (a > 0 ? `rgba(255,255,255,${a})` : `rgba(0,0,0,${-a * 1.4})`) : `rgba(${a > 0 ? 255 : 0},${a > 0 ? 255 : 0},${a > 0 ? 255 : 0},${Math.abs(a) * 2.2})`; g.fillRect(xs[i], zs[k], xs[i + 1] - xs[i], zs[k + 1] - zs[k]);
-        if (color) { g.strokeStyle = P.line; g.lineWidth = .017; g.strokeRect(xs[i], zs[k], xs[i + 1] - xs[i], zs[k + 1] - zs[k]); g.fillStyle = 'rgba(20,24,28,.22)'; for (let z = zs[k] + .05; z < zs[k + 1]; z += .085) { g.fillRect(xs[i] + .035, z, .014, .014); } } } }
+        if (color) { g.strokeStyle = line; g.lineWidth = .017; g.strokeRect(xs[i], zs[k], xs[i + 1] - xs[i], zs[k + 1] - zs[k]); g.fillStyle = 'rgba(20,24,28,.22)'; for (let z = zs[k] + .05; z < zs[k + 1]; z += .085) { g.fillRect(xs[i] + .035, z, .014, .014); } } } }
   };
-  for (const v of ['top', 'low']) at(v, (g, color) => { seed = 40 + (v === 'top') + kind * 9; panels(g, color, -1.1, 1.1, -7.9, 9, 6, 14); for (const s of [-1, 1]) { panels(g, color, s * 1.1, s * 2.0, -4, 8, 2, 11); panels(g, color, s * 2.0, s * 6.8, -1.5, 5.2, 7, 6); panels(g, color, s * 2.0, s * 4.8, 5.6, 9.5, 3, 4); } });
-  for (const v of ['right', 'left']) at(v, (g, color) => { seed = 77 + kind * 5; panels(g, color, -1.15, 1.0, -7.9, 9, 4, 13); panels(g, color, 1.0, 3.7, 3.4, 8.2, 4, 4); });
+  const [n0, end] = [T.nose + 1.85, Math.max(T.tail, T.pz) + .1], X = T.rx + .1;
+  for (const v of ['top', 'low']) at(v, (g, color) => { seed = 40 + (v === 'top') + type * 9; panels(g, color, -1.1, 1.1, n0, end, 6, 14); for (const s of [-1, 1]) { panels(g, color, s * 1.1, s * X, -4, T.pz + .6, 2, 11); panels(g, color, s * X, s * (T.tx + .05), T.rl + .2, Math.max(T.rt, T.tt) + .1, 7, 6); panels(g, color, s * T.ex, s * (T.fx + .25), Math.max(T.rt + .5, T.el - .15), T.ft + .1, 3, 4); } });
+  for (const v of ['right', 'left']) at(v, (g, color) => { seed = 77 + type * 5; panels(g, color, -1.15, 1.0, n0, end, 4, 13); panels(g, color, 1.0, finTop + .4, T.vl, T.wt + .4, 4, 4); });
   // Grime that the air has drawn out behind joints, and soot of the gun.
   for (const v in views) at(v, (g, color) => { for (let i = 0; i < 520; i++) { const x = between(-7, 7), z = between(-8, 8.5), l = between(.2, 1.3), a = between(.015, .07), q = g.createLinearGradient(0, z, 0, z + l); const t = color ? '16,15,14' : '255,255,255'; q.addColorStop(0, `rgba(${t},${a * (color ? 1 : 1.8)})`); q.addColorStop(1, `rgba(${t},0)`); g.fillStyle = q; g.fillRect(x, z, between(.02, .10), l); } });
-  at('right', g => { const q = g.createLinearGradient(0, -3.6, 0, -1.0); q.addColorStop(0, 'rgba(10,9,8,.55)'); q.addColorStop(1, 'rgba(10,9,8,0)'); g.fillStyle = q; g.fillRect(.30, -3.6, .35, 2.6); }, false);
-  for (const v in views) at(v, (g, color) => { const q = g.createLinearGradient(0, 5.6, 0, 7.6); q.addColorStop(0, 'rgba(48,42,38,0)'); q.addColorStop(1, color ? 'rgba(48,42,38,.55)' : 'rgba(210,210,210,.5)'); g.fillStyle = q; if (v === 'top' || v === 'low') for (const s of [-1, 1]) g.fillRect(s * 1.36 - .62, 5.6, 1.24, 2.6); else g.fillRect(-1.2, 5.6, 1.5, 2.6); });
+  if (T.seen > .8) at('right', g => { const q = g.createLinearGradient(0, -3.6, 0, -1.0); q.addColorStop(0, 'rgba(10,9,8,.55)'); q.addColorStop(1, 'rgba(10,9,8,0)'); g.fillStyle = q; g.fillRect(.30, -3.6, .35, 2.6); }, false);
+  for (const v in views) at(v, (g, color) => { const z = T.pz - 1.75, q = g.createLinearGradient(0, z, 0, z + 2); q.addColorStop(0, 'rgba(48,42,38,0)'); q.addColorStop(1, color ? 'rgba(48,42,38,.55)' : 'rgba(210,210,210,.5)'); g.fillStyle = q; if (v === 'top' || v === 'low') for (const s of T.px ? [-1, 1] : [1]) g.fillRect(s * T.px - .62, z, 1.24, 2.6); else g.fillRect(-1.2, z, 1.5, 2.6); });
   // Marks. The nose is up in these pictures, so words on the sides are turned to read along the body.
   const sign = (g, x, z, s) => { g.save(); g.translate(x, z); g.scale(s, s); g.lineWidth = .11; g.strokeStyle = kind ? 'rgba(150,24,20,.85)' : 'rgba(38,46,54,.85)'; g.beginPath(); g.arc(0, 0, .5, 0, 7); g.stroke(); g.fillStyle = g.strokeStyle; g.beginPath(); if (kind) { for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 - Math.PI / 8, r = i % 2 ? .13 : .42; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } } else { g.moveTo(0, -.36); g.lineTo(.32, .20); g.lineTo(-.32, .20); } g.fill(); g.restore(); };
-  at('top', g => { sign(g, -4.3, 2.35, 1.35); g.fillStyle = 'rgba(38,46,54,.75)'; g.font = '700 1.05px "Saira Condensed", Arial Narrow, sans-serif'; g.textAlign = 'center'; if (!kind) { g.fillText('RT', 4.35, 2.75); } }, false);
-  at('low', g => { sign(g, 4.3, 2.35, 1.35); }, false);
+  const [wx, wl, we] = wing(.5), wz = mix(wl, we, .40), big = Math.min(1.35, (we - wl) * .33); at('top', g => { sign(g, -wx, wz, big); g.fillStyle = 'rgba(38,46,54,.75)'; g.font = `700 ${big * .78}px "Saira Condensed", Arial Narrow, sans-serif`; g.textAlign = 'center'; if (!kind) { g.fillText('RT', wx, wz + big * .3); } }, false);
+  at('low', g => { sign(g, wx, wz, big); }, false);
   const words = (v, f) => at(v, g => { g.save(); if (v === 'right') { g.rotate(-Math.PI / 2); g.scale(1, 1); f(g, (z, y) => [-z, y], 1); } else { g.rotate(-Math.PI / 2); g.scale(-1, 1); f(g, (z, y) => [z, y], -1); } g.restore(); }, false);
   // On a side view the height runs to the right, so a turn by a quarter puts letters upright.
+  const u = .42, fz = mix(mix(T.vl, T.wl, u), mix(T.vt, T.wt, u), .70), fy = mix(T.vy, finTop, u), east = type > 5 && type < 10, ink = P.fin ? 'rgba(226,228,224,.92)' : 'rgba(36,42,48,.9)', size = Math.min(.88, (mix(T.vt, T.wt, u) - mix(T.vl, T.wl, u)) * .29);
   for (const v of ['right', 'left']) words(v, (g, q) => {
     const text = (s, z, y, size, color, weight = 700) => { g.font = `${weight} ${size}px "Saira Condensed", Arial Narrow, sans-serif`; g.fillStyle = color; g.textAlign = 'center'; g.save(); const [a, b] = q(z, y); g.translate(a, b); g.scale(1, -1); g.fillText(s, 0, 0); g.restore(); };
-    if (!kind) { text('RT', 6.85, 1.55, .88, 'rgba(36,42,48,.9)'); text('07 · 114', 6.6, 1.18, .27, 'rgba(36,42,48,.9)'); text('114', -7.35, -.16, .40, 'rgba(36,42,48,.9)'); text('RESCUE', -4.7, .02, .10, 'rgba(210,175,40,.95)'); text('DANGER  JET INTAKE', -2.0, -.72, .085, 'rgba(170,40,30,.9)'); text('NO STEP', .8, .30, .08, 'rgba(40,46,52,.8)'); }
-    else { text('41', -6.4, -.12, .48, 'rgba(180,30,24,.92)'); text('9', 6.9, 1.35, 1.0, 'rgba(200,160,40,.9)'); }
+    if (kind) { text(['41', '23', '65', '12', '80', '35', '57', '91', '08', '51', '41'][type], T.nose + 3.35, -.12, .48, 'rgba(180,30,24,.92)'); text('9', fz, fy - .2, size * 1.1, P.fin ? ink : 'rgba(200,160,40,.9)'); return; }
+    if (east) { text('07', T.nose + 3.5, -.14, .56, type === 8 ? 'rgba(235,238,238,.9)' : 'rgba(30,60,110,.9)'); text('RT', fz, fy, size, type === 8 ? 'rgba(225,230,232,.85)' : ink); }
+    else { text('RT', fz, fy, size, ink); text('07 · 114', fz - .2, fy - size * .42, size * .31, ink); text('114', T.nose + 2.4, -.16, .40, 'rgba(36,42,48,.9)'); }
+    text('RESCUE', -4.7, .02, .10, 'rgba(210,175,40,.95)'); text('DANGER  JET INTAKE', -2.0, -.72, .085, 'rgba(170,40,30,.9)'); text('NO STEP', .8, .30, .08, 'rgba(40,46,52,.8)');
   });
   // Color at the tips of the fins.
-  for (const v of ['right', 'left']) at(v, g => { g.fillStyle = P.accent; g.fillRect(2.86, 4, .20, 6); g.fillStyle = kind ? '#1c242b' : '#23282d'; g.fillRect(3.06, 4, 1, 6); if (!kind) { g.fillStyle = P.accent; for (let i = 0; i < 5; i++) shape(g, [[2.50, 6.1 + i * .34], [2.62, 5.94 + i * .34], [2.74, 6.1 + i * .34], [2.62, 6.26 + i * .34]]); } }, false);
-  const a = c.getImageData(0, 0, W, H).data, b = r.getImageData(0, 0, W, H).data; for (let i = 3; i < a.length; i += 4) a[i] = b[i - 1]; return a;
+  for (const v of ['right', 'left']) at(v, g => { g.fillStyle = P.accent; g.fillRect(finTop - .38, T.wl - 2, .20, 7); g.fillStyle = kind ? '#1c242b' : '#23282d'; g.fillRect(finTop - .18, T.wl - 2, 1, 7); if (!kind && !east) { g.fillStyle = P.accent; for (let i = 0; i < 5; i++) shape(g, [[finTop - .74, T.wl - .05 + i * .30], [finTop - .62, T.wl - .21 + i * .30], [finTop - .50, T.wl - .05 + i * .30], [finTop - .62, T.wl + .11 + i * .30]]); } }, false);
+  const p = c.getImageData(0, 0, W, H).data, e = r.getImageData(0, 0, W, H).data; for (let i = 3; i < p.length; i += 4) p[i] = e[i - 1]; return p;
 }
 
 function pit() {
@@ -70,9 +90,16 @@ function pit() {
   const a = c.getImageData(0, 0, N, N).data, b = l.getImageData(0, 0, N, N).data; for (let i = 3; i < a.length; i += 4) a[i] = 255 - b[i - 3]; return a;
 }
 
+const done = new Map();
+// Paints the aircraft in the places that `which` names, one bit for each. Gives the stretches of memory that changed.
+export function dress(g, which = 7) {
+  const kinds = new Uint32Array(g.memory.buffer, g.at(37), 3), m = new Uint8Array(g.memory.buffer), f = new Float32Array(g.memory.buffer, g.at(33), 4), out = [[g.call('span', 33), 16]];
+  for (let k = 0; k < 3; k++) if (which >> k & 1) { const T = g.type(kinds[k]), key = kinds[k] + (k ? '-' : '+'); let p = done.get(key); if (!p) { p = skin(kinds[k], k > 0, T); done.set(key, p); if (done.size > 4) done.delete(done.keys().next().value); } m.set(p, g.at(6) + k * W * H * 4); f[k] = fit(T); out.push([g.call('span', 6) + k * W * H * 4, W * H * 4]); }
+  return out;
+}
 export async function paint(g) {
   try { await Promise.race([document.fonts.load('600 20px "Saira Condensed"', 'RESCUE 07'), new Promise(r => setTimeout(r, 1500))]); } catch { /* another font will do */ }
-  const m = new Uint8Array(g.memory.buffer); m.set(skin(0), g.at(6)); m.set(skin(1), g.at(6) + W * H * 4); m.set(pit(), g.at(7));
+  new Uint8Array(g.memory.buffer).set(pit(), g.at(7));
 }
 
 // The displays: 1024 by 512, with three square pages, a line of text and three round instruments.
@@ -92,16 +119,16 @@ export function displays(g) {
       text('SA', 12, 24, 19); text('16 KM', Q - 12, 24, 16, G, 'right'); text('HDG ' + String(Math.round((r[6] + 360) % 360)).padStart(3, '0'), Q / 2, 24, 18, '#fff', 'center');
     });
     page(1, () => { // The flight control page: every surface where it really stands.
-      text('FCS', 12, 24, 19); text('AOA ' + r[5].toFixed(1), Q - 12, 24, 16, r[5] > 24 ? R : G, 'right'); const X = Q / 2, Y = 176, s = 13.5, P = p => p.map(([x, z]) => [X + x * s, Y + z * s - 8]);
-      line(P([[0, -9.6], [.6, -7], [.9, -4], [1.9, -1.7], [6.75, 2.75], [6.75, 4.95], [2, 5.1], [2, 7.4], [-2, 7.4], [-2, 5.1], [-6.75, 4.95], [-6.75, 2.75], [-1.9, -1.7], [-.9, -4], [-.6, -7]]), '#2f9a63', 1.6, true);
+      text('FCS', 12, 24, 19); text('AOA ' + r[5].toFixed(1), Q - 12, 24, 16, r[5] > 24 ? R : G, 'right'); const T = g.type(r[972]), X = Q / 2, Y = 168, s = 13.2 / T.size, mid = (T.nose + Math.max(T.ft, T.tail)) / 2, P = p => p.map(([x, z]) => [X + x * s, Y + (z - mid) * s - 8]), twist = T.swing * Math.min(1, Math.max(0, (r[3] - .55) / .5)), turn = (x, z) => { if (!T.swing) return [x, z]; const q = Math.abs(x), a = T.rx + .25, b = T.rl + (T.rt - T.rl) * .42, c = Math.cos(twist), k = Math.sin(twist); return [Math.sign(x) * (a + (q - a) * c - (z - b) * k), b + (q - a) * k + (z - b) * c]; }, W = (t, c) => { const x = T.rx + (T.tx - T.rx) * t, l = T.rl + (T.tl - T.rl) * t, e = T.rt + (T.tt - T.rt) * t; return [x, l + (e - l) * c]; }, w = (q, t, c) => { const [x, z] = W(t, c); return turn(x * q, z); };
+      { const half = [[0, T.nose], [.6, -7], [T.g0x, T.g0z], [T.g1x, T.g1z], [T.g2x, T.g2z], w(1, 0, 0), w(1, 1, 0), w(1, 1, 1), w(1, 0, 1), [Math.max(T.px + .5, .7), T.rt + .1], [Math.max(T.px + .5, .7), T.pz]]; line(P([...half, ...half.slice(1).reverse().map(([x, z]) => [-x, z])]), '#2f9a63', 1.6, true); }
       const face = (p, a, most) => { const v = Math.max(-1, Math.min(1, a / most)), q = P(p); c.fillStyle = v > 0 ? `rgba(70,240,138,${.12 + .75 * v})` : `rgba(92,200,255,${.12 - .75 * v})`; c.beginPath(); q.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.fill(); line(q, G, 1.2, true); };
-      const S = r.subarray(98, 111); for (const [q, i] of [[1, 0], [-1, 1]]) { face([[2.1 * q, 3.5], [4.2 * q, 4.1], [4.2 * q, 5.2], [2.1 * q, 5.4]], S[4 + i], .6); face([[4.3 * q, 4.1], [6.2 * q, 4.6], [6.2 * q, 5.2], [4.3 * q, 5.2]], S[2 + i], .44); face([[2.2 * q, 6.0], [4.8 * q, 8.1], [4.8 * q, 9.4], [2.2 * q, 8.9]], S[i], .4); face([[1.2 * q, 6.6], [1.7 * q, 6.8], [1.9 * q, 8.9], [1.4 * q, 8.9]], S[6] * -q, .4); face([[2.0 * q, -1.7], [6.7 * q, 2.6], [6.7 * q, 3.1], [2.0 * q, -1.0]], S[7], .5); }
+      const S = r.subarray(98, 111); for (const [q, i] of [[1, 0], [-1, 1]]) { const f0 = .03, f1 = (T.flap - T.rx) / (T.tx - T.rx), f2 = (T.ail - T.rx) / (T.tx - T.rx); face([w(q, f0, .76), w(q, f1, .76), w(q, f1, 1), w(q, f0, 1)], S[4 + i], .6); face([w(q, f1 + .02, .76), w(q, f2, .76), w(q, f2, 1), w(q, f1 + .02, 1)], S[2 + i], .44); face([[T.ex * q, T.el], [T.fx * q, T.fl], [T.fx * q, T.ft], [T.ex * q, T.et]], S[i], .4); if (T.fins === 2 || q === 1) { const x = T.fins === 2 ? T.vx : -.12, y = T.vt - (T.vt - T.vl) * .32; face([[x * q, y], [(x + .4) * q, y + .15], [(x + .5) * q, T.vt + .3], [(x + .1) * q, T.vt + .3]], S[6] * -q, .4); } face([w(q, f0, 0), w(q, .99, 0), w(q, .99, .16), w(q, f0, .13)], S[7], .5); }
       const row = (n, a, b, y) => { text(n, 14, y, 14, '#2f9a63'); text(deg(a).toFixed(0).padStart(3), 118, y, 15, G, 'right'); if (b !== null) text(deg(b).toFixed(0).padStart(3), 158, y, 15, G, 'right'); };
       row('STAB', S[1], S[0], 292); row('AIL', S[3], S[2], 309); row('FLAP', S[5], S[4], 326); text('RUD', 190, 292, 14, '#2f9a63'); text(deg(S[6]).toFixed(0), 270, 292, 15, G, 'right'); text('LEF', 190, 309, 14, '#2f9a63'); text(deg(S[7]).toFixed(0), 270, 309, 15, G, 'right'); text('BRK', 190, 326, 14, '#2f9a63'); text((S[8] * 100).toFixed(0), 270, 326, 15, G, 'right');
     });
     page(2, () => { // Engines and stores.
       text('ENG', 12, 24, 19); const dial = (x, v, n, hot) => { const y = 104, a0 = 2.3, a1 = a0 + 4.9; c.lineWidth = 9; c.strokeStyle = '#12301f'; c.beginPath(); c.arc(x, y, 50, a0, a1); c.stroke(); c.strokeStyle = hot ? A : G; c.beginPath(); c.arc(x, y, 50, a0, a0 + (a1 - a0) * Math.max(.01, Math.min(1, v))); c.stroke(); text((v * 100).toFixed(0), x, y + 9, 27, '#fff', 'center'); text(n, x, y + 32, 13, '#2f9a63', 'center'); };
-      dial(92, r[52] * .98 + .01, 'RPM L', r[8] > .02); dial(248, r[52] * .985 + .01, 'RPM R', r[8] > .02); if (r[8] > .02) text('A/B ' + (r[8] * 100).toFixed(0), Q / 2, 66, 18, A, 'center');
+      if (g.type(r[972]).pipes === 1) dial(170, r[52] * .98 + .01, 'RPM', r[8] > .02); else { dial(92, r[52] * .98 + .01, 'RPM L', r[8] > .02); dial(248, r[52] * .985 + .01, 'RPM R', r[8] > .02); } if (r[8] > .02) text('A/B ' + (r[8] * 100).toFixed(0), Q / 2, 66, 18, A, 'center');
       text('STORES', 12, 196, 15, '#2f9a63'); line([[20, 236], [Q - 20, 236]], '#2f9a63', 1.4); [[70, r[15]], [270, r[16]]].forEach(([x, t]) => { c.fillStyle = t > 0 ? '#12301f' : G; c.fillRect(x - 4, 240, 8, 34); line([[x - 4, 240], [x + 4, 240], [x + 4, 274], [x - 4, 274]], G, 1.2, true); }); [[120, r[17]], [220, r[18]], [30, r[19]], [310, r[20]]].forEach(([x, t]) => { c.fillStyle = t > 0 ? '#12301f' : B; c.fillRect(x - 3, 240, 6, 28); line([[x - 3, 240], [x + 3, 240], [x + 3, 268], [x - 3, 268]], B, 1.2, true); });
       text('SRM ' + r[10], 14, 304, 17, r[14] ? G : '#fff'); text('MRM ' + r[11], 128, 304, 17, r[14] ? '#fff' : B); text('GUN ' + r[12], 238, 304, 17); text('FLR ' + r[13], 14, 326, 17, A); text('HULL ' + Math.round(r[9]), 238, 326, 17, r[9] < 40 ? R : G);
     });
@@ -110,7 +137,7 @@ export function displays(g) {
     round(491, () => { c.save(); c.rotate(-info.bank); c.translate(0, info.pitch * 57.3 * 1.9); c.fillStyle = '#3c7fb5'; c.fillRect(-170, -400, 340, 400); c.fillStyle = '#6b4a2c'; c.fillRect(-170, 0, 340, 400); c.fillStyle = '#fff'; c.fillRect(-120, -1.3, 240, 2.6); for (let p = -60; p <= 60; p += 10) if (p) { c.fillRect(-(p % 30 ? 15 : 27), -p * 1.9 - .8, p % 30 ? 30 : 54, 1.6); } c.restore(); c.strokeStyle = A; c.lineWidth = 4; c.beginPath(); c.moveTo(-44, 0); c.lineTo(-15, 0); c.lineTo(-15, 8); c.moveTo(44, 0); c.lineTo(15, 0); c.lineTo(15, 8); c.stroke(); });
     const ticks = (n, f) => { for (let i = 0; i < n; i++) { const a = i / n * 6.2832; c.save(); c.rotate(a); c.fillStyle = '#e8ebe6'; c.fillRect(-1.3, -76, 2.6, i % 2 ? 7 : 12); c.restore(); if (!(i % 2)) text(f(i), Math.sin(a) * 53, -Math.cos(a) * 53 + 6, 17, '#e8ebe6', 'center'); } };
     round(660, () => { ticks(20, i => i / 2); needle(r[1] / 1000 * 6.2832, 70, 3.4); needle(r[1] / 10000 * 6.2832, 44, 5); text(Math.round(r[1] / 10) * 10, 0, 32, 15, '#fff', 'center'); });
-    round(829, () => { ticks(24, i => i / 2); needle(r[0] * 3.6 / 2400 * 6.2832, 70, 3.4); text('KM/H', 0, 30, 12, '#9aa09a', 'center'); });
+    round(829, () => { ticks(32, i => i % 4 ? '' : i); needle(r[0] * 3.6 / 3200 * 6.2832, 70, 3.4); text('× 100', 0, 27, 11, '#9aa09a', 'center'); text('KM/H', 0, 39, 11, '#9aa09a', 'center'); });
     new Uint8Array(g.memory.buffer, g.at(8), 1024 * 512 * 4).set(c.getImageData(0, 0, 1024, 512).data);
   };
 }

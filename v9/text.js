@@ -50,7 +50,10 @@ export const FREE = [
 ];
 export const ALL = [...MISSIONS, ...COURSES, ...FREE];
 // The island's places, in the order of `FAMOUS` in src/spots.rs.
-export const PLACES = ['해상 풍력 단지', '흑진주 유전', '항공모함', '중앙 타워', '동해안 발전소', '거울 들판', '심우주 관측소', '고원 호수와 댐', '대협곡', '노천 광산', '산맥 관통 터널', '산성', '북봉 천문대', '버려진 연구소', '유빙 해역', '열기구 들판'];
+export const PLACES = ['해상 풍력 단지', '흑진주 유전', '항공모함', '중앙 타워', '해안 발전소', '거울 들판', '심우주 관측소', '고원 호수와 댐', '대협곡', '노천 광산', '산맥 관통 터널', '산성', '산정 천문대', '버려진 연구소', '유빙 해역', '열기구 들판'];
+// The aircraft in the order of src/hangar.rs. The last one only the enemy has.
+export const JETS = [['F-14D', '톰캣'], ['F-15C', '이글'], ['F-16C', '파이팅 팰컨'], ['F/A-18E', '슈퍼 호넷'], ['F-22A', '랩터'], ['F-35A', '라이트닝 II'], ['MiG-29', '펄크럼'], ['MiG-31', '폭스하운드'], ['Su-35S', '플랭커 E'], ['Su-57', '펠론'], ['MNT-41', '맨티스']];
+export const SIDES = [['미국', 0, 6], ['러시아', 6, 10]];
 export const KINDS = { 10: 'SAM', 11: '레이더', 12: '격납고', 13: '연료 기지', 14: '구축함', 15: '관제탑', 16: '공격 헬기', 17: '순항 미사일', 18: '동력로' };
 // The player's cameras in the order in which they follow each other: number for Rattle, name.
 export const VIEWS = [[0, '추적'], [8, '멀리'], [1, '조종석'], [2, '기수'], [10, '꼬리'], [9, '날개'], [11, '정면'], [12, '표적 주시'], [3, '지나가기'], [13, '자유']];

@@ -1,13 +1,13 @@
 // The map of the island: where the player is, which places have been found, and a way to go there at once.
 import { PLACES } from './text.js';
 const $ = i => document.getElementById(i), REACH = 28; // Kilometres from the middle to the edge.
-export function makeMap({ memory, at, report, found, go, closed }) {
+export function makeMap({ memory, at, chart, report, found, go, closed }) {
   const box = $('map'), c = box.querySelector('canvas'), g = c.getContext('2d'), N = c.width; let land = null, chosen = -1;
   const px = km => (km / REACH + 1) * N / 2;
   // Drawn once, from the same heights as the land, with light from the north-west.
   function paint() {
-    const q = new Uint32Array(memory.buffer, at, 2048 * 2048), im = g.createImageData(N, N), h = (i, j) => { const v = q[Math.max(0, Math.min(2047, j)) * 2048 + Math.max(0, Math.min(2047, i))]; return (((v & 255) << 8 | v >> 8 & 255) / 65535) * 3700 - 300; };
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const X = (x / N * 2 - 1) * REACH, Z = (y / N * 2 - 1) * REACH, i = Math.round(X / .024 + 1024), j = Math.round(Z / .024 + 1024), out = i < 1 || j < 1 || i > 2046 || j > 2046, a = out ? -26 : h(i, j), s = out ? 0 : Math.max(-1, Math.min(1, (h(i + 2, j + 2) - h(i - 2, j - 2)) / 90)), k = (y * N + x) * 4; let r, e, b; if (a < 0) { const d = Math.max(-1, a / 90); r = 14 + 10 * (1 + d); e = 34 + 26 * (1 + d); b = 48 + 30 * (1 + d); } else { const t = Math.min(1, a / 1900); r = 62 + 150 * t; e = 78 + 132 * t; b = 62 + 156 * t; const l = 1 + .55 * s; r *= l; e *= l; b *= l; } im.data.set([r, e, b, 255], k); }
+    const { cold, dry } = chart(), q = new Uint32Array(memory.buffer, at, 2048 * 2048), im = g.createImageData(N, N), h = (i, j) => { const v = q[Math.max(0, Math.min(2047, j)) * 2048 + Math.max(0, Math.min(2047, i))]; return (((v & 255) << 8 | v >> 8 & 255) / 65535) * 3700 - 300; };
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const X = (x / N * 2 - 1) * REACH, Z = (y / N * 2 - 1) * REACH, i = Math.round(X / .024 + 1024), j = Math.round(Z / .024 + 1024), out = i < 1 || j < 1 || i > 2046 || j > 2046, a = out ? -26 : h(i, j), s = out ? 0 : Math.max(-1, Math.min(1, (h(i + 2, j + 2) - h(i - 2, j - 2)) / 90)), k = (y * N + x) * 4; let r, e, b; if (a < 0) { const d = Math.max(-1, a / 90); r = 14 + 10 * (1 + d); e = 34 + 26 * (1 + d); b = 48 + 30 * (1 + d); } else { const t = Math.min(1, Math.max(0, a + cold) / 1900); r = 62 + 66 * dry + (150 - 60 * dry) * t; e = 78 + 26 * dry + (132 - 62 * dry) * t; b = 62 + 8 * dry + (156 - 90 * dry) * t; const l = 1 + .55 * s; r *= l; e *= l; b *= l; } im.data.set([r, e, b, 255], k); }
     land = document.createElement('canvas'); land.width = land.height = N; land.getContext('2d').putImageData(im, 0, 0);
   }
   const spot = k => [px(report[976 + k * 2]), px(report[977 + k * 2])];
@@ -24,5 +24,5 @@ export function makeMap({ memory, at, report, found, go, closed }) {
   }
   c.addEventListener('click', e => { const r = c.getBoundingClientRect(), x = (e.clientX - r.x) / r.width * N, y = (e.clientY - r.y) / r.height * N; let best = 26 * N / r.width; chosen = -1; for (let k = 0; k < PLACES.length; k++) { const [a, b] = spot(k), d = Math.hypot(a - x, b - y); if (d < best) { best = d; chosen = k; } } draw(); });
   $('map-go').onclick = () => { const k = chosen; box.close(); go(k); }; box.querySelector('[data-close]').onclick = () => box.close(); box.addEventListener('close', closed);
-  return { open() { if (!land) paint(); chosen = -1; box.showModal(); draw(); }, step(n) { const l = [...found()].sort((a, b) => a - b); if (!l.length) return; const i = l.indexOf(chosen); chosen = l[i < 0 ? (n > 0 ? 0 : l.length - 1) : (i + n + l.length) % l.length]; draw(); } };
+  return { fresh() { land = null; }, open() { if (!land) paint(); chosen = -1; box.showModal(); draw(); }, step(n) { const l = [...found()].sort((a, b) => a - b); if (!l.length) return; const i = l.indexOf(chosen); chosen = l[i < 0 ? (n > 0 ? 0 : l.length - 1) : (i + n + l.length) % l.length]; draw(); } };
 }

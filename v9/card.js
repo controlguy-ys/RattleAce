@@ -65,9 +65,11 @@ ${own(kv, 'v')}\n${own(kf, 'f')}
   const groupDraw = dev.createBindGroup({ layout: layDraw, entries: [{ binding: 0, resource: { buffer: world } }, { binding: 1, resource: { buffer: pix } }] });
   const groupShow = dev.createBindGroup({ layout: layShow, entries: [{ binding: 0, resource: { buffer: world } }, { binding: 1, resource: { buffer: pix } }, { binding: 2, resource: { buffer: scale } }] });
 
+  // Hands over stretches of memory that have changed: [where, how many bytes].
+  card.send = list => { const part = 32 << 20; for (const [at, n] of list) for (let a = 0; a < n; a += part) dev.queue.writeBuffer(world, at + a, memory.buffer, base + at + a, Math.min(part, n - a)); };
   card.settle = async () => {
     // In pieces, since one huge write can stall a browser.
-    const part = 32 << 20; for (let a = still; a < skyAt; a += part) dev.queue.writeBuffer(world, a, memory.buffer, base + a, Math.min(part, skyAt - a));
+    card.send([[still, skyAt - still]]);
     const bake = dev.createBuffer({ size: Math.ceil(bakeSize / 16) * 16, usage: U.STORAGE | U.COPY_SRC });
     // The carving goes in strips, so that a slow card is not taken for one that hangs.
     const e = dev.createCommandEncoder(); for (const k of ['carve', 'gather']) { const p = e.beginComputePass(); step(p, work[k][0], 256, 130, bake); p.end(); }

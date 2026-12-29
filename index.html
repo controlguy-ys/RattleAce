@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>RATTLER</title>
-<meta name="claude:search" content="A ray-traced jet fighter action game in the browser. The player flies a twin-engine fighter through three missions or free flight, dogfights enemy aces, strikes ships and bases, and can ride along with missiles. The cockpit, control surfaces, clouds, sea and mountains are all simulated and rendered by path-following kernels on WebGPU. Korean interface. Also: flight combat game, air combat, 전투기 게임, 비행 슈팅.">
+<meta name="claude:search" content="A ray-traced jet fighter action game in the browser. The player picks one of ten fighters, from the F-14 to the Su-57, and an island by its number, flies missions, courses or free flight, dogfights enemy aces, strikes ships and bases, and can ride along with missiles. The cockpit, control surfaces, clouds, sea and mountains are all simulated and rendered by path-following kernels on WebGPU. Korean interface. Also: flight combat game, air combat, 전투기 게임, 비행 슈팅.">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=Saira+Condensed:wght@400;600;700;800&display=swap">
-<link rel="stylesheet" href="v8/style.css">
+<link rel="stylesheet" href="v9/style.css">
 </head>
 <body>
 <main id="root">
@@ -28,9 +28,11 @@
   </div>
   <section id="title" class="sheet">
     <h1>RATTLER</h1>
-    <div id="tabs" role="tablist"><button data-tab="0" role="tab">임무</button><button data-tab="1" role="tab">코스</button><button data-tab="2" role="tab">비행</button></div>
+    <div id="tabs" role="tablist"><button data-tab="0" role="tab">임무</button><button data-tab="1" role="tab">코스</button><button data-tab="2" role="tab">비행</button><button data-tab="3" role="tab">기체</button></div>
     <div id="missions"></div>
-    <div class="row"><button id="settings-open">설정</button><button id="keys-open">조작</button><button id="full" hidden>전체 화면</button></div>
+    <div id="hangar" hidden><div id="jets"></div><dl id="spec"></dl></div>
+    <div class="row"><button id="settings-open">설정</button><button id="keys-open">조작</button><button id="full" hidden>전체 화면</button>
+      <span id="where"><label for="isle">섬</label><input id="isle" inputmode="numeric" maxlength="6" placeholder="기본" autocomplete="off" aria-label="섬 번호"><button id="dice" aria-label="아무 섬이나" title="아무 섬이나"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.5"/><circle cx="15.5" cy="8.5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="8.5" cy="15.5" r="1.5"/><circle cx="15.5" cy="15.5" r="1.5"/></svg></button><button id="home">기본</button><i id="climate"></i></span></div>
   </section>
   <section id="pause" class="sheet" hidden><h2>일시정지</h2><div class="col"><button data-go="resume" class="main">계속</button><button data-go="again">다시 시작</button><button data-go="settings">설정</button><button data-go="keys">조작</button><button data-go="title">임무 선택</button></div></section>
   <section id="end" class="sheet" hidden><h2 id="end-name"></h2><dl id="end-list"></dl><div class="row"><button data-go="next" class="main">다음 임무</button><button data-go="back" class="main">중간 지점부터</button><button data-go="again">다시</button><button data-go="title">임무 선택</button></div></section>
@@ -57,6 +59,6 @@
   <div id="load"><h1>RATTLER</h1><div class="bar"><i></i></div><p id="load-text">불러오는 중</p></div>
   <output id="stats" hidden></output>
 </main>
-<script type="module" src="v8/main.js"></script>
+<script type="module" src="v9/main.js"></script>
 </body>
 </html>
