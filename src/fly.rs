@@ -10,7 +10,7 @@ use crate::hangar::{Spec, plan, spec};
 use crate::math::*;
 
 pub const G: f32 = 9.81;
-/// The numbers below are those of the F/A-18E. Other types weigh and lift more or less than it.
+/// The numbers below are those of Spica. Other types weigh and lift more or less than it.
 const MASS: f32 = 17600.0;
 const TURN: V3 = V3 { x: 215_000.0, y: 245_000.0, z: 38_000.0 };
 /// Where it balances. Every type has its own place for that, but its strips lie around it as they do here.
@@ -128,7 +128,7 @@ impl Craft {
     pub fn spec(&self) -> &'static Spec {
         spec(self.kind)
     }
-    /// How much more its wings lift for its weight than those of the F/A-18E.
+    /// How much more its wings lift for its weight than those of Spica.
     pub fn light(&self) -> f32 {
         let s = self.spec();
         s.wing * MASS / s.mass

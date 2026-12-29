@@ -430,8 +430,11 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
     g.war.seed = 0x1234567 + mission * 977;
     g.war.hard = hard as f32 * 0.5;
     g.war.wind = v3(6.0, 0.0, 3.0);
-    (g.war.types, g.me.kind) = ([kinds[0], kinds[1], kinds[2]], kinds[0]);
+    (g.war.types, g.me.kind) = ([kinds[0], kinds[1], kinds[2], crate::scene::NONE, crate::scene::NONE], kinds[0]);
     w.net.begin(&mut g.war, mission != 9);
+    if !g.war.shared {
+        (g.war.types[3], g.war.types[4]) = (kinds[3], kinds[4]);
+    }
     g.war.crew[g.war.own].kind = kinds[0];
     g.spare = [3, 2, 1][hard.min(2) as usize];
     let sp = g.me.spec();

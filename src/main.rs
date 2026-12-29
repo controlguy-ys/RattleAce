@@ -130,6 +130,8 @@ pub fn api_span(w: &mut World, what: u32) -> usize {
         46 => jet::MOST,
         47 => place!(w, w.paint.more),
         48 => place!(w, w.net.sum),
+        // How many of the types that are built, after the first, belong to the enemy.
+        49 => if w.net.here.count_ones() > 1 { 2 } else { 4 },
         40 => w.bench.marks[0].1,
         41 => w.bench.marks[1].1,
         _ => 0,

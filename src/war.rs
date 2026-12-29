@@ -324,8 +324,8 @@ pub struct War {
     /// Whether they may use their long missiles, and what the player aims at.
     pub heavy: bool,
     pub mark: i32,
-    /// The types in the air: that of the player and his wingmen, that of the enemy, and that of his leaders.
-    pub types: [u32; 3],
+    /// The types in the air: that of the player and his wingmen, that of the enemy, that of his leaders, and another of each.
+    pub types: [u32; 5],
 }
 
 impl War {
@@ -824,6 +824,9 @@ impl War {
     // ------------------------------------------------------------ pilots
     pub fn spawn(&mut self, k: usize, p: V3, heading: f32, side: u32, ace: f32, home: V3, goal: bool) {
         let kind = if side == 0 { 0 } else if ace < 0.5 { 1 } else { 2 };
+        // Every other pair, and every other leader, is of the second type.
+        let other = if kind == 1 { k & 2 != 0 } else { k & 1 != 0 };
+        let kind = if kind > 0 && other && self.types[kind as usize + 2] < 90 { kind + 2 } else { kind };
         let b = M34::yaw(-heading, ZERO);
         let seed = 77 + k as u32 * 31;
         self.jets[k] = Jet { on: true, p, v: -b.z * 230.0, b, was: M34 { t: p, ..b }, hp: if ace > 0.5 { 180.0 } else { 100.0 }, full: if ace > 0.5 { 180.0 } else { 100.0 }, side, kind, ace, mode: 0, clock: 0.0, target: NOBODY, home, roll: 0.0, load: 1.0, burn: 0.0, reload: 6.0 + (if k < 12 { k } else { k - 12 }) as f32 * 1.7, flares: 3 + (ace * 4.0) as u32, threat: 0.0, dying: 0.0, trail: [-1, -1], seed, gun: 0.0, goal, low: 420.0, fresh: true, firing: 0.0, gone: 0.0, drawn_p: p, drawn_b: b };
@@ -1010,7 +1013,9 @@ impl War {
             let shy = spec(him.kind).seen;
             let skill = 0.45 + 0.30 * self.hard + 0.35 * j.ace;
             let leash = if self.order == 1 || self.order == 3 { 15_000.0 } else { 6500.0 };
-            if j.side == 0 && (t == NOBODY || !there || far > leash) {
+            // Whoever covers does not let himself be drawn away.
+            let astray = self.order == 2 && (j.p - me.p).len() > 1500.0;
+            if j.side == 0 && (t == NOBODY || !there || far > leash || astray) {
                 // Holds its place beside the player.
                 let s = if k == JETS - 1 { 1.0 } else { -1.0 };
                 let slot = me.p + me.b.x * (46.0 * s) + me.b.z * 38.0 + UP * 4.0;

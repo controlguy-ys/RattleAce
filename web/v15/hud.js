@@ -57,7 +57,7 @@ export function makeHud(canvas) {
       if (t.now) {
         // The seeker's diamond closes in until it has the target.
         const k = r[22], e = s * (1 + (1 - k) * 2.6); if (k > .02 && !fast) { const a = r[21] > 0 ? 0 : (1 - k) * 2.2; c.save(); c.translate(p.x, p.y); c.rotate(Math.PI / 4 + a); c.strokeStyle = r[21] > 0 ? R : A; c.lineWidth = 2.2 * S; c.strokeRect(-e * .92, -e * .92, e * 1.84, e * 1.84); c.restore(); if (r[21] > 0) text('LOCK', p.x, p.y + s + 32 * S, 16, on ? R : '#ff9a8e', 'center', 700); }
-        text((t.dist / 1000).toFixed(t.dist < 10000 ? 2 : 1), p.x + s + 6 * S, p.y + 5 * S, 16, color); text(r[960] > 0 ? '건물에 가림' : KINDS[t.kind] ?? JETS[r[972 + t.kind]]?.[0] ?? '', p.x, p.y + s + 16 * S, 13, r[960] > 0 ? A : color, 'center'); c.fillStyle = 'rgba(0,0,0,.45)'; c.fillRect(p.x - s, p.y - s - 21 * S * +(t.goal || t.ace) - 6 * S, s * 2, 3 * S); c.fillStyle = color; c.fillRect(p.x - s, p.y - s - 21 * S * +(t.goal || t.ace) - 6 * S, s * 2 * t.hp, 3 * S);
+        text((t.dist / 1000).toFixed(t.dist < 10000 ? 2 : 1), p.x + s + 6 * S, p.y + 5 * S, 16, color); text(r[960] > 0 ? '건물에 가림' : KINDS[t.kind] ?? JETS[r[1014 + t.kind]]?.[0] ?? '', p.x, p.y + s + 16 * S, 13, r[960] > 0 ? A : color, 'center'); c.fillStyle = 'rgba(0,0,0,.45)'; c.fillRect(p.x - s, p.y - s - 21 * S * +(t.goal || t.ace) - 6 * S, s * 2, 3 * S); c.fillStyle = color; c.fillRect(p.x - s, p.y - s - 21 * S * +(t.goal || t.ace) - 6 * S, s * 2 * t.hp, 3 * S);
       } else if (t.multi) { c.save(); c.translate(p.x, p.y); c.rotate(Math.PI / 4); c.strokeStyle = R; c.strokeRect(-s, -s, s * 2, s * 2); c.restore(); } else if (t.dist < 6000) text((t.dist / 1000).toFixed(1), p.x + s + 4 * S, p.y + 5 * S, 12, color);
       c.globalAlpha = 1;
     }

@@ -11,7 +11,7 @@ const place = s => { const q = String(s).match(/^\s*(-?\d{1,2}(?:\.\d+)?)\s*°?\
 // The places that can be found where one is.
 let names = PLACES, sorties = null;
 // What can be flown where one is, in the order of the list.
-const offers = () => set.spot ? [...sorties?.list ?? [], ...MISSIONS.filter(m => ABROAD.includes(m.id))] : MISSIONS; if (!(set.jet >= 0 && set.jet < 10)) set.jet = 3;
+const offers = () => set.spot ? [...sorties?.list ?? [], ...MISSIONS.filter(m => ABROAD.includes(m.id))] : MISSIONS; if (!SIDES.some(([, l]) => l.includes(set.jet))) set.jet = 3;
 let best = read(of('rattler.best'), {});
 const bar = $('load').querySelector('i'), say = (s, k) => { if (s) $('load-text').textContent = s; bar.style.width = `${k * 100}%`; };
 let found = new Set(read(of('rattler.found'), []));
@@ -26,7 +26,7 @@ function missions() { $('tabs').querySelector('[data-tab="1"]').hidden = !!set.s
 const make = (tag, text, name) => { const e = document.createElement(tag); if (text) e.textContent = text; if (name) e.className = name; return e; };
 function hangar() {
   const T = g.type(set.jet), bars = [['최고 속도', T.top / 2.83, `마하 ${T.top.toFixed(2)} · ${(Math.round(T.top * 106.2) * 10).toLocaleString()} km/h`], ['가속', (T.push - .75) / .85, ''], ['선회', (T.load - 5.2) / 4.4, `${T.load.toFixed(1)} G`], ['롤', (T.roll - 1.4) / 3.5, ''], ['무장', (T.short * 58 + T.long * 2.2) / 112, `${Math.round(T.short * 58)} + ${T.long}`], ['내구', (T.hull - .6) / .65, T.seen < .8 ? '스텔스' : '']];
-  $('jets').replaceChildren(...SIDES.flatMap(([side, a, z]) => [make('span', side), ...JETS.slice(a, z).map(([name, nick], i) => { const b = make('button'), k = a + i; b.append(make('b', name), make('i', nick)); b.setAttribute('aria-pressed', k === set.jet); b.onclick = () => wear(k); return b; })]));
+  $('jets').replaceChildren(...SIDES.flatMap(([side, list]) => [make('span', side), ...list.map(k => { const [name, nick] = JETS[k], b = make('button'); b.append(make('b', name), make('i', nick)); b.setAttribute('aria-pressed', k === set.jet); b.onclick = () => wear(k); return b; })]));
   $('spec').replaceChildren(...bars.flatMap(([n, v, s]) => { const d = make('dd'), i = make('i'); i.style.width = `${Math.max(6, Math.min(100, v * 100))}%`; d.append(make('span', '', 'much'), make('em', s)); d.firstChild.append(i); return [make('dt', n), d]; }));
 }
 let busy = false;

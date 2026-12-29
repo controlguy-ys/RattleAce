@@ -3,7 +3,7 @@
 use crate::World;
 use crate::film::puff;
 use crate::fly::{CG, induced};
-use crate::hangar::{self, HORNET, MANTIS, Plan, plan};
+use crate::hangar::{self, SPICA, MANTIS, Plan, plan};
 use crate::frame::*;
 use crate::game::{key, view};
 use crate::jet::{self, SLOTS, part};
@@ -31,7 +31,7 @@ pub fn build(w: &mut World, step: u32) -> u32 {
             (bench.nnodes, bench.ntris) = (1, 0);
             if kinds[1] == 0 {
                 *kinds = [NONE; jet::MOST];
-                (kinds[0], kinds[1], kinds[2]) = (HORNET, MANTIS, MANTIS);
+                (kinds[0], kinds[1], kinds[2]) = (SPICA, MANTIS, MANTIS);
             }
         }
         1 => {
@@ -86,18 +86,21 @@ pub fn dress(w: &mut World, mine: u32, mission: u32) -> u32 {
     let mine = mine.min(TYPES as u32 - 1);
     // All have to meet the same enemy, so the first one decides.
     let first = if w.net.here.count_ones() > 1 { let n = w.net.here.trailing_zeros() as usize & 7; if n == w.net.own { mine } else { w.net.kinds[n] } } else { mine };
-    let east = first >= 6 && first != MANTIS;
     // Those that come in numbers, and those that lead them.
-    let (many, lead): (&[u32], &[u32]) = if east { (&[2, 3, 1], &[1, 4, 0, 5]) } else { (&[6, 8, 6], &[8, 9, 7, 8]) };
+    let (many, lead): (&[u32], &[u32]) = if east(first) { (&[2, 3, 1], &[1, 4, 0, 5]) } else { (&[6, 11, 12, 17, 16], &[8, 13, 14, 9, 15, 7]) };
     let k = (w.land.chart.seed.wrapping_mul(2_654_435) >> 7).wrapping_add(match mission {
         2 => 2,
         4 => 1,
         10 => 3,
         _ => 0,
     }) as usize;
-    let foes = if mission == 3 || mission == 9 { [MANTIS, MANTIS] } else { [many[k % many.len()], lead[k % lead.len()]] };
+    // Two kinds of each, unless friends need the room.
+    let foes = if mission == 3 || mission == 9 { [MANTIS, MANTIS, NONE, NONE] } else { [many[k % many.len()], lead[k % lead.len()], many[(k + 2) % many.len()], lead[(k + 3) % lead.len()]] };
     let mut want = [NONE; jet::MOST];
     (want[0], want[1], want[2]) = (mine, foes[0], foes[1]);
+    if w.net.here.count_ones() <= 1 {
+        (want[3], want[4]) = (foes[2], foes[3]);
+    }
     let mut n = 3;
     for k in 0..CREW {
         let kind = w.net.kinds[k].min(TYPES as u32 - 1);
@@ -1554,6 +1557,9 @@ fn report(w: &mut World) {
     let r = &mut g.report;
     for k in 0..3 {
         r[972 + k] = kinds[k] as f32;
+    }
+    for k in 0..5 {
+        r[1014 + k] = kinds[k] as f32;
     }
     (r[975], r[1008]) = (c.stall, c.slowest);
     (r[1009], r[1010], r[1011], r[1012], r[1013]) = (l.rain * if l.snow > 0.5 { 0.0 } else { 1.0 }, l.bolt, l.rush, l.indoors, g.sky as f32);
