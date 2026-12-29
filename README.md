@@ -16,7 +16,7 @@
 
 ## 실행
 
-빌드한 파일이 `web/v13`에 들어 있어 Node.js만 있으면 된다.
+빌드한 파일이 `web/v14`에 들어 있어 Node.js만 있으면 된다.
 
 ```
 node tools/serve.mjs
@@ -188,7 +188,7 @@ bash build.sh                                # 나머지
 
 `--unproved` 빌드이므로 Rattle의 안전성 증명은 적용되지 않는다.
 
-웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v13` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
+웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v14` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
 
 ## 시험
 
@@ -217,4 +217,4 @@ bash build.sh                                # 나머지
 
 ## 다른 저작물
 
-`web/v13/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.
+`web/v14/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.

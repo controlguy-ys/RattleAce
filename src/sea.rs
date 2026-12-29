@@ -1,6 +1,9 @@
-//! The sea: waves of a wind sea by Tessendorf's sum, turned into slopes for every picture on the processor.
+//! The sea: waves of a wind sea by Tessendorf's sum. The processor draws their lot once, and the card turns them into
+//! slopes for every picture.
 
 use crate::gpu::*;
+use crate::World;
+use crate::kern::Pix;
 use crate::math::*;
 
 pub const M: usize = 128;
@@ -8,35 +11,25 @@ pub const TILES: [f32; 3] = [613.0, 109.0, 23.0];
 
 #[repr(C, align(16))]
 pub struct Sea {
-    /// Slopes at the four corners of each cell: along x in the first number and along z in the second.
-    pub slope: [[[u32; 2]; M * M]; 3],
+    /// Height and phase of every wave at the start.
+    pub h0: [[[f32; 2]; M * M]; 3],
+    /// Once round the circle.
+    pub cs: [[f32; 2]; M],
     /// The greatest slope that a byte stands for, and the spread of slopes in each tile.
     pub scale: [[f32; 4]; 3],
 }
-#[repr(C)]
-pub struct Swell {
-    pub h0: [[[f32; 2]; M * M]; 3],
-    pub re: [f32; M * M],
-    pub im: [f32; M * M],
-    pub bits: [u32; M],
-    pub cs: [[f32; 2]; M],
+
+#[inline(always)]
+fn wave(i: u32) -> f32 {
+    if i < M as u32 / 2 { i as i32 as f32 } else { i as i32 as f32 - M as f32 }
 }
 
-fn wave(i: usize) -> f32 {
-    if i < M / 2 { i as f32 } else { i as f32 - M as f32 }
-}
-
-impl Swell {
+impl Sea {
     /// Draws the lot of every wave once.
     #[inline(never)]
-    pub fn start(&mut self, sea: &mut Sea, wind: f32) {
+    pub fn start(&mut self, wind: f32) {
         let mut rng = Rng::new(4242);
         for i in 0..M {
-            let mut r = 0;
-            for b in 0..7 {
-                r |= (i >> b & 1) << (6 - b);
-            }
-            self.bits[i] = r as u32;
             self.cs[i] = [cos(TAU * i as f32 / M as f32), sin(TAU * i as f32 / M as f32)];
         }
         let long = wind * wind / 9.81;
@@ -49,7 +42,7 @@ impl Swell {
             let mut sum = 0.0;
             for j in 0..M {
                 for i in 0..M {
-                    let (kx, kz) = (wave(i) * dk, wave(j) * dk);
+                    let (kx, kz) = (wave(i as u32) * dk, wave(j as u32) * dk);
                     let k = (kx * kx + kz * kz).sqrt();
                     let u = max(rng.f(), 1e-6);
                     let a = TAU * rng.f();
@@ -68,82 +61,65 @@ impl Swell {
                 }
             }
             let rms = (sum * 0.5).sqrt();
-            sea.scale[t] = [max(rms * 4.2, 1e-3), rms * rms, 1.0 / l, 0.0];
+            self.scale[t] = [max(rms * 4.2, 1e-3), rms * rms, 1.0 / l, 0.0];
         }
     }
-    fn turn(&mut self, at: usize, step: usize) {
-        for i in 0..M {
-            let j = self.bits[i] as usize;
-            if j > i {
-                let (a, b) = (at + i * step, at + j * step);
-                let (x, y) = (self.re[a], self.im[a]);
-                (self.re[a], self.im[a]) = (self.re[b], self.im[b]);
-                (self.re[b], self.im[b]) = (x, y);
-            }
-        }
-        let mut n = 2;
-        while n <= M {
-            let (half, jump) = (n / 2, M / n);
-            let mut g = 0;
-            while g < M {
-                for k in 0..half {
-                    let [c, s] = self.cs[k * jump];
-                    let (a, b) = (at + (g + k) * step, at + (g + k + half) * step);
-                    let (x, y) = (self.re[b] * c - self.im[b] * s, self.re[b] * s + self.im[b] * c);
-                    let (p, q) = (self.re[a], self.im[a]);
-                    (self.re[b], self.im[b]) = (p - x, q - y);
-                    (self.re[a], self.im[a]) = (p + x, q + y);
-                }
-                g += n;
-            }
-            n *= 2;
-        }
+}
+/// One of four turns for every point of the three tiles, which lie below each other: the waves at this time, their sum
+/// along the rows and along the columns, and the slopes at the corners of each cell.
+pub fn roll(w: &World, p: &mut Pix, x: u32, y: u32, turn: u32) {
+    const N: u32 = M as u32;
+    let sea = &w.sea;
+    if x >= N || y >= N * 3 {
+        return;
     }
-    /// One of the three tiles at a time of day.
-    #[inline(never)]
-    pub fn roll(&mut self, sea: &mut Sea, t: usize, time: f32) {
-        let dk = TAU / TILES[t];
-        for j in 0..M {
-            for i in 0..M {
-                let (kx, kz) = (wave(i) * dk, wave(j) * dk);
-                let k = (kx * kx + kz * kz).sqrt();
-                let a = self.h0[t][j * M + i];
-                let b = self.h0[t][((M - j) & (M - 1)) * M + ((M - i) & (M - 1))];
-                let w = (9.81 * k).sqrt() * time;
-                let (c, s) = (cos(w), sin(w));
-                // h = a e^iw + conj(b) e^-iw
-                let hr = a[0] * c - a[1] * s + b[0] * c - b[1] * s;
-                let hi = a[0] * s + a[1] * c - b[0] * s - b[1] * c;
-                // Both slopes at once: i kx h + i (i kz h)
-                let q = j * M + i;
-                self.re[q] = -kx * hi - kz * hr;
-                self.im[q] = kx * hr - kz * hi;
-            }
+    let (t, j) = ((y >> 7) as usize, y & 127);
+    let at = (y * N + x) as usize;
+    if turn == 0 {
+        let dk = TAU / tile(t);
+        let (kx, kz) = (wave(x) * dk, wave(j) * dk);
+        let k = (kx * kx + kz * kz).sqrt();
+        let a = sea.h0[t][(j * N + x) as usize];
+        let b = sea.h0[t][((N - j & 127) * N + (N - x & 127)) as usize];
+        let turn = (9.81 * k).sqrt() * w.live.time * (1.0 / TAU);
+        let turn = (turn - turn.floor()) * TAU;
+        let (c, s) = (gpu_cos(turn), gpu_sin(turn));
+        // h = a e^iw + conj(b) e^-iw
+        let hr = a[0] * c - a[1] * s + b[0] * c - b[1] * s;
+        let hi = a[0] * s + a[1] * c - b[0] * s - b[1] * c;
+        // Both slopes at once: i kx h + i (i kz h)
+        p.swell[0][at] = [-kx * hi - kz * hr, kx * hr - kz * hi];
+    } else if turn < 3 {
+        let (from, to) = ((turn - 1) as usize, (2 - turn) as usize);
+        let (mut re, mut im) = (0.0, 0.0);
+        let mut k = 0u32;
+        while k < N {
+            let q = if turn == 1 { p.swell[from][(y * N + k) as usize] } else { p.swell[from][((y & 384 | k) * N + x) as usize] };
+            let e = sea.cs[(k * if turn == 1 { x } else { j } & 127) as usize];
+            re += q[0] * e[0] - q[1] * e[1];
+            im += q[0] * e[1] + q[1] * e[0];
+            k += 1;
         }
-        for j in 0..M {
-            self.turn(j * M, 1);
-        }
-        for i in 0..M {
-            self.turn(i, M);
-        }
+        p.swell[to][at] = [re, im];
+    } else {
         let k = 127.0 / sea.scale[t][0];
-        let b = |v: f32| clamp(v * k, -127.0, 127.0) as i32 as u32 & 255;
-        for j in 0..M {
-            for i in 0..M {
-                let (n, r, d) = (j * M + i, j * M + ((i + 1) & (M - 1)), ((j + 1) & (M - 1)) * M);
-                let (p, q) = (d + i, d + ((i + 1) & (M - 1)));
-                sea.slope[t][n] = [
-                    b(self.re[n]) | b(self.re[r]) << 8 | b(self.re[p]) << 16 | b(self.re[q]) << 24,
-                    b(self.im[n]) | b(self.im[r]) << 8 | b(self.im[p]) << 16 | b(self.im[q]) << 24,
-                ];
-            }
-        }
+        let (r, d) = (x + 1 & 127, y & 384 | (j + 1 & 127));
+        let (a, b, c, e) = (p.swell[0][at], p.swell[0][(y * N + r) as usize], p.swell[0][(d * N + x) as usize], p.swell[0][(d * N + r) as usize]);
+        p.slope[at] = [byte(a[0] * k, 0) | byte(b[0] * k, 8) | byte(c[0] * k, 16) | byte(e[0] * k, 24), byte(a[1] * k, 0) | byte(b[1] * k, 8) | byte(c[1] * k, 16) | byte(e[1] * k, 24)];
     }
+}
+#[inline(always)]
+fn byte(v: f32, up: u32) -> u32 {
+    (clamp(v, -127.0, 127.0) as i32 as u32 & 255) << up
+}
+#[inline(always)]
+fn tile(t: usize) -> f32 {
+    if t == 0 { TILES[0] } else if t == 1 { TILES[1] } else { TILES[2] }
 }
 
 /// The slope of the water at a place, and how much more it varies within `size` metres.
 #[inline(always)]
-pub fn slope(sea: &Sea, x: f32, z: f32, size: f32) -> (f32, f32, f32) {
+pub fn slope(sea: &Sea, p: &Pix, x: f32, z: f32, size: f32) -> (f32, f32, f32) {
     let (mut sx, mut sz, mut rough) = (0.0, 0.0, 0.0010);
     let mut t = 0;
     while t < 3 {
@@ -156,7 +132,7 @@ pub fn slope(sea: &Sea, x: f32, z: f32, size: f32) -> (f32, f32, f32) {
             let (u, v) = (rx * q[2] * M as f32, rz * q[2] * M as f32);
             let (i, j) = (u.floor(), v.floor());
             let k = ((j as i32 as u32 & 127) << 7 | i as i32 as u32 & 127) as usize;
-            let w = sea.slope[t][k];
+            let w = p.slope[t * M * M + k];
             let (a, b) = (gpu_sq(w[0], u - i, v - j) * q[0] * keep, gpu_sq(w[1], u - i, v - j) * q[0] * keep);
             sx += a * c - b * s;
             sz += a * s + b * c;

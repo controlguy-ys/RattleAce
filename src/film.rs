@@ -532,6 +532,8 @@ pub fn steady(w: &World, p: &mut Pix, x: u32, y: u32) {
     let (ux, uy) = ((fl(x) + 0.5) * kx, (fl(y) + 0.5) * ky);
     let (cx, cy) = ((ux - l.jx).floor() as i32, (uy - l.jy).floor() as i32);
     let ex = state_exposure(p);
+    // The fewer points were followed, the closer one has to lie to count for a point of the picture.
+    let sharp = 1.66 / (kx * kx);
     let (mut sum, mut total, mut mean, mut var, mut best) = (ZERO, 0.0, ZERO, ZERO, 1e9);
     let mut at = 0usize;
     let mut top = 0.0;
@@ -543,7 +545,7 @@ pub fn steady(w: &World, p: &mut Pix, x: u32, y: u32) {
         let j = (gy as u32 * l.w + gx as u32) as usize;
         let c = split(tame(get(p.color[j]).0 * ex));
         let (dx, dy) = (gx as f32 + 0.5 + l.jx - ux, gy as f32 + 0.5 + l.jy - uy);
-        let s = gpu_exp(-2.3 * (dx * dx + dy * dy));
+        let s = gpu_exp(-sharp * (dx * dx + dy * dy)) + 1e-4;
         sum = sum + c * s;
         total += s;
         top = max(top, s);
@@ -588,7 +590,7 @@ pub fn steady(w: &World, p: &mut Pix, x: u32, y: u32) {
         let r = max(max(abs(e.x) / dev.x, abs(e.y) / dev.y), abs(e.z) / dev.z);
         let h = if r > 1.0 { mean + e * (1.0 / r) } else { h };
         let speed = (mx * mx + my * my).sqrt();
-        let s = clamp(0.055 + 0.0022 * speed, 0.055, 0.16) * mix(0.35, 1.0, top);
+        let s = clamp(0.055 + 0.0022 * speed, 0.055, 0.16) * mix(0.20, 1.0, top * top);
         out = mix3(h, c, s);
     }
     p.whole[now][(y * l.ow + x) as usize] = put(max3(join(out), ZERO), 1.0);
@@ -865,7 +867,7 @@ pub fn develop(w: &World, p: &mut Pix, x: u32, y: u32) {
     // Brings back the crispness that gathering takes away.
     let (a, b, c, d) = (at(xi - 1, yi), at(xi + 1, yi), at(xi, yi - 1), at(xi, yi + 1));
     let (lo, hi) = (min3(min3(a, b), min3(c, min3(d, e))), max3(max3(a, b), max3(c, max3(d, e))));
-    let s = e + (e * 4.0 - a - b - c - d) * 0.17;
+    let s = e + (e * 4.0 - a - b - c - d) * (0.17 + 0.35 * max(0.85 - fl(l.w) / fl(l.ow), 0.0));
     let mut s = max3(min3(s, hi), lo);
     // What rushed by while the shutter was open is drawn out along its way. What stood still, like the player's own
     // aircraft, neither smears nor lends its color to what lies behind it.

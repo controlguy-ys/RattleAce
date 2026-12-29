@@ -20,13 +20,13 @@ pub const CRAFT: u32 = ISLAND + 2 + town::PARTS as u32;
 pub const DONE: u32 = CRAFT + 3;
 /// Builds what stands still, one step at a time. It can begin again with `ISLAND` or `CRAFT`, when only those change.
 pub fn build(w: &mut World, step: u32) -> u32 {
-    let World { bench, shapes, land, picture, tables, swell, sea, town, kinds, .. } = w;
+    let World { bench, shapes, land, picture, tables, sea, town, kinds, .. } = w;
     const HOUSES: u32 = ISLAND + 1;
     const PLACES_: u32 = CRAFT - 1;
     match step {
         0 => {
             tables.fill(1.0);
-            swell.start(sea, 11.0);
+            sea.start(11.0);
             // A mesh without a root is none, so nothing begins at the first node.
             (bench.nnodes, bench.ntris) = (1, 0);
             if kinds[1] == 0 {
@@ -159,7 +159,7 @@ pub fn stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode: u32
         l.count = l.count.wrapping_add(1);
         (l.w, l.h, l.ow, l.oh) = (width, height, ow, oh);
         l.mode = l.mode & 4 | mode;
-        let k = l.count & 15;
+        let k = l.count & 31;
         (l.jx, l.jy) = (halton(k + 1, 2) - 0.5, halton(k + 1, 3) - 0.5);
         (l.n4, l.n8, l.n16, l.n64) = (4, 8, 16, 64);
         l.nthings = 0;
@@ -169,7 +169,7 @@ pub fn stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode: u32
         w.game.reset = true;
     }
     game::draw(w);
-    // Tests that only fly ask for no light and no waves.
+    // Tests that only fly ask for no light.
     if mode & 32 != 0 {
         return;
     }
@@ -182,10 +182,6 @@ pub fn stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode: u32
             let c = v3(0.80, 0.90, 1.20) * k;
             (l.sky_up, l.sky_side, l.sky_low) = (l.sky_up + c, l.sky_side + c * 0.8, l.sky_low + c * 0.4);
         }
-    }
-    let t = w.live.time;
-    for k in 0..3 {
-        w.swell.roll(&mut w.sea, k, t);
     }
 }
 

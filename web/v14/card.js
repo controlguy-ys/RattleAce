@@ -23,7 +23,7 @@ export async function makeCard({ call, memory, base, canvas, kernels, progress =
 
   // Kernels that run for each point: [name, turns]
   const work = {};
-  for (const [name, turns] of [['sky'], ['env'], ['haze'], ['see'], ['sun'], ['soft'], ['shine'], ['blend'], ['calm', 3], ['clouds'], ['drift'], ['compose'], ['steady'], ['shrink', 6], ['spread', 5], ['meter'], ['develop'], ['carve'], ['gather']]) {
+  for (const [name, turns] of [['sky'], ['env'], ['haze'], ['roll', 4], ['see'], ['sun'], ['soft'], ['shine'], ['blend'], ['calm', 3], ['clouds'], ['drift'], ['compose'], ['steady'], ['shrink', 6], ['spread', 5], ['meter'], ['develop'], ['carve'], ['gather']]) {
     const k = kernels['k_' + name], code = `${M}@group(0) @binding(1) var<storage, read_write> P: array<u32>;
 @group(1) @binding(0) var gtex: texture_2d<f32>;
 fn glow(n: u32, x: u32, y: u32) -> f32 { return textureLoad(gtex, vec2u(x, y), 0)[n]; }
@@ -75,7 +75,7 @@ ${own(kv, 'v')}\n${own(kf, 'f')}
     const e = dev.createCommandEncoder(); for (const k of ['carve', 'gather']) { const p = e.beginComputePass(); step(p, work[k][0], 256, 130, bake); p.end(); }
     e.copyBufferToBuffer(bake, volAt, world, skyAt, end - skyAt); dev.queue.submit([e.finish()]); await dev.queue.onSubmittedWorkDone(); bake.destroy(); groups.delete('carve*'); groups.delete('gather*');
   };
-  const NAMES = ['air', 'see', 'sun', 'soft', 'shine', 'calm', 'clouds', 'puff', 'compose', 'steady', 'halo', 'develop', 'show'], N2 = NAMES.length * 2;
+  const NAMES = ['air', 'sea', 'see', 'sun', 'soft', 'shine', 'calm', 'clouds', 'puff', 'compose', 'steady', 'halo', 'develop', 'show'], N2 = NAMES.length * 2;
   const qs = timing ? dev.createQuerySet({ type: 'timestamp', count: N2 }) : null, qb = timing ? dev.createBuffer({ size: N2 * 8, usage: U.QUERY_RESOLVE | U.COPY_SRC }) : null, spare = []; let made = 0;
   const stamp = n => timing ? { querySet: qs, beginningOfPassWriteIndex: NAMES.indexOf(n) * 2, endOfPassWriteIndex: NAMES.indexOf(n) * 2 + 1 } : undefined;
   let last = []; const note = t => { last.push(t); if (last.length > 9) last.shift(); card.total = [...last].sort((p, q) => p - q)[last.length >> 1]; card.seen = last.length; }; card.forget = () => { last = []; card.seen = 0; };
@@ -88,7 +88,8 @@ ${own(kv, 'v')}\n${own(kf, 'f')}
     const t0 = performance.now(); call('stage', w, h, ow, oh, mode); dev.queue.writeBuffer(world, 0, memory.buffer, base, card.screens ? still : screensAt); card.screens = false; card.cpu = (card.cpu ?? 2) * .9 + (performance.now() - t0) * .1;
     const e = dev.createCommandEncoder(), g = n => Math.ceil(n / 8), pass = (name, f) => { const p = e.beginComputePass({ timestampWrites: stamp(name) }); f(p); p.end(); };
     pass('air', p => { step(p, work.sky[0], 24, 16); step(p, work.env[0], 64, 16); step(p, work.haze[0], 6, 4); });
-    const pit = span(21) !== 0, half = n => g((n + 1) >> 1); pass('see', p => step(p, work.see[0], g(w), g(h))); pass('sun', p => step(p, work.sun[0], g(w), g(h))); pass('soft', p => step(p, work.soft[0], half(w), pit ? half(h) : g(h))); pass('shine', p => step(p, work.shine[0], pit ? half(w) : g(w), g(h)));
+    pass('sea', p => { for (const q of work.roll) step(p, q, 16, 48); });
+    const pit = span(21) !== 0, half = n => g((n + 1) >> 1); pass('see', p => step(p, work.see[0], g(w), g(h))); pass('sun', p => step(p, work.sun[0], g(w), g(h))); pass('soft', p => step(p, work.soft[0], half(w), half(h))); pass('shine', p => step(p, work.shine[0], half(w), pit ? half(h) : g(h)));
     pass('calm', p => { step(p, work.blend[0], g(w), g(h)); for (const q of mode & 2 ? work.calm.slice(0, 1) : work.calm) step(p, q, g(w), g(h)); });
     pass('clouds', p => { step(p, work.clouds[0], g((w + 1) >> 1), g((h + 1) >> 1)); step(p, work.drift[0], g((w + 1) >> 1), g((h + 1) >> 1)); });
     { const n = span(11), p = e.beginRenderPass({ colorAttachments: [{ view: gtex.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }], timestampWrites: stamp('puff') }); if (n) { p.setPipeline(work.puff); p.setBindGroup(0, groupDraw); p.draw(6, n); } p.end(); }

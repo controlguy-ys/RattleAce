@@ -55,6 +55,9 @@ pub struct Pix {
     pub whole: [[[u32; 2]; OUT]; 2],
     pub halo: [[u32; 2]; OUT / 2],
     pub show: [u32; OUT],
+    /// The sea: its waves on the way to being summed, and its slopes at the four corners of each cell.
+    pub swell: [[[f32; 2]; crate::sea::M * crate::sea::M * 3]; 2],
+    pub slope: [[u32; 2]; crate::sea::M * crate::sea::M * 3],
 }
 
 // ---------------------------------------------------------------- small things
@@ -311,7 +314,7 @@ pub fn see(w: &World, p: &mut Pix, x: u32, y: u32) {
     } else if kind == SEA {
         let at = l.cam.t + q;
         let size = t * fine / max(-d.y, 0.02);
-        let (sx, sz, rough) = sea::slope(&w.sea, at.x, at.z, min(size, 4000.0));
+        let (sx, sz, rough) = sea::slope(&w.sea, p, at.x, at.z, min(size, 4000.0));
         // A long view over the water shows the sides of waves that face the eye.
         let gust = 0.42 + 0.55 * cloud::noise(w, at.x * (1.0 / 5200.0) + l.time * 0.0015, 0.4, at.z * (1.0 / 3700.0)).0;
         let (sx, sz, rough) = (sx * gust, sz * gust, rough * gust * gust);
@@ -470,7 +473,8 @@ fn alike(p: &Pix, a: usize, b: usize) -> bool {
 /// Light that comes to a surface from all around.
 pub fn soft(w: &World, p: &mut Pix, x: u32, y: u32) {
     let l = &w.live;
-    let high = if l.mode & 4 != 0 { 2 } else { 1 };
+    // One ray for four points: this light changes slowly from place to place, and older pictures fill it in.
+    let high = 2;
     if x * 2 >= l.w || y * high >= l.h {
         return;
     }
@@ -504,11 +508,12 @@ pub fn soft(w: &World, p: &mut Pix, x: u32, y: u32) {
 pub fn shine(w: &World, p: &mut Pix, x: u32, y: u32) {
     let l = &w.live;
     let pit = l.mode & 4 != 0;
-    let wide = if pit { 2 } else { 1 };
-    if x * wide >= l.w {
+    // One ray for two points, and in the cockpit for four.
+    let (wide, high) = (2, if pit { 2 } else { 1 });
+    if x * wide >= l.w || y * high >= l.h {
         return;
     }
-    let (px, py) = turn(l, x, y, wide, 1);
+    let (px, py) = turn(l, x, y, wide, high);
     let i = (py * l.w + px) as usize;
     let s = seen(w, p, px, py);
     let g = p.glass[i];
@@ -543,21 +548,32 @@ pub fn shine(w: &World, p: &mut Pix, x: u32, y: u32) {
             // Dull things show no picture, only how bright it is around them.
             out = get([p.raw[i][0], p.raw[i][1]]).0;
         } else {
-            (out, dist) = trace(w, p, o + base * (0.002 + s.t * 0.0002), d, if pit && glass { 4.0 } else { 6000.0 }, if pit && glass { flag::GHOST | flag::SHELL } else { flag::GHOST }, !(pit && glass));
+            (out, dist) = trace(w, p, o + base * (0.002 + s.t * 0.0002), d, if pit && glass { 4.0 } else if s.kind == THING && s.metal < 0.5 && s.rough > 0.05 { 1500.0 } else { 6000.0 }, if pit && glass { flag::GHOST | flag::SHELL } else { flag::GHOST }, !(pit && glass));
         }
         out = out * min(1.0, 60.0 / (luma(out) + 1e-3));
     }
     let q = put(out, dist);
     let mut k = 0;
-    while k < wide {
-        let ex = x * wide + k;
+    while k < wide * high {
+        let (ex, ey) = (x * wide + k % wide, y * high + k / wide);
         k += 1;
-        if ex >= l.w {
+        if ex >= l.w || ey >= l.h {
             continue;
         }
-        let j = (y * l.w + ex) as usize;
+        let j = (ey * l.w + ex) as usize;
         let both = p.glass[j][0] != 0 && glass || (p.glass[j][0] != 0) == glass && alike(p, i, j);
-        let g = if j == i || both { q } else { [p.raw[j][0], p.raw[j][1]] };
+        // Each point of the sea has a wave of its own, and where that shows the sky it is looked up.
+        let g = if j != i && s.kind == SEA && !glass && both && dist > 5000.0 {
+            let e = seen(w, p, ex, ey);
+            let n = facet(e.n, e.rough * 0.55, dice(ex, ey, l.count, 3));
+            let d = mirror(e.d, n);
+            let d = v3(d.x, abs(d.y) + 0.015 + e.rough * 0.12, d.z).norm();
+            put(around(p, d), dist)
+        } else if j == i || both {
+            q
+        } else {
+            [p.raw[j][0], p.raw[j][1]]
+        };
         (p.raw[j][2], p.raw[j][3]) = (g[0], g[1]);
     }
 }
