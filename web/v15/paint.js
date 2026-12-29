@@ -90,10 +90,15 @@ function pit() {
   const a = c.getImageData(0, 0, N, N).data, b = l.getImageData(0, 0, N, N).data; for (let i = 3; i < a.length; i += 4) a[i] = 255 - b[i - 3]; return a;
 }
 
-const done = new Map();
+const done = new Map(), little = new Map();
+// The same picture half as wide and high, for friends who fly other types.
+function halve(p) {
+  const q = new Uint8Array(W * H); for (let y = 0, o = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { const a = (y * W + x) * 4, b = a + W * 4; for (let i = 0; i < 4; i++) q[o++] = p[a + i] + p[a + 4 + i] + p[b + i] + p[b + 4 + i] + 2 >> 2; } return q;
+}
 // Paints the aircraft in the places that `which` names, one bit for each. Gives the stretches of memory that changed.
 export function dress(g, which = 7) {
-  const kinds = new Uint32Array(g.memory.buffer, g.at(37), 3), m = new Uint8Array(g.memory.buffer), f = new Float32Array(g.memory.buffer, g.at(33), 4), out = [[g.call('span', 33), 16]];
+  const most = g.span(46), kinds = new Uint32Array(g.memory.buffer, g.at(37), most), m = new Uint8Array(g.memory.buffer), f = new Float32Array(g.memory.buffer, g.at(33), 12), out = [[g.call('span', 33), 48]];
+  for (let k = 3; k < most; k++) if (which >> k & 1 && kinds[k] < 90) { const n = kinds[k], T = g.type(n), at = g.span(47) + (k - 3) * W * H; if (!little.has(n)) { little.set(n, halve(done.get(n + '+') ?? skin(n, false, T))); if (little.size > 9) little.delete(little.keys().next().value); } m.set(little.get(n), g.base + at); f[k] = fit(T); out.push([at, W * H]); }
   for (let k = 0; k < 3; k++) if (which >> k & 1) { const T = g.type(kinds[k]), key = kinds[k] + (k ? '-' : '+'); let p = done.get(key); if (!p) { p = skin(kinds[k], k > 0, T); done.set(key, p); if (done.size > 4) done.delete(done.keys().next().value); } m.set(p, g.at(6) + k * W * H * 4); f[k] = fit(T); out.push([g.call('span', 6) + k * W * H * 4, W * H * 4]); }
   return out;
 }

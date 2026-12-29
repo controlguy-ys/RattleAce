@@ -7,6 +7,7 @@ use crate::hangar::plan;
 use crate::land::height;
 use crate::math::*;
 use crate::land;
+use crate::net;
 use crate::places::*;
 use crate::props;
 use crate::land::{inside, under};
@@ -167,6 +168,94 @@ pub struct Game {
     pub kick: f32,
     /// Whether the mission can go on from half way.
     pub halfway: bool,
+    /// Time that has gone by since the last step, what is held now, and what was pressed since then.
+    pub rest: f32,
+    pub hand: [f32; 64],
+    pub tap: [f32; 3],
+    /// Where things really are while they are drawn a little ahead of it.
+    pub shown: Shown,
+    /// With others: how many times one can still come back, since when one is down, and where the mission began.
+    pub spare: i32,
+    pub away: f32,
+    pub begin: (V3, f32),
+    pub landed: bool,
+}
+/// The game goes on in steps of this length, however quickly pictures follow each other.
+pub const TICK: f32 = 16667.0 * 1e-6;
+#[repr(C)]
+pub struct Shown {
+    pub on: bool,
+    pub me: (V3, M34),
+    pub jets: [(V3, M34); JETS],
+    pub shots: [V3; SHOTS],
+    pub chunks: [(V3, M34); CHUNKS],
+    pub sites: [V3; SITES],
+}
+/// Puts everything where it will be by the time that this picture is of. The next step starts from where it was.
+fn ahead(w: &mut World) {
+    let g = &mut w.game;
+    let t = g.rest;
+    if t <= 0.0 || g.shown.on {
+        return;
+    }
+    g.shown.on = true;
+    g.shown.me = (g.me.p, g.me.b);
+    if g.alive {
+        let l = g.me.w.len();
+        g.me.p = g.me.p + g.me.v * t;
+        if l > 1e-6 {
+            g.me.b = M34 { t: ZERO, ..g.me.b.then(&M34::about(g.me.w * (1.0 / l), l * t)) };
+        }
+    }
+    let s = &mut g.shown;
+    for (j, q) in g.war.jets.iter_mut().zip(s.jets.iter_mut()) {
+        *q = (j.p, j.b);
+        // Those that somebody else thinks for are where they belong already.
+        if j.on && g.war.chief {
+            j.p = j.p + j.v * t;
+            let pitch = G / max(j.v.len(), 60.0) * (j.load - j.b.y.y);
+            j.b = M34 { t: ZERO, ..j.b.then(&M34::about(v3(0.0, 0.0, 1.0), -j.roll * t)).then(&M34::about(v3(1.0, 0.0, 0.0), pitch * t)) };
+        }
+    }
+    for (j, q) in g.war.shots.iter_mut().zip(s.shots.iter_mut()) {
+        *q = j.p;
+        j.p = j.p + j.v * t;
+    }
+    for (j, q) in g.war.chunks.iter_mut().zip(s.chunks.iter_mut()) {
+        *q = (j.p, j.b);
+        if j.on {
+            j.p = j.p + j.v * t;
+            let r = M34::about(j.axis, j.rate * t);
+            j.b = M34 { x: r.dir(j.b.x), y: r.dir(j.b.y), z: r.dir(j.b.z), t: ZERO };
+        }
+    }
+    for (j, q) in g.war.sites.iter_mut().zip(s.sites.iter_mut()) {
+        *q = j.p;
+        if j.on {
+            j.p = j.p + j.v * t;
+        }
+    }
+}
+fn behind(w: &mut World) {
+    let g = &mut w.game;
+    let s = &mut g.shown;
+    if !s.on {
+        return;
+    }
+    s.on = false;
+    (g.me.p, g.me.b) = s.me;
+    for (j, q) in g.war.jets.iter_mut().zip(s.jets.iter()) {
+        (j.p, j.b) = *q;
+    }
+    for (j, q) in g.war.shots.iter_mut().zip(s.shots.iter()) {
+        j.p = *q;
+    }
+    for (j, q) in g.war.chunks.iter_mut().zip(s.chunks.iter()) {
+        (j.p, j.b) = *q;
+    }
+    for (j, q) in g.war.sites.iter_mut().zip(s.sites.iter()) {
+        j.p = *q;
+    }
 }
 
 fn km(x: f32, z: f32, y: f32) -> V3 {
@@ -197,9 +286,11 @@ fn ashore(w: &World, p: V3) -> V3 {
     p
 }
 fn site(w: &mut World, k: usize, p: V3, yaw: f32, kind: u32, hp: f32, v: V3, goal: bool) {
+    // Whoever comes with friends finds it harder to break.
+    let hp = if kind == props::CRUISE { hp } else { hp * (1.0 + 0.25 * (w.net.many() - 1) as f32) };
     let p = if kind == props::LAUNCHER && w.land.chart.seed != 0 { ashore(w, p) } else { p };
     let y = if kind == props::SHIP { 0.0 } else { height(&w.land, p.x, p.z) };
-    w.game.war.sites[k] = Site { on: true, p: v3(p.x, y, p.z), yaw, kind, hp, full: hp, v, reload: 5.0 + k as f32 * 2.3, goal, down: 0.0, aim: yaw, ends: [ZERO; 2], drawn_p: v3(p.x, y, p.z), drawn_yaw: yaw };
+    w.game.war.sites[k] = Site { on: true, p: v3(p.x, y, p.z), yaw, kind, hp, full: hp, v, reload: 5.0 + k as f32 * 2.3, goal, down: 0.0, aim: yaw, ends: [ZERO; 2], fresh: true, gone: 0.0, drawn_p: v3(p.x, y, p.z), drawn_yaw: yaw };
 }
 /// Something that goes to and fro between two places in the city, at `y` metres over the streets.
 fn patrol(w: &mut World, k: usize, kind: u32, a: (f32, f32), b: (f32, f32), y: f32, hp: f32) {
@@ -258,7 +349,7 @@ fn posts(w: &mut World) {
 }
 /// Enemy fighters around what the mission is about, that come towards the player.
 fn fighters(w: &mut World, first: usize, n: usize, lead: f32) {
-    let (p, at) = (w.game.me.p, v3(w.plan[5], 0.0, w.plan[7]));
+    let (p, at) = (heart(&w.game), v3(w.plan[5], 0.0, w.plan[7]));
     let mut d = v3(at.x - p.x, 0.0, at.z - p.z);
     if d.len() < 1500.0 {
         d = v3(sin(w.plan[17]), 0.0, -cos(w.plan[17]));
@@ -274,6 +365,58 @@ fn fighters(w: &mut World, first: usize, n: usize, lead: f32) {
     }
 }
 
+/// The middle of the players that are in the air. Alone it is where the player is.
+fn heart(g: &Game) -> V3 {
+    let (mut sum, mut n) = (ZERO, 0.0);
+    for q in g.war.crew.iter().filter(|q| q.on) {
+        sum = sum + q.p;
+        n += 1.0;
+    }
+    if !g.war.shared || n == 0.0 { g.me.p } else { sum * (1.0 / n) }
+}
+/// With more players more of the enemy come: behind a wave that has just begun there are further rows of it.
+fn reinforce(w: &mut World) {
+    let many = w.net.many();
+    if many < 2 {
+        return;
+    }
+    let g = &mut w.game;
+    let mut wave = [0usize; JETS];
+    let mut m = 0;
+    for (k, j) in g.war.jets.iter().enumerate() {
+        if j.on && j.fresh && j.side == 1 {
+            wave[m] = k;
+            m += 1;
+        }
+    }
+    let want = (m as f32 * (1.0 + FOES * (many - 1) as f32) + 0.5) as usize;
+    for i in m..want {
+        // The last places belong to wingmen and drones.
+        let Some(k) = (0..JETS - 4).find(|k| !g.war.jets[*k].on) else { return };
+        let (j, row) = (g.war.jets[wave[i % m]], (i / m) as f32);
+        let d = j.v.norm();
+        let p = j.p - d * (520.0 * row) + v3(-d.z, 0.0, d.x) * (150.0 * row) + UP * (130.0 * row);
+        // The larger the crew, the more of them are led by somebody who knows how.
+        let lead = i % 8 < many as usize / 2;
+        g.war.spawn(k, p, atan2(d.x, -d.z), 1, if lead { max(j.ace * 0.8, 0.55) } else { 0.1 }, j.home, j.goal);
+        // They do not wait longer with their first shot because there are many of them.
+        (g.war.jets[k].low, g.war.jets[k].reload) = (j.low, 5.0 + 1.5 * (i % 6) as f32);
+    }
+    // None of them inside a mountain, before the others hear where they are. One in four for each friend takes two hits.
+    let mut n = 0;
+    for j in g.war.jets.iter_mut() {
+        if j.on && j.fresh && j.side == 1 {
+            if n % 8 < 2 * many as usize - 2 && j.full < 160.0 {
+                (j.hp, j.full) = (160.0, 160.0);
+            }
+            n += 3;
+            j.p.y = max(j.p.y, height(&w.land, j.p.x, j.p.z) + 300.0);
+        }
+    }
+}
+/// How many more of the enemy there are for each player after the first.
+const FOES: f32 = 0.6;
+
 pub fn start(w: &mut World, mission: u32, hard: u32) {
     let keep = w.game.input;
     let base = w.game.base_view;
@@ -287,7 +430,10 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
     g.war.seed = 0x1234567 + mission * 977;
     g.war.hard = hard as f32 * 0.5;
     g.war.wind = v3(6.0, 0.0, 3.0);
-    (g.war.types, g.me.kind) = (kinds, kinds[0]);
+    (g.war.types, g.me.kind) = ([kinds[0], kinds[1], kinds[2]], kinds[0]);
+    w.net.begin(&mut g.war, mission != 9);
+    g.war.crew[g.war.own].kind = kinds[0];
+    g.spare = [3, 2, 1][hard.min(2) as usize];
     let sp = g.me.spec();
     (g.hp, g.alive, g.pace) = (100.0, true, 1.0);
     (g.missiles, g.specials, g.ammo, g.flares) = (([70, 58, 44][hard.min(2) as usize] as f32 * sp.short) as i32, sp.long, 1800, [40, 28, 24][hard.min(2) as usize]);
@@ -409,10 +555,23 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
     }
     g.me.core = max(g.me.core, 0.7 * (mission != 0) as i32 as f32);
     g.night = l.night;
-    (g.war.me, g.war.me_v, g.war.me_b, g.war.me_on) = (g.me.p, g.me.v, g.me.b, true);
+    if g.war.shared && mission != 9 {
+        // Beside and behind the first, two by two.
+        let n = w.net.rank();
+        let (s, row) = (if n & 1 == 1 { 1.0 } else { -1.0 }, ((n + 1) / 2) as f32);
+        if g.me.gear_down {
+            g.me.p = g.me.p + g.me.b.x * (s * 11.0) - g.me.b.z * (46.0 * (n / 2) as f32);
+            g.me.p.y = max(height(&w.land, g.me.p.x, g.me.p.z), 0.0) + 2.33;
+        } else {
+            g.me.p = g.me.p + g.me.b.x * (s * 44.0 * row) + g.me.b.z * (36.0 * row);
+        }
+    }
+    g.begin = (g.me.p, g.me.heading());
+    g.war.seen(g.me.p, g.me.v, g.me.b);
+    g.war.crew[g.war.own].on = true;
     let (h, p) = (g.me.heading(), g.me.p);
     let b = g.me.b;
-    if mission >= 1 && mission <= 4 || mission == 10 || sortie(mission) && !runway {
+    if !g.war.shared && (mission >= 1 && mission <= 4 || mission == 10 || sortie(mission) && !runway) {
         g.war.spawn(JETS - 1, p + b.x * 52.0 + b.z * 40.0, h, 0, 0.3, p, false);
         g.war.spawn(JETS - 2, p - b.x * 52.0 + b.z * 46.0, h, 0, 0.3, p, false);
     }
@@ -432,6 +591,7 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
         weather(w);
         if sortie(mission) {
             posts(w);
+            stale(w);
             say(w, mission * 10 + 1);
         }
         say(w, if sortie(mission) { if runway { 1 } else { 0 } } else if runway { 1 } else if mission == 0 || mission == 5 { 3 } else { mission * 10 + 1 });
@@ -515,7 +675,14 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
     }
     w.game.cover = w.live.cover;
     weather(w);
+    stale(w);
     say(w, mission * 10 + 1);
+}
+/// What is there from the beginning is so for everybody.
+fn stale(w: &mut World) {
+    for s in w.game.war.sites.iter_mut() {
+        s.fresh = false;
+    }
 }
 /// Brings rain, or takes it away: what the page asks for, or else what the flight has. The neon city shines in the wet,
 /// and on some islands it rains when they are first seen.
@@ -653,9 +820,15 @@ fn explore(w: &mut World) {
     if g.mission != 0 || w.land.chart.real != 0 {
         return;
     }
+    if !g.war.chief {
+        return;
+    }
     for (k, q) in HOSTILE.iter().enumerate() {
-        let (x, z) = (g.me.p.x - q.0 * 1000.0, g.me.p.z - q.1 * 1000.0);
-        if g.awake >> k & 1 == 0 && x * x + z * z < 5200.0 * 5200.0 {
+        let near = |p: V3| {
+            let (x, z) = (p.x - q.0 * 1000.0, p.z - q.1 * 1000.0);
+            x * x + z * z < 5200.0 * 5200.0
+        };
+        if g.awake >> k & 1 == 0 && (near(g.me.p) || g.war.crew.iter().any(|q| q.on && near(q.p))) {
             if g.awake == 0 {
                 for s in [1usize, 5, 6, 7] {
                     g.war.sites[s].reload = 9.0 + s as f32;
@@ -668,7 +841,7 @@ fn explore(w: &mut World) {
                 let y = max(height(&w.land, at.x, at.z), 0.0) + 900.0;
                 g.war.spawn(k * 2 + n, v3(at.x, y, at.z), atan2(p.x - at.x, at.z - p.z), 1, 0.1 * k as f32, at, false);
             }
-            say(w, 69);
+            announce(w, 69);
             return;
         }
     }
@@ -747,6 +920,13 @@ fn world_goes_on(w: &mut World, dt: f32) {
         }
     }
 }
+/// Says something that everybody hears.
+fn announce(w: &mut World, id: u32) {
+    if id != 0 {
+        w.game.war.post(War::note(word::SAY, id as i32, 0));
+    }
+    say(w, id);
+}
 pub fn say(w: &mut World, id: u32) {
     if id == 0 {
         return;
@@ -757,8 +937,10 @@ pub fn say(w: &mut World, id: u32) {
 }
 
 /// Things that happen once: 1 next target, 2 next camera, 3 gear, 4 weapon, 5 pause, 6 show the flow, 7 drones,
-/// 8 set the camera, 9 end the slow view, 12 go on from half way, 14 take a target by its number, 16 orders, 17 the weather.
+/// 8 set the camera, 9 end the slow view, 12 go on from half way, 14 take a target by its number, 16 orders, 17 the weather,
+/// 18 friends beside the player, for tests.
 pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
+    behind(w);
     match what {
         1 => next_target(w, a != 0),
         2 => {
@@ -790,6 +972,7 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
             weather(w);
             w.game.reset = true;
         }
+        18 => w.net.parade = a as f32,
         6 => w.game.flow = !w.game.flow,
         7 => {
             let (p, b) = (w.game.me.p, w.game.me.b);
@@ -827,7 +1010,7 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
         16 => {
             // Orders to the wingmen. The answer: 0 there are none on this flight, 1 none is left, or what was said.
             let g = &mut w.game;
-            if !(g.mission >= 1 && g.mission <= 4 || g.mission == 10 || sortie(g.mission)) {
+            if g.war.shared || !(g.mission >= 1 && g.mission <= 4 || g.mission == 10 || sortie(g.mission)) {
                 return 0;
             }
             if !g.war.jets[JETS - 1].on && !g.war.jets[JETS - 2].on {
@@ -866,7 +1049,7 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
                 }
                 (g.trails, g.contrails) = ([-1, -1], [-1, -1]);
                 (g.was_b, g.was_p) = (g.me.b, g.me.p);
-                (g.war.me, g.war.me_v, g.war.me_b) = (g.me.p, g.me.v, g.me.b);
+                g.war.seen(g.me.p, g.me.v, g.me.b);
                 (g.reset, g.saving, g.pass_t) = (true, 0.0, 0.0);
             }
         }
@@ -883,7 +1066,8 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
             for k in 0..JETS as i32 + SITES as i32 {
                 let k = if k < JETS as i32 { k } else { 100 + k - JETS as i32 };
                 if k >= 100 || w.game.war.jets[k as usize].side == 1 {
-                    w.game.war.harm(k, 1e6, true);
+                    let by = w.game.war.myself();
+                    w.game.war.harm(k, 1e6, by);
                 }
             }
         }
@@ -898,6 +1082,10 @@ pub fn command(w: &mut World, what: u32, a: i32, _b: i32, _c: i32) -> i32 {
 
 /// Keeps how things stand, to come back to.
 fn keep(w: &mut World) {
+    // With others one comes back to them instead.
+    if w.game.war.shared {
+        return;
+    }
     w.game.halfway = true;
     unsafe { std::ptr::copy_nonoverlapping(&w.game as *const Game, &mut w.half as *mut Game, 1) };
 }
@@ -922,8 +1110,39 @@ fn back(w: &mut World) -> bool {
     (g.missiles, g.specials, g.flares, g.ammo) = (g.missiles.max(36), g.specials.max(8), g.flares.max(14), g.ammo.max(900));
     (g.rail, g.rail2, g.trails, g.contrails) = ([0.0; 2], [0.0; 4], [-1, -1], [-1, -1]);
     (g.was_b, g.was_p) = (g.me.b, g.me.p);
-    (g.war.me, g.war.me_v, g.war.me_b, g.war.me_on) = (g.me.p, g.me.v, g.me.b, true);
+    g.war.seen(g.me.p, g.me.v, g.me.b);
+    g.war.crew[g.war.own].on = true;
     true
+}
+/// Another aircraft for whoever lost his: behind the friend who is nearest, or where the mission began.
+fn return_(w: &mut World) {
+    let g = &mut w.game;
+    let near = g.war.nearest(g.after_at);
+    let (mut p, h) = if near == NOBODY {
+        (g.begin.0 + UP * 900.0, g.begin.1)
+    } else {
+        let q = g.war.crew[(near - PLAYER) as usize & 7];
+        let d = v3(q.v.x, 0.0, q.v.z).norm();
+        (q.p - d * 1300.0 + UP * 260.0, atan2(d.x, -d.z))
+    };
+    let d = v3(sin(h), 0.0, -cos(h));
+    let mut most: f32 = 0.0;
+    for k in 0..8 {
+        let q = p + d * (260.0 * k as f32);
+        most = max(most, max(height(&w.land, q.x, q.z), w.town.below(v3(q.x, 3000.0, q.z))));
+    }
+    p.y = clamp(p.y, most + 380.0, 7000.0);
+    g.me.place(p, h, 240.0);
+    (g.me.throttle, g.me.core) = (0.7, 0.8);
+    g.war.hurt = 0.0;
+    (g.hp, g.alive, g.away, g.follow, g.after, g.held, g.saving) = (100.0, true, 0.0, -1, 0.0, 0.0, 0.0);
+    (g.missiles, g.specials, g.flares, g.ammo) = (g.missiles.max(24), g.specials.max(4), g.flares.max(10), g.ammo.max(600));
+    (g.rail, g.rail2, g.trails, g.contrails) = ([0.0; 2], [0.0; 4], [-1, -1], [-1, -1]);
+    (g.was_b, g.was_p, g.view, g.reset) = (g.me.b, g.me.p, g.base_view, true);
+    g.spare -= 1;
+    g.war.seen(g.me.p, g.me.v, g.me.b);
+    let own = g.war.own;
+    (g.war.crew[own].on, g.war.crew[own].calm) = (true, g.war.time + 6.0);
 }
 
 /// How well something would do as a target: the nearer it is to where the nose points, the lower.
@@ -935,7 +1154,9 @@ fn cost(g: &Game, k: i32) -> f32 {
     let d = p - g.me.p;
     let far = d.len();
     let c = -g.me.b.z.dot(d) / max(far, 1.0);
-    far * (1.6 - c) + if c < 0.2 { 9000.0 } else { 0.0 }
+    // What a friend aims at already comes later, so that not all go for the same.
+    let taken = g.war.shared && g.war.crew.iter().enumerate().any(|(n, q)| n != g.war.own && q.on && q.look.target == k);
+    far * (1.6 - c) + if c < 0.2 { 9000.0 } else { 0.0 } + if taken { 2600.0 } else { 0.0 }
 }
 fn next_target(w: &mut World, _back: bool) {
     let g = &mut w.game;
@@ -961,7 +1182,8 @@ fn next_target(w: &mut World, _back: bool) {
 
 fn weapons(w: &mut World, dt: f32) {
     let g = &mut w.game;
-    let i = g.input;
+    let i = g.hand;
+    let me = g.war.myself();
     let nose = -g.me.b.z;
     if !g.war.about(g.target).2 {
         g.target = NOBODY;
@@ -1018,7 +1240,7 @@ fn weapons(w: &mut World, dt: f32) {
         if g.weapon == 0 {
             let side = if g.rail[0] <= g.rail[1] { 0 } else { 1 };
             if g.missiles > 0 && g.rail[side] <= 0.0 {
-                let k = g.war.launch(PLAYER, rail(side), &b, g.me.v, if g.locked { g.target } else { NOBODY }, 0);
+                let k = g.war.launch(me, rail(side), &b, g.me.v, if g.locked { g.target } else { NOBODY }, 0);
                 g.rail[side] = 3.4;
                 g.missiles -= 1;
                 if g.locked && k >= 0 {
@@ -1032,7 +1254,7 @@ fn weapons(w: &mut World, dt: f32) {
                 if g.rail2[n] > 0.0 || g.specials <= 0 {
                     continue;
                 }
-                let k = g.war.launch(PLAYER, rail(n + 2), &b, g.me.v, to, 2);
+                let k = g.war.launch(me, rail(n + 2), &b, g.me.v, to, 2);
                 g.rail2[n] = 7.0;
                 g.specials -= 1;
                 if first && k >= 0 {
@@ -1054,7 +1276,7 @@ fn weapons(w: &mut World, dt: f32) {
         let muzzle = at(0.62, 0.52, -4.1);
         // It helps a little when the aim is nearly right.
         let mut aim = nose;
-        if there && far < 1400.0 && g.input[key::HELP] > 0.5 {
+        if there && far < 1400.0 && i[key::HELP] > 0.5 {
             let (_, tv, _) = g.war.about(g.target);
             let t = far / 1060.0;
             let to = (d + (tv - g.me.v) * t + UP * (0.5 * G * t * t)).norm();
@@ -1063,7 +1285,7 @@ fn weapons(w: &mut World, dt: f32) {
             }
         }
         let v = g.me.v;
-        g.war.fire(muzzle, v, aim, 0.0022, true);
+        g.war.fire(muzzle, v, aim, 0.0022, true, false);
         let e = g.war.both();
         g.war.bit(Bit { p: muzzle + nose * 0.9, v: v + nose * 30.0, age: 0.0, life: 0.035, s0: 0.55, s1: 0.9, kind: crate::film::puff::GLOW, color: v3(60.0, 36.0, 15.0), alpha: 1.0, seed: 0.0, heat: 1.0, spin: e, drag: 0.0, sink: 0.0 });
     }
@@ -1074,9 +1296,11 @@ fn weapons(w: &mut World, dt: f32) {
     if i[key::FLARE] > 0.5 && g.flare_t <= 0.0 && g.flares > 0 && g.alive {
         g.flares -= 1;
         g.flare_t = 1.0;
-        g.war.me_flare = 2.2;
+        let own = g.war.own;
+        g.war.crew[own].flare = 2.2;
         let (p, v) = (g.me.p, g.me.v);
         g.war.flare(p, v, &b);
+        g.war.post(War::note(word::FLARE, me, 0));
     }
 }
 
@@ -1085,13 +1309,22 @@ fn script(w: &mut World, dt: f32) {
     let g = &mut w.game;
     g.clock += dt;
     g.total += dt;
+    let shared = g.war.shared;
+    if shared {
+        together(w, dt);
+        if !w.game.war.chief {
+            return;
+        }
+    }
+    let many = w.net.many();
+    let g = &mut w.game;
     // What came through to the tower hurts, and too much of it is the end.
-    if (g.mission == 4 || g.mission == 23) && g.war.through >= if g.hard == 0 { 3 } else { 2 } && g.alive {
+    if (g.mission == 4 || g.mission == 23) && g.war.through >= if g.hard == 0 { 3 } else { 2 } && (g.alive || shared) {
         if g.waves != 9 {
             g.waves = 9;
             g.clock = 0.0;
             let id = if g.mission == 4 { 47 } else { 239 };
-            say(w, id);
+            announce(w, id);
         } else if g.clock > 4.5 {
             g.ended = 3;
         }
@@ -1099,7 +1332,7 @@ fn script(w: &mut World, dt: f32) {
     }
     let foes = g.war.jets.iter().filter(|j| j.on && j.side == 1).count();
     let goals = g.war.sites.iter().filter(|s| s.on && s.goal).count();
-    let p = g.me.p;
+    let p = heart(g);
     let hard = g.war.hard;
     let next = |g: &mut Game| {
         g.phase += 1;
@@ -1109,7 +1342,13 @@ fn script(w: &mut World, dt: f32) {
     if g.ended != 0 {
         return;
     }
-    if !g.alive {
+    if shared {
+        // It is lost when nobody is left who can come back.
+        if g.war.crew.iter().all(|q| !q.here || !q.on && q.look.out) {
+            g.ended = if sortie(g.mission) && g.phase >= 3 { 1 } else { 2 };
+            return;
+        }
+    } else if !g.alive {
         if g.clock > 3.6 {
             // What has been done stays done, even when the way home goes wrong.
             g.ended = if sortie(g.mission) && g.phase >= 3 { 1 } else { 2 };
@@ -1118,7 +1357,7 @@ fn script(w: &mut World, dt: f32) {
     }
     match (g.mission, g.phase) {
         (0, 0) => {
-            if !g.me.ground && g.me.p.y - if w.town.real { g.floor - 60.0 } else { 0.0 } > 120.0 {
+            if if shared { g.war.crew.iter().any(|q| q.on && !q.look.ground && q.p.y - height(&w.land, q.p.x, q.p.z) > 120.0) } else { !g.me.ground && g.me.p.y - if w.town.real { g.floor - 60.0 } else { 0.0 } > 120.0 } {
                 next(g);
                 talk = 2;
             }
@@ -1233,13 +1472,13 @@ fn script(w: &mut World, dt: f32) {
         }
         (4, 2) => {
             // Cruise missiles, one after the other.
-            let n = if hard < 0.25 { 3 } else if hard < 0.75 { 4 } else { 6 };
-            if g.clock > 7.0 + 13.0 * g.waves as f32 && g.waves < n {
+            let n = ((if hard < 0.25 { 3.0 } else if hard < 0.75 { 4.0 } else { 6.0f32 }) * (1.0 + 0.15 * (many - 1) as f32) + 0.5) as u32;
+            if g.clock > 7.0 + 13.0 / (1.0 + 0.08 * (many - 1) as f32) * g.waves as f32 && g.waves < n {
                 let k = g.waves;
                 g.waves += 1;
                 cruise(w, 20 + k as usize, k as i32);
                 if k == 0 {
-                    say(w, 44);
+                    announce(w, 44);
                 }
                 return;
             }
@@ -1272,13 +1511,15 @@ fn script(w: &mut World, dt: f32) {
             if goals == 0 {
                 next(g);
                 g.war.sites[12].goal = true;
-                g.target = 112;
+                if g.alive {
+                    g.target = 112;
+                }
                 talk = 103;
             }
         }
         (10, 2) => {
             // In there only one thing matters.
-            if g.target != 112 && g.war.sites[12].on && inside(&w.land, p).is_some() {
+            if g.target != 112 && g.war.sites[12].on && inside(&w.land, g.me.p).is_some() {
                 g.target = 112;
                 g.lock = 0.0;
             }
@@ -1292,7 +1533,9 @@ fn script(w: &mut World, dt: f32) {
         (10, 3) => {
             g.fuse -= dt;
             g.boom_t -= dt;
-            let q = inside(&w.land, p);
+            let q = inside(&w.land, g.me.p);
+            // With others it goes on when all who live are out.
+            let free = if shared { !g.war.crew.iter().any(|q| q.on && inside(&w.land, q.p).is_some()) } else { q.is_none() };
             if let (Some(q), true) = (q, g.boom_t < 0.0) {
                 // Fire comes after the player.
                 g.boom_t = 0.22;
@@ -1301,7 +1544,7 @@ fn script(w: &mut World, dt: f32) {
                 g.war.boom(at, ZERO, 1.6, false);
                 g.shake = max(g.shake, 0.5);
             }
-            if q.is_none() {
+            if free {
                 next(g);
                 g.fuse = 0.0;
                 let m = w.land.tube;
@@ -1312,7 +1555,7 @@ fn script(w: &mut World, dt: f32) {
                     g.war.spawn(k, km(-1.2 + 0.4 * k as f32, -5.2, 1500.0 + 130.0 * k as f32), -2.4, 1, if k == 0 { 0.7 + 0.4 * hard } else { 0.1 }, p, true);
                 }
                 talk = 105;
-            } else if g.fuse <= 0.0 {
+            } else if g.fuse <= 0.0 && q.is_some() {
                 g.war.hurt = 1000.0;
             }
         }
@@ -1323,9 +1566,20 @@ fn script(w: &mut World, dt: f32) {
             }
         }
         (21..=25, 0) => {
-            if !g.me.ground && (p.y - g.floor > 120.0 || g.clock > 60.0) && g.clock > 4.0 {
+            // With others it begins when most are up.
+            let up = if shared {
+                let (mut n, mut all) = (0, 0);
+                for q in g.war.crew.iter().filter(|q| q.on) {
+                    all += 1;
+                    n += (!q.look.ground && q.p.y - height(&w.land, q.p.x, q.p.z) > 120.0) as u32;
+                }
+                n * 2 > all || g.clock > 60.0
+            } else {
+                !g.me.ground && (p.y - g.floor > 120.0 || g.clock > 60.0)
+            };
+            if up && g.clock > 4.0 {
                 next(g);
-                if !g.war.jets[JETS - 1].on {
+                if !shared && !g.war.jets[JETS - 1].on {
                     // The wingmen were up already, and join.
                     let (b, h) = (g.me.b, g.me.heading());
                     for (k, s) in [(JETS - 1, 1.0f32), (JETS - 2, -1.0)] {
@@ -1335,13 +1589,13 @@ fn script(w: &mut World, dt: f32) {
                 let n = w.plan[2] as usize;
                 fighters(w, 0, n, 0.0);
                 let id = w.game.mission * 10 + 2;
-                say(w, id);
+                announce(w, id);
             }
         }
         (21..=25, 1) => {
-            let n = w.plan[12] as u32;
+            let n = ((w.plan[12] * (1.0 + 0.15 * (many - 1) as f32) + 0.5) as u32).min(20);
             if g.waves < n {
-                if g.clock > 3.0 + 15.0 * g.waves as f32 {
+                if g.clock > 3.0 + 15.0 / (1.0 + 0.08 * (many - 1) as f32) * g.waves as f32 {
                     let k = g.waves;
                     g.waves += 1;
                     incoming(w, 20 + k as usize, k);
@@ -1353,7 +1607,7 @@ fn script(w: &mut World, dt: f32) {
                 let (id, late) = (g.mission * 10 + 3, w.plan[3] as usize);
                 if late > 0 {
                     fighters(w, 3, late, if hard < 0.25 { 0.0 } else { 0.5 + 0.4 * hard });
-                    say(w, id);
+                    announce(w, id);
                     keep(w);
                 }
             }
@@ -1370,11 +1624,14 @@ fn script(w: &mut World, dt: f32) {
             // Home, if there is one. Landing counts extra, and nobody has to.
             if g.fuse > 0.0 {
                 g.fuse -= dt;
-                let down = g.me.ground && g.me.speed < 28.0 && w.land.chart.places.iter().any(|q| {
-                    let d = p - on(q, 0.0, 0.0);
-                    q.long > 0.0 && abs(d.x * sin(q.turn) - d.z * cos(q.turn)) < q.long * 1000.0 + 150.0 && abs(d.x * cos(q.turn) + d.z * sin(q.turn)) < 60.0
-                });
-                if down {
+                if shared {
+                    // Each gets his own points for it; it is over when all are down.
+                    if g.war.crew.iter().all(|q| !q.on || q.look.ground && q.v.len() < 28.0) && g.war.crew.iter().any(|q| q.on) {
+                        next(g);
+                    } else if g.fuse <= 0.0 {
+                        g.ended = 1;
+                    }
+                } else if home(&w.land, &g.me) {
                     g.war.score += 2000;
                     g.war.tell(event::HOME, p, 1.0);
                     next(g);
@@ -1400,9 +1657,61 @@ fn script(w: &mut World, dt: f32) {
         _ => {}
     }
     if talk != 0 {
-        say(w, talk);
+        announce(w, talk);
         if talk == 13 || talk == 23 || talk == 33 || talk == 43 || talk == 103 {
             keep(w);
+        }
+    }
+}
+
+/// Whether an aircraft stands on one of the runways.
+fn home(land: &land::Land, c: &Craft) -> bool {
+    c.ground && c.speed < 28.0 && land.chart.places.iter().any(|q| {
+        let d = c.p - on(q, 0.0, 0.0);
+        q.long > 0.0 && abs(d.x * sin(q.turn) - d.z * cos(q.turn)) < q.long * 1000.0 + 150.0 && abs(d.x * cos(q.turn) + d.z * sin(q.turn)) < 60.0
+    })
+}
+/// What goes on for each player by himself when several fly together.
+fn together(w: &mut World, dt: f32) {
+    let g = &mut w.game;
+    if !g.alive {
+        g.away += dt;
+        if g.away > 5.0 && g.spare > 0 && g.ended == 0 {
+            return_(w);
+        }
+        return;
+    }
+    if sortie(g.mission) && g.phase == 3 && !g.landed && home(&w.land, &g.me) {
+        g.landed = true;
+        g.war.score += 2000;
+        let p = g.me.p;
+        g.war.tell(event::HOME, p, 1.0);
+        say(w, 206);
+        return;
+    }
+    if g.war.chief {
+        return;
+    }
+    if g.fuse > 0.0 {
+        g.fuse -= dt;
+    }
+    if g.mission == 10 && g.phase >= 2 {
+        g.war.sites[12].goal = true;
+        let q = inside(&w.land, g.me.p);
+        if g.phase == 2 && g.target != 112 && g.war.sites[12].on && q.is_some() {
+            g.target = 112;
+            g.lock = 0.0;
+        }
+        g.boom_t -= dt;
+        if let (Some(q), true) = (q, g.phase == 3 && g.boom_t < 0.0) {
+            g.boom_t = 0.22;
+            let (a, b) = (g.war.both(), g.war.rnd());
+            let at = w.land.tube.point(v3(50.0 * a, 10.0 + 70.0 * b, -q.z)) - g.me.v.norm() * (130.0 + 90.0 * b);
+            g.war.boom(at, ZERO, 1.6, false);
+            g.shake = max(g.shake, 0.5);
+        }
+        if q.is_some() && g.phase == 3 && g.fuse <= 0.0 {
+            g.war.hurt = 1000.0;
         }
     }
 }
@@ -1416,19 +1725,57 @@ fn turn_g(press: f32) -> f32 {
     min(press * 0.0032, 52.0)
 }
 pub fn step(w: &mut World, real: f32) {
+    w.net.pass(real);
     let real = min(real, 0.1);
     w.live.dt = real;
-    if w.game.paused {
-        w.live.time += 0.0;
+    let shared = w.game.war.shared;
+    // Others do not wait.
+    if w.game.paused && !shared {
         return;
     }
+    behind(w);
     let g = &mut w.game;
-    let slow = if g.view == view::AFTER { 0.30 } else if g.view == view::SHOT && g.follow >= 0 && g.war.shots[g.follow as usize].near < 420.0 { 0.42 } else { 1.0 };
+    let slow = if shared { 1.0 } else if g.view == view::AFTER { 0.30 } else if g.view == view::SHOT && g.follow >= 0 && g.war.shots[g.follow as usize].near < 420.0 { 0.42 } else { 1.0 };
     g.pace = ease(g.pace, slow, 9.0, real);
     let dt = real * g.pace;
     w.live.time += dt;
     g.title += dt;
-    let i = g.input;
+    // What is pressed only for a moment between two steps counts for the next one.
+    for (t, k) in g.tap.iter_mut().zip([key::FIRE, key::GUN, key::FLARE]) {
+        *t = max(*t, g.input[k]);
+    }
+    g.rest += dt;
+    while w.game.rest > TICK * 0.999 {
+        if shared {
+            net::follow(w);
+        }
+        tick(w, TICK);
+        if shared {
+            net::gather(w);
+        }
+        w.game.rest = max(w.game.rest - TICK, 0.0);
+    }
+    if shared {
+        net::follow(w);
+        net::send(w, real);
+    }
+    ahead(w);
+    crate::scene::cameras(w, real, dt);
+}
+fn tick(w: &mut World, dt: f32) {
+    let g = &mut w.game;
+    g.hand = g.input;
+    for (t, k) in g.tap.iter_mut().zip([key::FIRE, key::GUN, key::FLARE]) {
+        g.hand[k] = max(g.hand[k], *t);
+        *t = 0.0;
+    }
+    if g.paused {
+        // It flies on level by itself.
+        let help = g.input[key::HELP];
+        g.hand = [0.0; 64];
+        (g.hand[key::HELP], g.hand[key::LEVEL]) = (help, 1.0);
+    }
+    let i = g.hand;
     let help = i[key::HELP] > 0.5;
     // Stick and lever.
     {
@@ -1691,13 +2038,17 @@ pub fn step(w: &mut World, real: f32) {
         if touch && (!c.ground || c.v.y < -9.0 || low < 0.6 || wall) || g.war.hurt >= 100.0 {
             g.alive = false;
             g.hp = 0.0;
-            g.clock = 0.0;
+            if !g.war.shared {
+                g.clock = 0.0;
+            }
             let (b, p, v) = (g.me.b, g.me.p, g.me.v);
-            g.war.wreck(0, &b, p, if touch { v * 0.25 } else { v });
+            g.war.wreck(0, g.me.kind, &b, p, if touch { v * 0.25 } else { v });
             if touch {
                 g.war.boom(p, ZERO, 2.4, true);
             }
-            g.war.me_on = false;
+            let own = g.war.own;
+            g.war.crew[own].on = false;
+            g.war.post(Word { p, v, ..War::note(word::DOWN, own as i32, 0) });
             g.view = view::LOST;
             g.after_at = p;
             g.after = 0.0;
@@ -1711,7 +2062,12 @@ pub fn step(w: &mut World, real: f32) {
     }
     let g = &mut w.game;
     g.hp = clamp(100.0 - g.war.hurt, 0.0, 100.0);
-    (g.war.me, g.war.me_v, g.war.me_b) = (g.me.p, g.me.v, g.me.b);
+    g.war.seen(g.me.p, g.me.v, g.me.b);
+    if g.war.shared {
+        let c = &g.me;
+        let own = g.war.own;
+        g.war.crew[own].look = Look { load: c.load, pull: c.pull, bank: c.bank, pedal: c.pedal, core: c.core, burn: c.burn, gear: c.gear, brake: c.brake, sweep: c.sweep, hp: g.hp, target: g.target, kills: g.war.kills + g.war.ground_kills, score: g.war.score, ground: c.ground, firing: i[key::GUN] > 0.5 && g.barrel > 0.6 && g.ammo > 0 && g.alive, out: !g.alive && g.spare <= 0 };
+    }
     g.war.mark = g.target;
     if g.view != view::TITLE {
         weapons(w, dt);
@@ -1758,8 +2114,9 @@ pub fn step(w: &mut World, real: f32) {
     // Is anything after us?
     let g = &mut w.game;
     let mut near = 1e9;
+    let me = g.war.myself();
     for s in &g.war.shots {
-        if s.on && !s.lost && s.target == PLAYER {
+        if s.on && !s.lost && s.target == me {
             near = min(near, (s.p - g.me.p).len());
         }
     }
@@ -1774,8 +2131,10 @@ pub fn step(w: &mut World, real: f32) {
             explore(w);
         }
         script(w, dt);
+        if w.game.war.chief {
+            reinforce(w);
+        }
     }
-    crate::scene::cameras(w, real, dt);
 }
 pub fn draw(w: &mut World) {
     crate::scene::place(w);

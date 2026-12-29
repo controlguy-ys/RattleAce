@@ -7,6 +7,7 @@ use crate::gpu::*;
 use crate::land::*;
 use crate::math::*;
 use crate::mesh::*;
+use crate::jet::MOST;
 use crate::places::*;
 
 pub const SKIN_W: usize = 2048;
@@ -15,13 +16,15 @@ pub const PIT: usize = 1024;
 pub const SCREEN_W: usize = 1024;
 pub const SCREEN_H: usize = 512;
 
-/// Pictures that the page paints when it starts: three aircraft and the cockpit's lettering.
+/// Pictures that the page paints when it starts: aircraft and the cockpit's lettering.
 #[repr(C, align(16))]
 pub struct Paint {
     pub skin: [[u32; SKIN_W * SKIN_H]; 3],
     pub pit: [u32; PIT * PIT],
+    /// Friends who fly other types, half as large.
+    pub more: [[u32; SKIN_W * SKIN_H / 4]; MOST - 3],
     /// By how much each aircraft is shrunk to fit its picture.
-    pub fit: [f32; 4],
+    pub fit: [f32; 12],
 }
 
 /// A place on a surface and what it is like there. Colors are light, not numbers for a screen.
@@ -65,6 +68,20 @@ pub fn lit_picture(px: &[u32], w: u32, hh: u32, x: f32, y: f32) -> (V3, f32) {
     blend4(px[k as usize], px[(k + 1) as usize], px[(k + w) as usize], px[(k + w + 1) as usize], x - i, y - j)
 }
 
+/// A point of one of the pictures: three aircraft, the cockpit, its screens, and then the friends' aircraft.
+#[inline(always)]
+fn ink(w: &World, who: u32, k: u32) -> u32 {
+    if who < 3 {
+        w.paint.skin[who as usize][k as usize]
+    } else if who == 3 {
+        w.paint.pit[k as usize]
+    } else if who == 4 {
+        w.screens[k as usize]
+    } else {
+        w.paint.more[who as usize - 5][k as usize]
+    }
+}
+
 /// The thing that a ray met. `size` is how large a point of the picture is there.
 #[inline(always)]
 pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> Spot {
@@ -92,11 +109,11 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
     let pv = gpu_half_b(f.uv[0]) * c + gpu_half_b(f.uv[1]) * u + gpu_half_b(f.uv[2]) * v;
     let m = t.mat;
     // Pictures are read in one place, whichever it is.
-    let painted = m == mat::PAINT || m == mat::SKIN2 || m == mat::SKIN3;
+    let painted = m == mat::PAINT || m == mat::SKIN2 || m >= mat::SKIN3;
     if painted || m == mat::LABEL || m == mat::SCREEN {
         let mut at = (0u32, 0.0, 0.0);
         if painted {
-            let who = if m == mat::PAINT { 0u32 } else if m == mat::SKIN2 { 1 } else { 2 };
+            let who = if m == mat::PAINT { 0u32 } else if m == mat::SKIN2 { 1 } else { m - mat::SKIN3 + 2 };
             let k = 51.2 * w.paint.fit[who as usize];
             let row = p.z * k + 512.0;
             let col = if ln.y > 0.55 {
@@ -106,18 +123,18 @@ pub fn thing(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> 
             } else {
                 clamp((p.y + 1.2) * k, 1.0, 254.0) + if ln.x > 0.0 { 1536.0 } else { 1792.0 }
             };
-            at = (who, col, row);
+            at = if who < 3 { (who, col, row) } else { (who + 2, col * 0.5, row * 0.5) };
         } else if m == mat::LABEL {
             at = (3, pu * PIT as f32, pv * PIT as f32);
         } else {
             at = (4, pu * SCREEN_W as f32, pv * SCREEN_H as f32);
         }
-        let (wide, high) = if at.0 < 3 { (SKIN_W as u32, SKIN_H as u32) } else if at.0 == 3 { (PIT as u32, PIT as u32) } else { (SCREEN_W as u32, SCREEN_H as u32) };
+        let (wide, high) = if at.0 < 3 { (SKIN_W as u32, SKIN_H as u32) } else if at.0 > 4 { (SKIN_W as u32 / 2, SKIN_H as u32 / 2) } else if at.0 == 3 { (PIT as u32, PIT as u32) } else { (SCREEN_W as u32, SCREEN_H as u32) };
         let (x, y) = (clamp(at.1 - 0.5, 0.0, wide as i32 as f32 - 1.01), clamp(at.2 - 0.5, 0.0, high as i32 as f32 - 1.01));
         let (i, j) = (x.floor(), y.floor());
         let k = j as i32 as u32 * wide + i as i32 as u32;
-        let read = |k: u32| if at.0 < 3 { w.paint.skin[at.0 as usize][k as usize] } else if at.0 == 3 { w.paint.pit[k as usize] } else { w.screens[k as usize] };
-        let (c, a) = blend4(read(k), read(k + 1), read(k + wide), read(k + wide + 1), x - i, y - j);
+        let who = at.0;
+        let (c, a) = blend4(ink(w, who, k), ink(w, who, k + 1), ink(w, who, k + wide), ink(w, who, k + wide + 1), x - i, y - j);
         s.color = c;
         if painted {
             let (e, b) = noise(w, p.x * 0.19, p.y * 0.19 + 0.3, p.z * 0.07);

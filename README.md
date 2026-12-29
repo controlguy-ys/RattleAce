@@ -16,7 +16,7 @@
 
 ## 실행
 
-빌드한 파일이 `web/v14`에 들어 있어 Node.js만 있으면 된다.
+빌드한 파일이 `web/v15`에 들어 있어 Node.js만 있으면 된다.
 
 ```
 node tools/serve.mjs
@@ -165,6 +165,7 @@ src/*.rs ─ Rattle 컴파일러(WSL) ─ IR ─┬─ backend/ir2wasm.mjs ─ W
 | `fly.rs` | 6자유도 비행. 날개 17개 조각의 국소 기류, 실속, 충격파 항력, 플라이바이와이어, 말굽와류 |
 | `war.rs` | 적기 AI, 비례항법 미사일, 기총, 플레어, 폭발, 파편, 연기 |
 | `game.rs`, `scene.rs` | 무장과 임무 진행 / 카메라, 부품 배치, 입자, HUD용 보고 |
+| `net.rs` | 최대 8인이 함께 나는 엔진: 메시지 압축, 남의 기체 이어 그리기, 방장과 교대. 방을 만들고 메시지를 나르는 부분은 아직 없다([설계](docs/multiplayer.md)) |
 | `jet.rs`, `pit.rs`, `props.rs`, `mesh.rs` | 기체, 조종석, 소품, 도형과 상자 나무 |
 | `kern.rs`, `film.rs` | 1차 광선 → 그림자 → 간접광 → 반사 → 누적·잡음 제거 → 구름 → 합성 → 업스케일 → 블룸 → 현상 |
 | `air.rs`, `cloud.rs`, `sea.rs`, `land.rs`, `shade.rs` | 대기 산란, 볼류메트릭 구름, FFT 파도, 지형 광선, 재질 |
@@ -186,9 +187,11 @@ bash run.sh land.sh && node tools/land.mjs   # 지형 (한 번)
 bash build.sh                                # 나머지
 ```
 
+게임은 1/60초 간격으로 계산하고 화면은 그 사이를 이어 그린다. 그래서 화면 주사율이 달라도 같은 입력이면 결과가 같다.
+
 `--unproved` 빌드이므로 Rattle의 안전성 증명은 적용되지 않는다.
 
-웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v14` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
+웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v15` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
 
 ## 시험
 
@@ -208,8 +211,15 @@ bash build.sh                                # 나머지
 | `node tools/atlas.mjs 번호..` | 그 섬들에서 배는 물에, 차량과 마을은 땅에 있고 출발점이 산에 걸리지 않는지 확인 |
 | `node tools/isle.mjs 번호..` | 섬 지도를 그림으로 저장 (`out/isles`) |
 | `node tools/orders.mjs` | 편대 명령마다 편대기의 위치와 전과를 비교 |
+| `node tools/party.mjs 임무 난이도 인원 [-v]` | 여러 판이 지연 150ms, 손실 5%인 회선으로 한 임무를 함께 끝내는지 확인. `LATE`, `SHAKE`, `LOSS`, `LEAVE`(방장이 나가는 때)로 조건을 바꾼다 |
+| `bash tools/parties.sh [인원..]`, `bash tools/party_odds.sh 인원 [횟수]` | 함께 할 수 있는 임무를 하나씩 / 난이도별 승률과 잃은 기체. 한 명에 메모리 약 0.5GB |
+| `node tools/pair.mjs` | 세 명이 격추, 추락과 복귀, 방장 침묵과 교대, 늦은 참가를 차례로 확인 |
+| `node tools/noise.mjs` | 망가지거나 꾸며낸 메시지 6만 개를 받아도 멈추지 않는지 확인 |
+| `node tools/rate.mjs` | 주사율 30, 60, 144, 240과 들쭉날쭉한 간격에서 결과가 비트까지 같은지 확인 |
+| `bash tools/same.sh 옛.wasm` | 혼자 하는 임무 31판이 옛 빌드와 모든 순간 같은지 비교 |
+| `node tools/crew.mjs 포트 W H 출력` | 친구 일곱과 편대로 나는 장면과 GPU 시간 |
 | `node tools/ground.mjs` | 활주로에서 속도별 러더 조향과 기울기 확인 |
-| `bash tools/check.sh [win half keys arms mouse pad padmap rudder touch thumbs city world hangar isle weather stall earth sortie]` | 실제 페이지에서 승리, 중간 지점 재개, 키보드의 모든 키, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`), 기체 고르기(`hangar`), 섬 번호(`isle`), 날씨(`weather`), 실속(`stall`), 실제 장소(`earth`)와 그 임무(`sortie`, 둘 다 인터넷 필요) 확인 |
+| `bash tools/check.sh [win half keys arms mouse pad padmap rudder touch thumbs city world hangar isle weather stall earth sortie crew]` | 실제 페이지에서 승리, 중간 지점 재개, 키보드의 모든 키, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`), 기체 고르기(`hangar`), 섬 번호(`isle`), 날씨(`weather`), 실속(`stall`), 실제 장소(`earth`)와 그 임무(`sortie`, 둘 다 인터넷 필요), 도색과 계기와 편대(`crew`) 확인 |
 | `node tools/view.mjs 포트 JSON`, `node tools/fight.mjs 포트 W H 출력` | 장면 촬영, 미사일 격추 촬영 |
 | `node tools/cost.mjs 포트 W H 배율 임무:시점` | 패스별 GPU 시간(다른 것과 함께 돌리지 말 것) |
 | `node tools/ear.mjs 포트` | 소리 크기와 깨짐 |
@@ -217,4 +227,4 @@ bash build.sh                                # 나머지
 
 ## 다른 저작물
 
-`web/v14/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.
+`web/v15/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.

@@ -4,9 +4,9 @@
 use crate::gpu::*;
 use crate::math::*;
 
-pub const MAX_TRIS: usize = 560_000;
-pub const MAX_NODES: usize = 230_000;
-pub const MAX_MESHES: usize = 176;
+pub const MAX_TRIS: usize = 840_000;
+pub const MAX_NODES: usize = 290_000;
+pub const MAX_MESHES: usize = 328;
 pub const SOUP: usize = 200_000;
 pub const LEAF: u32 = 0x8000_0000;
 pub const NONE: u32 = 0xffff_ffff;
@@ -43,8 +43,10 @@ pub mod mat {
     pub const WATER: u32 = 20;
     /// The paint of the enemy's leaders.
     pub const SKIN3: u32 = 21;
-    /// Whose paint goes with each of the three kinds of aircraft that are in the air at once.
-    pub const SKINS: [u32; 3] = [PAINT, SKIN2, SKIN3];
+    /// Those of friends who fly other types.
+    pub const SKIN4: u32 = 22;
+    /// Whose paint goes with each kind of aircraft that is in the air.
+    pub const SKINS: [u32; 10] = [PAINT, SKIN2, SKIN3, SKIN4, 23, 24, 25, 26, 27, 28];
 }
 
 #[derive(Clone, Copy)]

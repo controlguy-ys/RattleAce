@@ -25,8 +25,11 @@ pub mod part {
     pub const PANEL: usize = 18;
     pub const COUNT: usize = 20;
 }
-/// Where the meshes begin of the player's type, of the enemy's, and of the enemy's leaders.
-pub const SLOTS: [usize; 3] = [0, part::COUNT, 150];
+/// As many types can be in the air at once: the player's, the enemy's, the enemy's leaders', and those of seven friends.
+pub const MOST: usize = 10;
+/// Where the meshes of each begin, and that of a simple one of a single piece, for those far away.
+pub const SLOTS: [usize; MOST] = [0, part::COUNT, 150, 176, 196, 216, 236, 256, 276, 296];
+pub const SIMPLE: usize = 316;
 
 /// A smooth line through points `(at, value)`.
 pub fn curve(p: &[(f32, f32)], x: f32) -> f32 {
@@ -167,12 +170,12 @@ fn edge(p: &Plan, z: f32) -> f32 {
 pub fn sill(p: &Plan, z: f32) -> V3 {
     section(p, z, edge(p, z))
 }
-fn hull(b: &mut Bench, p: &'static Plan) {
+fn hull(b: &mut Bench, p: &'static Plan, rows: (i32, i32, i32), round: (i32, i32)) {
     // The edge of the cockpit is where the pit expects it, however the rest is formed.
     let (z0, z1) = (p.wide[0].0, p.wide[p.wide.len() - 1].0);
     // Rows that fall on the ends of the cockpit.
     let (g0, g1) = p.glass;
-    let (n0, n1, n2) = (22, 30, 44);
+    let (n0, n1, n2) = rows;
     let z = |i: i32| {
         if i <= n0 {
             let t = i as f32 / n0 as f32;
@@ -183,7 +186,7 @@ fn hull(b: &mut Bench, p: &'static Plan) {
             g1 + (z1 - g1) * (i - n0 - n1) as f32 / n2 as f32
         }
     };
-    let (over, round) = (12, 40);
+    let (over, round) = round;
     let point = |i: i32, j: i32| {
         let z = z(i.clamp(0, n0 + n1 + n2)) + (i - i.clamp(0, n0 + n1 + n2)) as f32 * 0.02;
         let e = edge(p, z);
@@ -196,6 +199,9 @@ fn hull(b: &mut Bench, p: &'static Plan) {
     b.sheet(n0, over, false, point, none);
     b.sheet(n2, over, false, |i, j| point(i + n0 + n1, j), none);
     b.sheet(all, round, false, |i, j| point(i, j + over), none);
+    if n1 < 30 {
+        return;
+    }
     // A rim around the cockpit.
     b.ink(mat::METAL, 0x3c4045);
     for s in [-1.0f32, 1.0] {
@@ -388,13 +394,82 @@ fn lamps(b: &mut Bench, p: &Plan, w: &Wing) {
         b.ball(v3((e.x + 0.05) * x, e.y, e.z + 0.1), v3(0.045, 0.035, 0.11), 6);
     }
 }
+/// The whole aircraft in one piece with a tenth of the triangles, for those that are small in the picture.
+pub fn simple(b: &mut Bench, s: &mut Shapes, p: &'static Plan, skin: u32, id: usize) {
+    let (w, t, f) = (main_wing(p), tail_wing(p), fin_wing(p));
+    b.begin();
+    b.ink(skin, 0x808890);
+    hull(b, p, (7, 8, 12), (4, 16));
+    let (z0, z1) = p.duct;
+    b.twin = p.ducts == 2;
+    let (n, sides) = (8, 12);
+    b.sheet(n, sides, false, |i, j| duct_point(p, z0 + (z1 - z0) * i as f32 / n as f32, TAU * j as f32 / sides as f32, 1.0), none);
+    // The dark of the duct, a little inside its mouth.
+    b.ink(mat::STONE, 0x2a2c2e);
+    for j in 0..sides {
+        let q = |j: i32| duct_point(p, z0 + 0.25, TAU * j as f32 / sides as f32, 0.97);
+        let c = duct_point(p, z0 + 0.25, 0.0, 0.0);
+        b.flat(c, c, q(j + 1), q(j));
+        b.tri(corner(c, v3(0.0, 0.0, -1.0), 0.0, 0.0), corner(q(j), v3(0.0, 0.0, -1.0), 0.0, 0.0), corner(q(j + 1), v3(0.0, 0.0, -1.0), 0.0, 0.0));
+    }
+    b.twin = p.pipes == 2;
+    let k = p.bore;
+    b.at(M34::at(v3(p.pipe.0, p.pipe.1, p.pipe.2)).scaled(v3(k, k, 1.0)));
+    b.ink(skin, 0x808890);
+    if p.flat {
+        let (x, y) = (FLAT.0 + 0.10, FLAT.1 + 0.08);
+        for q in [-1.0f32, 1.0] {
+            b.flat(v3(-x, y * q, -2.4), v3(x, y * q, -2.4), v3(x, y * q, 0.6), v3(-x, y * q, 0.6));
+            b.flat(v3(x * q, -y, -2.4), v3(x * q, y, -2.4), v3(x * q, y, 0.6), v3(x * q, -y, 0.6));
+        }
+        b.ink(mat::PIPE, 0x4a423c);
+        b.flat(v3(-x, -y, 0.1), v3(x, -y, 0.1), v3(x, y, 0.1), v3(-x, y, 0.1));
+    } else {
+        b.lathe(&[(0.52, -1.5), (0.63, -0.9), (0.605, 0.0)], 12, false);
+        b.ink(mat::METAL, 0x4d4a47);
+        b.lathe(&[(0.60, 0.0), (0.50, 0.85)], 12, false);
+        b.ink(mat::PIPE, 0x4a423c);
+        b.lathe(&[(0.0, 0.1), (0.57, 0.1)], 12, true);
+    }
+    b.at(IDENT);
+    b.twin = true;
+    b.ink(skin, 0x808890);
+    slab(b, &w, p.root.0 - 0.25, p.tip.0, 0.0, 1.0, 5, 5);
+    slab(b, &t, p.troot.0, p.ttip.0, 0.0, 1.0, 3, 4);
+    let (x0, x1) = (p.glove[0].0, p.glove[p.glove.len() - 1].0);
+    let end = mix(p.root.1, p.root.2, 0.62);
+    b.sheet(5, 8, true, |i, j| {
+        let x = x0 + (x1 - x0) * i as f32 / 5.0;
+        let q = (j - 4) as f32 / 4.0;
+        let c = q * q;
+        let l = curve(p.glove, x);
+        let h = mix(p.glove_h.0, p.glove_h.1, (x - x0) / (x1 - x0)) * min((c * 3.4).sqrt(), 1.0) * (1.0 - 0.55 * smooth(0.45, 1.0, c));
+        v3(x, p.wy + 0.01 + if q < 0.0 { -h } else { h }, l + (end - l) * c)
+    }, none);
+    b.twin = p.fins == 2;
+    b.at(fin_place(p));
+    slab(b, &f, -0.12, p.fhigh, 0.0, 1.0, 3, 4);
+    b.at(IDENT);
+    b.twin = false;
+    b.ink(mat::GLASS, 0xd8e2e6);
+    let (g0, g1) = p.glass;
+    b.sheet(9, 7, false, |i, j| dome(p, g0 + 0.01 + (g1 - g0 - 0.02) * i as f32 / 9.0, PI * j as f32 / 7.0, 1.0), none);
+    // What sits under the glass.
+    b.ink(mat::PLASTIC, 0x1d1f21);
+    b.sheet(4, 4, false, |i, j| {
+        let z = g0 + (g1 - g0) * i as f32 / 4.0;
+        let e = sill(p, z);
+        v3(e.x * (1.0 - 0.5 * j as f32), e.y - 0.02, z)
+    }, none);
+    b.finish(s, id);
+}
 pub fn build(b: &mut Bench, s: &mut Shapes, p: &'static Plan, skin: u32, first: usize) {
     let (w, t, f) = (main_wing(p), tail_wing(p), fin_wing(p));
     let up = fin_place(p);
     // The body with everything that does not move.
     b.begin();
     b.ink(skin, 0x808890);
-    hull(b, p);
+    hull(b, p, (22, 30, 44), (12, 40));
     ducts(b, p, skin);
     pipes(b, p, skin);
     if p.seats == 2 {

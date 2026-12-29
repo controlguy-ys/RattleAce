@@ -15,6 +15,7 @@ mod kern;
 mod land;
 mod math;
 mod mesh;
+mod net;
 mod places;
 mod rays;
 mod sea;
@@ -49,17 +50,20 @@ pub struct World {
     pub bench: mesh::Bench,
     pub town: town::Town,
     pub maker: isle::Maker,
-    /// The types that are built: the player's, the enemy's, and that of the enemy's leaders.
-    pub kinds: [u32; 3],
+    /// The types that are built: the player's, the enemy's, that of the enemy's leaders, and those of friends that differ.
+    /// Where there is none, there is a number that no type has.
+    pub kinds: [u32; jet::MOST],
     /// The weather that the page asks for: 0 as the flight has it, 1 dry, 2 rain, 3 a storm.
     pub weather: u32,
-    /// A mission for a real place, laid out by web/v14/sortie.js: its number, how many posts, fighters at first and
+    /// A mission for a real place, laid out by web/v15/sortie.js: its number, how many posts, fighters at first and
     /// later, where it is about (5..8), where one begins in the air and which way (8..12), how many cruise missiles,
     /// the sun and clouds and night (13..17), whence the missiles come; from 24 on six numbers for each post.
     pub plan: [f32; 260],
     pub game: game::Game,
     /// How things stood half way through the mission.
     pub half: game::Game,
+    /// The line to the others when several fly together.
+    pub net: net::Net,
     pub picture: [u32; land::N * land::N],
     pub spare: [frame::Puff; frame::MAX_PUFFS],
 }
@@ -119,6 +123,13 @@ pub fn api_span(w: &mut World, what: u32) -> usize {
         38 => place!(w, w.town.plots),
         39 => town::PLOTS,
         42 => place!(w, w.plan),
+        43 => place!(w, w.net.inbox),
+        44 => place!(w, w.net.out),
+        // How long the message is that has to go to the others after this step, or none.
+        45 => w.net.nout,
+        46 => jet::MOST,
+        47 => place!(w, w.paint.more),
+        48 => place!(w, w.net.sum),
         40 => w.bench.marks[0].1,
         41 => w.bench.marks[1].1,
         _ => 0,
@@ -164,12 +175,23 @@ pub fn api_step(w: &mut World, dt: u32) {
 pub fn api_stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode: u32) {
     scene::stage(w, width, height, ow, oh, mode);
 }
-/// Chooses the types for a mission. Gives a bit for each of the three that has to be built anew.
+/// Says who flies together from the next mission on: which one sits here, who takes part, one bit for each, the types,
+/// four bits for each, and the number of the flight. One alone is as if there were no others.
+#[inline(never)]
+pub fn api_join(w: &mut World, own: u32, here: u32, kinds: u32, round: u32) {
+    w.net.join(own, here, kinds, round);
+}
+/// A message of `n` bytes from another player lies in the inbox.
+#[inline(never)]
+pub fn api_hear(w: &mut World, n: u32) {
+    net::hear(w, n as usize);
+}
+/// Chooses the types for a mission. Gives a bit for each of those that has to be built anew.
 #[inline(never)]
 pub fn api_dress(w: &mut World, mine: u32, mission: u32) -> u32 {
     scene::dress(w, mine, mission)
 }
-/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v14/core.js for the order.
+/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v15/core.js for the order.
 #[inline(never)]
 pub fn api_type(_w: &mut World, k: u32, what: u32) -> i32 {
     let (p, s) = (hangar::plan(k), hangar::spec(k));
@@ -248,8 +270,10 @@ fn main() {
         println!("{} {} {}", api_span(w, n as u32), api_make(w, n as u32, 0), api_build(w, 0));
         println!("{} {}", api_dress(w, n as u32, n as u32), api_type(w, n as u32, n as u32));
         api_real(w, n as u32, 0, 0, 1);
+        api_join(w, 0, 1, 0, 0);
         api_start(w, 0, 0);
         api_step(w, 1);
+        api_hear(w, n as u32);
         api_stage(w, 8, 8, 8, 8, 0);
         println!("{}", api_command(w, 0, 0, 0, 0));
         for f in [api_k_sky, api_k_env, api_k_haze, api_k_see, api_k_sun, api_k_soft, api_k_shine, api_k_blend, api_k_clouds, api_k_drift, api_k_compose, api_k_steady, api_k_meter, api_k_develop] {
