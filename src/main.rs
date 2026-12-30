@@ -31,6 +31,7 @@ mod war;
 mod scene;
 mod spots;
 mod town;
+mod works;
 
 use kern::Pix;
 use math::*;
@@ -58,7 +59,7 @@ pub struct World {
     pub kinds: [u32; jet::MOST],
     /// The weather that the page asks for: 0 as the flight has it, 1 dry, 2 rain, 3 a storm.
     pub weather: u32,
-    /// A mission for a real place, laid out by web/v19/sortie.js: its number, how many posts, fighters at first and
+    /// A mission for a real place, laid out by web/v20/sortie.js: its number, how many posts, fighters at first and
     /// later, where it is about (5..8), where one begins in the air and which way (8..12), how many cruise missiles,
     /// the sun and clouds and night (13..17), whence the missiles come; from 24 on six numbers for each post.
     pub plan: [f32; 260],
@@ -134,6 +135,9 @@ pub fn api_span(w: &mut World, what: u32) -> usize {
         57 => place!(w, w.land.streets),
         58 => place!(w, w.land.grove),
         59 => place!(w, w.town.ndecks),
+        60 => place!(w, w.town.works),
+        61 => works::WORKS,
+        62 => place!(w, w.town.nworks),
         42 => place!(w, w.plan),
         43 => place!(w, w.net.inbox),
         44 => place!(w, w.net.out),
@@ -207,7 +211,7 @@ pub fn api_hear(w: &mut World, n: u32) {
 pub fn api_dress(w: &mut World, mine: u32, mission: u32) -> u32 {
     scene::dress(w, mine, mission)
 }
-/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v19/core.js for the order.
+/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v20/core.js for the order.
 #[inline(never)]
 pub fn api_type(_w: &mut World, k: u32, what: u32) -> i32 {
     let (p, s) = (hangar::plan(k), hangar::spec(k));

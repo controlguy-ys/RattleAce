@@ -1336,6 +1336,19 @@ fn smoke(w: &mut World) {
             }
         }
     }
+    // Chains of light along the cables of great bridges.
+    if l.night > 0.1 && w.town.real {
+        for q in &w.town.works[..(w.town.nworks as usize).min(works::WORKS)] {
+            let mut k = 0;
+            while let Some(p) = works::light(q, k) {
+                k += 1;
+                let a = rel(p);
+                if ahead.dot(a) > 1.0 && a.len() < 11_000.0 {
+                    add(puffs, Puff { p: a, size: 0.55 + a.len() * 0.0010, kind: puff::GLOW, color: v3(6.0, 4.6, 2.6) * l.night, alpha: 1.0, ..blank }, a.len() - 2.0);
+                }
+            }
+        }
+    }
     // Flames over the oil field, and the light on the cape.
     for k in 0..w.town.out.n {
         let q = &w.town.out.list[k];

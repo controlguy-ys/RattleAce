@@ -50,6 +50,8 @@ pub mod mat {
     pub const ALLOY: u32 = 30;
     /// Leaves and needles, with gaps between them that rays go through.
     pub const LEAF: u32 = 31;
+    /// Steel and stone of great bridges and towers, which stand in light at night.
+    pub const WORK: u32 = 32;
     /// Whose paint goes with each kind of aircraft that is in the air.
     pub const SKINS: [u32; 10] = [PAINT, SKIN2, SKIN3, SKIN4, 23, 24, 25, 26, 27, 28];
 }

@@ -227,6 +227,13 @@ pub fn thing<const FULL: bool>(w: &World, id: u32, tri: u32, u: f32, v: f32, d: 
         s.rough = 0.85;
         s.color = s.color * (0.75 + 0.30 * e + 0.15 * b);
     }
+    if m == mat::WORK {
+        let (e, b) = noise(w, p.x * 0.05, p.y * 0.04, p.z * 0.05);
+        s.rough = 0.62;
+        s.color = s.color * (0.80 + 0.22 * e + 0.10 * b);
+        s.color = mix3(s.color, s.color * v3(1.30, 1.0, 0.62), w.live.night);
+        s.glow = w.live.night * (0.14 + 0.16 * e);
+    }
     if m == mat::ROAD {
         // A bridge: lanes along it, counted from the middle of its street.
         let u = if w.land.chart.real != 0 {

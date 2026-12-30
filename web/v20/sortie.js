@@ -13,8 +13,8 @@ export function makeSorties(g, names) {
   // The best of many throws of the dice.
   const seek = (rnd, n, r0, r1, at, worth) => { let best = null; for (let k = 0; k < n; k++) { const a = rnd() * 6.2832, r = Math.sqrt(r0 * r0 + rnd() * (r1 * r1 - r0 * r0)), x = at.x + r * Math.sin(a), z = at.z + r * Math.cos(a); if (Math.max(Math.abs(x), Math.abs(z)) > 19000) continue; const w = worth(x, z, r); if (w !== null && (!best || w > best.w)) best = { x, z, w }; } return best; };
   const near = p => { let best = null; names.forEach((s, k) => { const d = far(p, { x: c.famous[k][0] * 1000, z: c.famous[k][1] * 1000 }); if (d < 9000 && (!best || d < best.d)) best = { s, d }; }); return best?.s ?? ''; };
-  // The tallest house, which is what cruise missiles are after.
-  let tower = null; for (let i = 0; i < plots.length; i += 11) { const h = plots[i + 7] - plots[i + 6]; if (h > 45 && (!tower || h > tower.h)) tower = { x: plots[i], z: plots[i + 1], h, y: plots[i + 6] + h * .7 }; }
+  // The tallest house, which is what cruise missiles are after. Parts of bridges and lattice towers are none.
+  const kinds = new Uint32Array(plots.buffer, plots.byteOffset, plots.length); let tower = null; for (let i = 0; i < plots.length; i += 11) { if (kinds[i + 8] >= 0xfffffffe) continue; const h = plots[i + 7] - plots[i + 6]; if (h > 45 && (!tower || h > tower.h)) tower = { x: plots[i], z: plots[i + 1], h, y: plots[i + 6] + h * .7 }; }
   const target = {
     21: r => seek(r, 700, 5000, 21000, middle, (x, z, d) => wet(x, z) ? -Math.abs(d - 10000) - r() * 5000 : null),
     22: r => seek(r, 900, 5500, 19000, middle, (x, z) => { const h = H(x, z), l = ring(x, z, 1400), rise = h - l.reduce((a, b) => a + b) / 8; return rise > 90 && flat(x, z, 30) && !strip(x, z) && open(x, z, 25) ? Math.min(rise, 500) + r() * 160 : null; }),

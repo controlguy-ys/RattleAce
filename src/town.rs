@@ -6,6 +6,7 @@ use crate::math::*;
 use crate::mesh::*;
 use crate::places::*;
 use crate::spots::{self, Spots};
+use crate::works;
 
 /// The first street to the west and to the north, and how many blocks there are.
 pub const WEST: i32 = -21;
@@ -67,6 +68,9 @@ pub struct Town {
     /// Decks of bridges: from where to where, how wide, less than nothing for a railway, and how deep a pier at its end goes.
     pub decks: [[f32; 8]; DECKS],
     pub ndecks: u32,
+    /// Great bridges and towers, see src/works.rs.
+    pub works: [works::Work; works::WORKS],
+    pub nworks: u32,
     pub real: bool,
     /// The middle of each part, and how high the highest roof is.
     pub mids: [V3; PARTS],
@@ -1069,6 +1073,16 @@ impl Town {
     fn raise(&mut self, b: &mut Bench, s: &mut Shapes, part: usize, dry: f32) {
         if part == 0 {
             (self.n, self.nspans, self.ntips, self.top) = (0, 0, 0, 0.0);
+            for k in 0..(self.nworks as usize).min(works::WORKS) {
+                let q = &self.works[k];
+                let bridge = q[0] < 10.0;
+                for at in [(q[1], q[2]), (q[3], q[4])] {
+                    if self.ntips < 96 && q[9] > 60.0 && q[0] < 18.0 && (bridge || at.0 == q[1]) && !(q[14] > 0.5 && bridge && at.0 != q[1]) && (q[0] < 2.5 || !bridge) {
+                        self.tips[self.ntips] = v3(at.0, q[9] + 2.5, at.1);
+                        self.ntips += 1;
+                    }
+                }
+            }
             self.cells = [(0, 0, -1e9); NX * NZ];
             for pass in 0..2 {
                 for k in 0..self.nplots {
@@ -1087,7 +1101,7 @@ impl Town {
                     }
                     if pass == 0 {
                         self.top = max(self.top, q.hi);
-                        if q.hi - q.lo > 130.0 && self.ntips < 96 {
+                        if q.hi - q.lo > 130.0 && q.ring < u32::MAX - 1 && self.ntips < 96 {
                             self.tips[self.ntips] = v3(q.x, q.hi + 2.0, q.z);
                             self.ntips += 1;
                         }
@@ -1121,7 +1135,15 @@ impl Town {
             let (a, e) = (v3(q[0], q[2], q[1]), v3(q[3], q[5], q[4]));
             let m = (a + e) * 0.5;
             if self.part_of(m.x, m.z) == part {
-                span(b, a, e, abs(q[6]), q[6] < 0.0, q[7]);
+                let own = if q[7] > 19_000.0 { works::paint(&self.works[((q[7] - 20_000.0) as usize).min(works::WORKS - 1)]) } else { 0x9d9a92 };
+                span(b, a, e, abs(q[6]), q[6] < 0.0, q[7], own);
+            }
+        }
+        for k in 0..(self.nworks as usize).min(works::WORKS) {
+            let q = self.works[k];
+            let m = if q[0] < 10.0 { ((q[1] + q[3]) * 0.5, (q[2] + q[4]) * 0.5) } else { (q[1], q[2]) };
+            if self.part_of(m.0, m.1) == part {
+                works::build(b, &q);
             }
         }
         const WALLS: [u32; 8] = [0xb9b4a8, 0xc9c4b8, 0xa89f92, 0x9aa0a4, 0xd2cec4, 0xb39c86, 0x8d8f90, 0xc2b6a2];
@@ -1347,12 +1369,12 @@ fn iron(b: &mut Bench, foot: V3, c: f32, s: f32) {
     b.rod(at(0.0, 0.0, 279.0), at(0.0, 0.0, 330.0), 2.4, 0.4, 6);
 }
 /// A stretch of a bridge: the road, its sides with a rail, what is below, and a pier where it ends.
-fn span(b: &mut Bench, a: V3, e: V3, wide: f32, rail: bool, pier: f32) {
+fn span(b: &mut Bench, a: V3, e: V3, wide: f32, rail: bool, pier: f32, color: u32) {
     let d = e - a;
     let side = v3(-d.z, 0.0, d.x).norm() * (wide * 0.5);
     b.ink(if rail { mat::STONE } else { mat::ROAD }, if rail { 0x5f5448 } else { 0x4a4b4e });
     b.flat(a + side, a - side, e - side, e + side);
-    b.ink(mat::STONE, 0x9d9a92);
+    b.ink(if color == 0x9d9a92 { mat::STONE } else { mat::WORK }, color);
     let (up, down) = (UP * 1.0, UP * -1.9);
     for s in [-1.0f32, 1.0] {
         let k = side * s;

@@ -1,5 +1,5 @@
 // bot.mjs MISSION HARD [SECONDS] [-v] : a pilot of modest skill flies a mission to its end. VARY=n starts it a little differently, HELP=0 without flight help, SEED=n on another island. HASH=1 also prints a number that changes when anything in the flight does
-import { makeSorties } from '../web/v19/sortie.js'; import { core } from './core.mjs'; import { pilot } from './pilot.mjs';
+import { makeSorties } from '../web/v20/sortie.js'; import { core } from './core.mjs'; import { pilot } from './pilot.mjs';
 const [mission, hard, most = 900] = process.argv.slice(2).map(Number), loud = process.argv.includes('-v'), g = await core(), r = g.report, I = g.input, vary = process.env.VARY ? +process.env.VARY : null;
 I.fill(0); I[12] = +(process.env.HELP ?? 1); if (mission > 20) { const m = makeSorties(g, g.names); if (!m.lay(mission, hard, vary ?? 0)) { console.log('no such mission here'); process.exit(); } }
 g.call('start', mission, hard); const p = pilot(g, mission, vary), bits = new Uint32Array(r.buffer, r.byteOffset, 1024); let t = 0, said = 0, told = 0, on = 0, last = '', hash = 7;
