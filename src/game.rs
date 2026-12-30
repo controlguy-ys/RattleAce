@@ -660,6 +660,13 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
             g.view = view::TITLE;
         }
     }
+    // Whoever comes to see a city begins in front of what it is known for.
+    let come = w.land.chart.real != 0 && (mission == 0 || mission == 5) && w.plan[0] == 99.0;
+    if come {
+        let q = &w.plan;
+        sky(q[13], q[14], q[15]);
+        l.night = q[16];
+    }
     if w.land.chart.real != 0 {
         // Over a real town everything happens around its middle.
         let p = match mission {
@@ -679,9 +686,22 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
             g.me.place(v3(q[8], q[9], q[10]), q[11], 235.0);
             (g.me.throttle, g.me.core) = (0.6, 0.75);
         }
+        if come {
+            let q = &w.plan;
+            g.me.place(v3(q[8], q[9], q[10]), q[11], 195.0);
+            (g.me.throttle, g.me.core) = (0.55, 0.7);
+            g.phase = 1;
+            // Not into a house, nor into what stands just ahead.
+            let (p, v) = (g.me.p, g.me.v);
+            for k in 0..8 {
+                let t = 0.5 * k as f32;
+                let e = v3(p.x + v.x * t, 5000.0, p.z + v.z * t);
+                g.me.p.y = max(g.me.p.y, max(max(height(&w.land, e.x, e.z), w.town.below(e)), 0.0) + 55.0);
+            }
+        }
     }
     let q = w.land.chart.places[HOME];
-    let runway = w.land.chart.real != 0 && (mission == 0 || sortie(mission) && mission != 23) && q.long > 0.0;
+    let runway = w.land.chart.real != 0 && !come && (mission == 0 || sortie(mission) && mission != 23) && q.long > 0.0;
     if runway {
         // Where there is an airport, one takes off from it.
         let p = on(&q, 70.0 - q.long * 1000.0, 0.0);
@@ -689,7 +709,7 @@ pub fn start(w: &mut World, mission: u32, hard: u32) {
         (g.me.gear, g.me.gear_down, g.me.throttle, g.me.core) = (1.0, true, 0.0, 0.1);
         g.phase = 0;
     }
-    if !runway && (mission != 0 || w.land.chart.real != 0) {
+    if !runway && !come && (mission != 0 || w.land.chart.real != 0) {
         let (p, v) = (g.me.p, g.me.v);
         let over = |t: f32| height(&w.land, p.x + v.x * t, p.z + v.z * t);
         g.me.p.y = max(p.y, max(over(0.0), max(over(4.0), over(9.0))) + if w.land.chart.real == 0 { 230.0 } else if mission == 9 { 1380.0 } else { 480.0 });

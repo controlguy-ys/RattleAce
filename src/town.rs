@@ -1077,7 +1077,7 @@ impl Town {
                 let q = &self.works[k];
                 let bridge = q[0] < 10.0;
                 for at in [(q[1], q[2]), (q[3], q[4])] {
-                    if self.ntips < 96 && q[9] > 60.0 && q[0] < 18.0 && (bridge || at.0 == q[1]) && !(q[14] > 0.5 && bridge && at.0 != q[1]) && (q[0] < 2.5 || !bridge) {
+                    if self.ntips < 96 && q[9] - q[7] > 60.0 && (q[0] < 18.0 || q[0] == 26.0 || q[0] > 27.5) && (bridge || at.0 == q[1]) && !(q[14] > 0.5 && bridge && at.0 != q[1]) && (q[0] < 2.5 || !bridge) {
                         self.tips[self.ntips] = v3(at.0, q[9] + 2.5, at.1);
                         self.ntips += 1;
                     }

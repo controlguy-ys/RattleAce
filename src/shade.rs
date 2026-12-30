@@ -880,10 +880,15 @@ fn district(w: &World, s: &mut Spot, x: f32, z: f32, size: f32, a3: f32, a4: f32
     let yard = if what < 2 { mix3(h(0x5f6a44), h(0x767c54), b3) } else if what < 7 { mix3(h(0x837e74), h(0x99938a), tone) } else if what < 8 { mix3(h(0x8a7768), h(0x958474), tone) } else { mix3(h(0x6c6c6c), h(0x827f7a), tone) };
     let yard = mix3(h(0x7c786f), yard, near * 0.8) * (0.60 + 0.40 * a4 + 0.22 * a3);
     let yard = yard * (1.0 - 0.22 * smooth(0.5, 0.1, l.edge) * smooth(1.2, 0.3, size));
+    // In dry lands all of it is dusty.
+    let dry = w.land.chart.dry;
+    let dust = mix3(h(0xa08a68), h(0xb9a07a), a3) * (0.62 + 0.40 * a4);
+    let yard = mix3(yard, dust, dry * 0.55);
     let (mut c, mut much, mut rough) = (yard, built, 0.88);
     if lies == 4 && built < 0.5 {
         // Gravel, weeds and trodden earth.
         c = mix3(mix3(h(0x837c6c), h(0x978b76), a4), h(0x6c7446), smooth(0.45, 0.62, b3 * 0.6 + b4 * 0.4)) * (0.66 + 0.4 * a3 + 0.2 * b4);
+        c = mix3(c, dust, dry * 0.85);
     }
     if lies == 4 {
         much = 1.0;

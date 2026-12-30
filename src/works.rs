@@ -1,5 +1,5 @@
 //! The great bridges and towers of real places: what hangs from cables, stays and arches, and towers of lattice and
-//! concrete. web/v20/works.js finds out where they stand and how large they are; here they get their shape.
+//! concrete. web/v21/works.js finds out where they stand and how large they are; here they get their shape.
 
 use crate::math::*;
 use crate::mesh::*;
@@ -642,7 +642,390 @@ fn tower(b: &mut Bench, q: &Work, color: u32) {
                 post(b, foot + UP * (y0 - if k == 0 { 8.0 } else { 0.0 }), foot + UP * y1, u * r0, w * r0, (r0 - half / n as f32 * 0.7) / r0);
             }
         }
+        20 => {
+            // An obelisk.
+            b.ink(mat::WORK, color);
+            let (u, w) = (at(1.0, 0.0, 0.0) - foot, at(0.0, 1.0, 0.0) - foot);
+            post(b, foot - UP * 4.0, foot + UP * (h * 0.90), u * (h * 0.050), w * (h * 0.050), 0.64);
+            post(b, foot + UP * (h * 0.90), foot + UP * h, u * (h * 0.032), w * (h * 0.032), 0.02);
+        }
+        21 => liberty(b, foot, h / 93.0, c, s),
+        22 => redeemer(b, foot, h / 38.0, c, s),
+        23 => {
+            // A wheel to ride in, on legs that lean against its axle.
+            let r = 0.47 * h;
+            let hub = h - r;
+            let n = 40;
+            let rim = |k: i32, r: f32, e: f32| {
+                let t = TAU * k as f32 / n as f32;
+                at(r * cos(t), e, hub + r * sin(t))
+            };
+            b.ink(mat::WORK, color);
+            for k in 0..n {
+                for e in [-0.014f32, 0.014] {
+                    bar(b, rim(k, r, e * h), rim(k + 1, r, e * h), 0.0036 * h, 4);
+                }
+                bar(b, rim(k, r * 0.955, 0.0), rim(k + 1, r * 0.955, 0.0), 0.0030 * h, 3);
+                bar(b, rim(k, r, -0.014 * h), rim(k, r * 0.955, 0.0), 0.0018 * h, 3);
+                bar(b, rim(k, r, 0.014 * h), rim(k, r * 0.955, 0.0), 0.0018 * h, 3);
+                if k & 1 == 0 {
+                    bar(b, at(0.0, if k & 2 == 0 { -0.02 } else { 0.02 } * h, hub), rim(k, r * 0.955, 0.0), 0.0007 * h + 0.05, 3);
+                }
+            }
+            for e in [-1.0f32, 1.0] {
+                for a in [-0.17f32, 0.17] {
+                    bar(b, at(0.0, e * 0.034 * h, hub), at(a * h, e * 0.20 * h, -3.0), 0.0085 * h, 8);
+                }
+            }
+            bar(b, at(0.0, -0.04 * h, hub), at(0.0, 0.04 * h, hub), 0.014 * h, 10);
+            for k in 0..n / 5 * 4 {
+                let t = TAU * k as f32 / (n / 5 * 4) as f32;
+                let p = at(r * 1.045 * cos(t), 0.0, hub + r * 1.045 * sin(t));
+                let g = 0.0135 * h;
+                b.ink(mat::TOWER, 0x4a5a66);
+                turned(b, p, &[(g * 0.5, -g), (g, -g * 0.4), (g, g * 0.4), (g * 0.5, g), (0.0, g * 1.05)], 6);
+            }
+        }
+        24 => sails(b, foot, h / 65.0, c, s),
+        25 => bowl(b, foot, h / 48.0, c, s),
+        26 => {
+            // Eight cups upon each other over a foot that gets narrower, and a needle.
+            let (u, w) = (at(1.0, 0.0, 0.0) - foot, at(0.0, 1.0, 0.0) - foot);
+            let k = h / 508.0;
+            // With its corners cut off.
+            let part = |b: &mut Bench, y0: f32, y1: f32, r0: f32, r1: f32| {
+                let g = |i: usize, r: f32| {
+                    let (a, e) = [(1.0f32, 0.72f32), (0.72, 1.0), (-0.72, 1.0), (-1.0, 0.72), (-1.0, -0.72), (-0.72, -1.0), (0.72, -1.0), (1.0, -0.72)][i & 7];
+                    u * (a * r) + w * (e * r)
+                };
+                for i in 0..8 {
+                    b.flat(foot + g(i + 1, r0 * k) + UP * (y0 * k), foot + g(i, r0 * k) + UP * (y0 * k), foot + g(i, r1 * k) + UP * (y1 * k), foot + g(i + 1, r1 * k) + UP * (y1 * k));
+                }
+                for i in 1..7 {
+                    b.tri(corner(foot + g(0, r1 * k) + UP * (y1 * k), UP, 0.5, 0.5), corner(foot + g(i, r1 * k) + UP * (y1 * k), UP, 0.5, 0.5), corner(foot + g(i + 1, r1 * k) + UP * (y1 * k), UP, 0.5, 0.5));
+                }
+            };
+            b.ink(mat::TOWER, color);
+            part(b, -4.0, 110.0, 32.0, 23.0);
+            for i in 0..8 {
+                let y = 112.0 + 34.0 * i as f32;
+                b.ink(mat::TOWER, color);
+                part(b, y, y + 31.5, 20.5, 25.6);
+                b.ink(mat::WORK, 0xa9b0a2);
+                part(b, y + 31.5, y + 34.0, 26.6, 21.0);
+            }
+            b.ink(mat::TOWER, color);
+            part(b, 384.0, 428.0, 16.0, 14.0);
+            b.ink(mat::WORK, 0xa9b0a2);
+            part(b, 428.0, 440.0, 11.5, 9.5);
+            part(b, 440.0, 451.0, 7.0, 6.0);
+            turned(b, foot, &[(3.2 * k, 451.0 * k), (2.4 * k, 480.0 * k), (0.4 * k, h)], 8);
+        }
+        27 => bascule(b, foot, c, s),
+        28 => {
+            // Three wings of round shafts, each shaft ending higher than the one before, round and round to a needle.
+            let k = h / 828.0;
+            let glass = |b: &mut Bench, p: V3, r: f32, y: f32| {
+                b.ink(mat::TOWER, color);
+                turned(b, p, &[(r * 1.04, -5.0), (r, y * 0.4), (r * 0.97, y)], 10);
+                b.ink(mat::WORK, 0xb4bac0);
+                turned(b, p, &[(r * 0.97, y), (r * 0.90, y + 3.5 * k), (0.0, y + 3.6 * k)], 10);
+            };
+            for i in 0..3 {
+                let t = TAU * i as f32 / 3.0;
+                for (j, (d, y)) in [(48.0f32, 95.0f32), (37.0, 205.0), (26.0, 335.0), (15.0, 470.0)].iter().enumerate() {
+                    glass(b, round(d * k, t, 0.0), (9.6 - 0.35 * j as f32) * k, (y + 42.0 * i as f32) * k);
+                }
+                // What joins the shafts of a wing.
+                b.ink(mat::TOWER, color);
+                let (u, w) = (round(1.0, t, 0.0) - foot, round(1.0, t + PI * 0.5, 0.0) - foot);
+                post(b, foot + u * (21.0 * k) - UP * 5.0, foot + u * (21.0 * k) + UP * ((90.0 + 42.0 * i as f32) * k), u * (24.0 * k), w * (7.0 * k), 1.0);
+            }
+            glass(b, foot, 11.5 * k, 590.0 * k);
+            b.ink(mat::WORK, 0xb4bac0);
+            turned(b, foot, &[(8.6 * k, 590.0 * k), (8.2 * k, 636.0 * k), (6.0 * k, 640.0 * k), (5.6 * k, 688.0 * k), (3.6 * k, 692.0 * k), (3.2 * k, 742.0 * k), (1.8 * k, 746.0 * k), (0.4 * k, h)], 10);
+        }
+        29 => {
+            // A needle of glass whose sides turn as they rise.
+            let n = 44;
+            let g = |i: i32, y: f32| {
+                let t = y / h;
+                let r = wide * (0.80 + 1.05 * t - 1.0 * t * t) * (1.0 - t * t * t * t) * if i & 1 == 0 { 1.0 } else { 0.80 };
+                round(max(r, 0.15), TAU * i as f32 / 10.0 + q[10] * TAU * t, y)
+            };
+            b.ink(mat::TOWER, color);
+            for k in 0..n {
+                let (y0, y1) = (h * k as f32 / n as f32, h * (k + 1) as f32 / n as f32);
+                for i in 0..10 {
+                    b.flat(g(i + 1, y0), g(i, y0), g(i, y1), g(i + 1, y1));
+                }
+            }
+        }
         _ => {}
+    }
+}
+
+/// A figure of copper with a torch, on a foot of stone. `k` is how large it is, one for that of New York.
+fn liberty(b: &mut Bench, foot: V3, k: f32, c: f32, s: f32) {
+    // Forwards, to its left, and up.
+    let at = |a: f32, e: f32, y: f32| foot + v3(a * c - e * s, 0.0, a * s + e * c) * k + UP * (y * k);
+    let (u, w) = (at(1.0, 0.0, 0.0) - foot, at(0.0, 1.0, 0.0) - foot);
+    b.ink(mat::WORK, 0xa79a86);
+    for t in 0..11 {
+        // A star of eleven points under everything.
+        let g = |i: i32| {
+            let a = TAU * i as f32 / 22.0;
+            let r = if i & 1 == 0 { 42.0 } else { 31.0 };
+            (r * cos(a), r * sin(a))
+        };
+        let (p, q, r) = (g(2 * t), g(2 * t + 1), g(2 * t + 2));
+        for (e, f) in [(p, q), (q, r)] {
+            b.flat(at(f.0, f.1, -3.0), at(e.0, e.1, -3.0), at(e.0, e.1, 9.0), at(f.0, f.1, 9.0));
+            b.tri(corner(at(0.0, 0.0, 9.0), UP, 0.0, 0.0), corner(at(e.0, e.1, 9.0), UP, 0.0, 0.0), corner(at(f.0, f.1, 9.0), UP, 0.0, 0.0));
+        }
+    }
+    post(b, at(0.0, 0.0, 9.0), at(0.0, 0.0, 19.0), u * 14.0, w * 14.0, 0.80);
+    post(b, at(0.0, 0.0, 19.0), at(0.0, 0.0, 43.0), u * 9.6, w * 9.6, 0.84);
+    post(b, at(0.0, 0.0, 43.0), at(0.0, 0.0, 47.0), u * 9.2, w * 9.2, 0.94);
+    b.ink(mat::WORK, 0x82ad9b);
+    // A robe in folds.
+    let robe = [(47.0f32, 5.3f32, 5.0f32), (52.0, 4.9, 4.8), (59.0, 4.2, 4.4), (66.0, 3.7, 4.1), (71.0, 3.3, 4.2), (74.6, 2.9, 4.3), (76.4, 1.9, 2.6), (77.4, 1.1, 1.2), (78.4, 1.0, 1.0)];
+    let g = |i: i32, r: &(f32, f32, f32)| {
+        let t = TAU * i as f32 / 24.0;
+        let f = 1.0 + 0.075 * cos(PI * i as f32) * smooth(76.0, 70.0, r.0);
+        at(r.1 * f * cos(t), r.2 * f * sin(t), r.0)
+    };
+    for j in 0..robe.len() - 1 {
+        for i in 0..24 {
+            b.flat(g(i + 1, &robe[j]), g(i, &robe[j]), g(i, &robe[j + 1]), g(i + 1, &robe[j + 1]));
+        }
+    }
+    b.ball(at(0.1, 0.0, 80.0), v3(1.75, 2.15, 1.75) * k, 7);
+    for i in 0..7 {
+        // The crown.
+        let t = PI * (i as f32 + 0.5) / 7.0;
+        bar(b, at(0.2, 1.7 * cos(t), 80.6 + 1.7 * sin(t)), at(0.6, 4.3 * cos(t), 80.6 + 4.0 * sin(t)), 0.24 * k, 3);
+    }
+    // The right arm holds the torch up, the left one a tablet.
+    b.rod(at(0.3, -3.4, 74.0), at(0.7, -4.6, 86.2), 1.35 * k, 0.8 * k, 8);
+    turned(b, at(0.7, -4.6, 0.0), &[(0.5 * k, 86.0 * k), (0.6 * k, 87.6 * k), (1.7 * k, 88.4 * k), (1.7 * k, 89.0 * k)], 10);
+    b.rod(at(0.4, 3.6, 74.0), at(2.6, 4.2, 67.6), 1.35 * k, 1.0 * k, 8);
+    post(b, at(3.3, 3.4, 66.0), at(2.6, 3.4, 73.0), u * 0.45, w * 2.0, 1.0);
+    b.ink(mat::LAMP, 0xd9a23c);
+    turned(b, at(0.7, -4.6, 0.0), &[(1.0 * k, 89.0 * k), (1.4 * k, 90.2 * k), (0.7 * k, 91.8 * k), (0.05 * k, 93.0 * k)], 8);
+}
+/// A figure with its arms spread wide, on a small foot.
+fn redeemer(b: &mut Bench, foot: V3, k: f32, c: f32, s: f32) {
+    let at = |a: f32, e: f32, y: f32| foot + v3(a * c - e * s, 0.0, a * s + e * c) * k + UP * (y * k);
+    let (u, w) = (at(1.0, 0.0, 0.0) - foot, at(0.0, 1.0, 0.0) - foot);
+    b.ink(mat::WORK, 0x8f8a80);
+    post(b, at(0.0, 0.0, -4.0), at(0.0, 0.0, 7.2), u * 4.2, w * 4.2, 0.74);
+    post(b, at(0.0, 0.0, 7.2), at(0.0, 0.0, 8.0), u * 3.5, w * 3.5, 1.0);
+    b.ink(mat::WORK, 0xd2cdc0);
+    let robe = [(8.0f32, 2.3f32, 2.9f32), (13.0, 2.0, 2.5), (20.0, 1.8, 2.3), (26.0, 1.8, 2.5), (30.0, 1.75, 2.9), (32.4, 1.4, 2.5), (33.4, 0.8, 1.1), (34.2, 0.75, 0.8)];
+    let g = |i: i32, r: &(f32, f32, f32)| {
+        let t = TAU * i as f32 / 20.0;
+        let f = 1.0 + 0.07 * cos(PI * i as f32) * smooth(31.0, 24.0, r.0);
+        at(r.1 * f * cos(t), r.2 * f * sin(t), r.0)
+    };
+    for j in 0..robe.len() - 1 {
+        for i in 0..20 {
+            b.flat(g(i + 1, &robe[j]), g(i, &robe[j]), g(i, &robe[j + 1]), g(i + 1, &robe[j + 1]));
+        }
+    }
+    b.ball(at(0.25, 0.0, 35.9), v3(1.35, 1.9, 1.35) * k, 7);
+    for e in [-1.0f32, 1.0] {
+        // Arms with wide sleeves.
+        post(b, at(0.0, e * 1.6, 31.2), at(0.0, e * 11.4, 31.5), u * 1.15, UP * (1.35 * k), 0.62);
+        post(b, at(0.0, e * 11.4, 31.5), at(0.1, e * 14.0, 31.4), u * 0.55, UP * (0.55 * k), 0.8);
+        let (p, q, r) = ((e * 2.0, 24.5), (e * 9.8, 30.7), (e * 2.0, 31.0));
+        for a in [-0.55f32, 0.55] {
+            let n = u.norm() * a.signum();
+            b.tri(corner(at(a, p.0, p.1), n, 0.0, 0.0), corner(at(a, q.0, q.1), n, 0.0, 0.0), corner(at(a, r.0, r.1), n, 0.0, 0.0));
+        }
+        b.flat(at(-0.55, p.0, p.1), at(0.55, p.0, p.1), at(0.55, q.0, q.1), at(-0.55, q.0, q.1));
+    }
+}
+/// Shells like sails in the wind, two rows of them on a wide foot by the water.
+fn sails(b: &mut Bench, foot: V3, k: f32, c: f32, s: f32) {
+    let at = |a: f32, e: f32, y: f32| foot + v3(a * c - e * s, 0.0, a * s + e * c) * k + UP * (y * k);
+    let (u, w) = (at(1.0, 0.0, 0.0) - foot, at(0.0, 1.0, 0.0) - foot);
+    b.ink(mat::WORK, 0xa8937c);
+    post(b, at(-2.0, 0.0, -9.0), at(-2.0, 0.0, 7.0), u * 92.0, w * 56.0, 0.98);
+    post(b, at(6.0, 0.0, 7.0), at(6.0, 0.0, 12.0), u * 74.0, w * 47.0, 0.96);
+    for i in 0..5 {
+        // Wide stairs on the land side.
+        post(b, at(-82.0 + 3.4 * i as f32, 0.0, 7.0 + i as f32), at(-82.0 + 3.4 * i as f32, 0.0, 8.0 + i as f32), u * 14.0, w * 40.0, 1.0);
+    }
+    // One shell: where its feet are, how far they stand from the middle, where its tip is and how high, and where it ends at the back.
+    let shell = |b: &mut Bench, mid: f32, x: f32, half: f32, tip: f32, high: f32, back: f32| {
+        let n = 8;
+        for e in [-1.0f32, 1.0] {
+            let (f, t, r) = (at(x, mid + e * half, 12.0), at(tip, mid, high), at(back, mid, 13.0));
+            let size = (t - f).len();
+            let out = ((t - f).cross(r - f)).norm();
+            let out = if out.dot(w) * e < 0.0 { -out } else { out };
+            let g = |i: i32, j: i32| {
+                let (p, q) = (i as f32 / n as f32, j as f32 / n as f32);
+                let o = 1.0 - p - q;
+                f * o + t * p + r * q + (out * 0.8 + UP * 0.35) * (size * 0.52 * (o * p + p * q * 0.9 + q * o * 0.7))
+            };
+            b.ink(mat::WORK, 0xe6e1d4);
+            for i in 0..n {
+                for j in 0..n - i {
+                    let tri = |b: &mut Bench, p: V3, q: V3, r: V3| {
+                        let m = (q - p).cross(r - p).norm();
+                        let m = if m.dot(out) < 0.0 { -m } else { m };
+                        b.tri(corner(p, m, 0.0, 0.0), corner(q, m, 0.0, 0.0), corner(r, m, 0.0, 0.0));
+                    };
+                    tri(b, g(i, j), g(i + 1, j), g(i, j + 1));
+                    if i + j < n - 1 {
+                        tri(b, g(i + 1, j), g(i + 1, j + 1), g(i, j + 1));
+                    }
+                }
+            }
+            // Dark glass in its mouth, a little way in.
+            b.ink(mat::TOWER, 0x3b4148);
+            let way = if tip > x { -1.0 } else { 1.0 };
+            for i in 0..n {
+                let (p, q) = (g(i, 0) + u * (way * 5.0), g(i + 1, 0) + u * (way * 5.0));
+                let m = |p: V3| {
+                    let o = (p - at(0.0, mid, 0.0)).dot(w) / w.dot(w);
+                    p - w * o
+                };
+                b.flat(p, m(p), m(q), q);
+            }
+        }
+    };
+    for (mid, z, x0) in [(-24.0f32, 1.0f32, 4.0f32), (24.0, 0.84, 0.0)] {
+        for (x, half, tip, high, back) in [(44.0f32, 15.0f32, 72.0f32, 33.0f32, 22.0f32), (22.0, 20.0, 50.0, 48.0, -6.0), (-8.0, 23.0, 24.0, 65.0, -40.0), (-38.0, 16.0, -62.0, 38.0, -14.0)] {
+            shell(b, mid, x0 + x * z, half * z, x0 + tip * z, 12.0 + (high - 12.0) * z, x0 + back * z);
+        }
+    }
+    shell(b, -40.0, -68.0, 7.0, -60.0, 25.0, -80.0);
+    shell(b, -40.0, -74.0, 7.0, -86.0, 23.0, -64.0);
+}
+/// An arena two thousand years old, whose outer wall stands on one side only.
+fn bowl(b: &mut Bench, foot: V3, k: f32, c: f32, s: f32) {
+    let at = |a: f32, e: f32, y: f32| foot + v3(a * c - e * s, 0.0, a * s + e * c) * k + UP * (y * k);
+    let n = 80;
+    let ring = |i: i32, a: f32, e: f32, y: f32| {
+        let t = TAU * i as f32 / n as f32;
+        at(a * cos(t), e * sin(t), y)
+    };
+    let whole = |i: i32| (i + n) % n > 6 && (i + n) % n < 43;
+    let stone = 0xbba583;
+    for i in 0..n {
+        let (a, e, top) = if whole(i) { (94.0f32, 78.0f32, 48.5f32) } else { (87.0, 71.0, 33.0 + 1.6 * (i & 1) as f32) };
+        b.ink(mat::WORK, stone);
+        b.flat(ring(i + 1, a, e, -4.0), ring(i, a, e, -4.0), ring(i, a, e, top), ring(i + 1, a, e, top));
+        b.flat(ring(i, a - 6.0, e - 6.0, 18.0), ring(i + 1, a - 6.0, e - 6.0, 18.0), ring(i + 1, a - 6.0, e - 6.0, top), ring(i, a - 6.0, e - 6.0, top));
+        b.flat(ring(i + 1, a, e, top), ring(i, a, e, top), ring(i, a - 6.0, e - 6.0, top), ring(i + 1, a - 6.0, e - 6.0, top));
+        if whole(i) != whole(i + 1) || whole(i) != whole(i - 1) {
+            for j in [i, i + 1] {
+                b.flat(ring(j, 94.0, 78.0, -4.0), ring(j, 80.0, 64.0, -4.0), ring(j, 80.0, 64.0, 40.0), ring(j, 94.0, 78.0, 48.5));
+            }
+        }
+        // Rows of seats down to the sand.
+        for (r0, y0, r1, y1, shade) in [(1.0f32, 31.0f32, 0.80f32, 21.0f32, 0xa8937a_u32), (0.80, 17.0, 0.60, 8.0, 0x9c8a72)] {
+            b.ink(mat::WORK, shade);
+            let (p, q) = (|r: f32| mix(43.0, 87.0, (r - 0.5) * 2.0), |r: f32| mix(27.0, 71.0, (r - 0.5) * 2.0));
+            b.flat(ring(i + 1, p(r0), q(r0), y0), ring(i, p(r0), q(r0), y0), ring(i, p(r1), q(r1), y1), ring(i + 1, p(r1), q(r1), y1));
+            b.flat(ring(i + 1, p(r1), q(r1), y1), ring(i, p(r1), q(r1), y1), ring(i, p(r1), q(r1), y1 - 6.0), ring(i + 1, p(r1), q(r1), y1 - 6.0));
+        }
+        b.ink(mat::WORK, 0xc2ab84);
+        b.tri(corner(at(0.0, 0.0, 2.0), UP, 0.0, 0.0), corner(ring(i, 54.0, 38.0, 2.0), UP, 0.0, 0.0), corner(ring(i + 1, 54.0, 38.0, 2.0), UP, 0.0, 0.0));
+        // Arches, one row over the other.
+        b.ink(mat::WORK, 0x2b241d);
+        for row in 0..if whole(i) { 4 } else { 2 } {
+            let y = 1.0 + 11.6 * row as f32;
+            let (t0, t1, high) = if row == 3 { (0.38f32, 0.62f32, 3.0f32) } else { (0.22, 0.78, 6.4) };
+            let y = if row == 3 { y + 4.0 } else { y };
+            let g = |t: f32, y: f32| {
+                let p = mix3(ring(i, a, e, y), ring(i + 1, a, e, y), t);
+                p + (p - at(0.0, 0.0, y)).norm() * (0.25 * k)
+            };
+            b.flat(g(t1, y), g(t0, y), g(t0, y + high), g(t1, y + high));
+            if row < 3 {
+                let m = (t0 + t1) * 0.5;
+                b.flat(g(t1, y + high), g(t0, y + high), g(mix(t0, m, 0.55), y + high + 1.9), g(mix(t1, m, 0.55), y + high + 1.9));
+            }
+        }
+    }
+}
+/// Two towers like those of a castle in the river, with a road between them that can be opened.
+fn bascule(b: &mut Bench, foot: V3, c: f32, s: f32) {
+    let at = |a: f32, e: f32, y: f32| foot + v3(a * c - e * s, y, a * s + e * c);
+    let (u, w) = (at(1.0, 0.0, 0.0) - foot, at(0.0, 1.0, 0.0) - foot);
+    let (stone, blue) = (0xb5a88f, 0x86adc4);
+    for x in [-1.0f32, 1.0] {
+        let m = 41.0 * x;
+        b.ink(mat::WORK, 0x8d8779);
+        post(b, at(m, 0.0, -14.0), at(m, 0.0, 7.0), u * 11.0, w * 19.0, 0.94);
+        b.ink(mat::WORK, stone);
+        // The road goes through its middle.
+        for e in [-1.0f32, 1.0] {
+            post(b, at(m, e * 7.6, 7.0), at(m, e * 7.6, 20.0), u * 6.4, w * 2.6, 1.0);
+        }
+        post(b, at(m, 0.0, 20.0), at(m, 0.0, 46.0), u * 6.4, w * 10.2, 1.0);
+        post(b, at(m, 0.0, 46.0), at(m, 0.0, 47.4), u * 7.0, w * 10.8, 1.0);
+        b.ink(mat::WORK, 0x4f5a63);
+        post(b, at(m, 0.0, 47.4), at(m, 0.0, 60.0), u * 5.2, w * 8.8, 0.22);
+        b.ink(mat::WORK, 0xc9a24a);
+        bar(b, at(m, 0.0, 60.0), at(m, 0.0, 65.0), 0.3, 4);
+        for (p, q) in [(1.0f32, 1.0f32), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            // Small round towers on its corners.
+            let e = at(m + p * 6.2, q * 10.0, 0.0);
+            b.ink(mat::WORK, stone);
+            turned(b, e, &[(1.7, 7.0), (1.7, 51.0), (2.0, 51.5)], 8);
+            b.ink(mat::WORK, 0x4f5a63);
+            turned(b, e, &[(2.0, 51.5), (0.1, 59.0)], 8);
+        }
+        // Windows.
+        b.ink(mat::WORK, 0x2d2f33);
+        for f in [-1.0f32, 1.0] {
+            for j in 0..3 {
+                for i in -1..=1 {
+                    let (y, e) = (23.0 + 7.6 * j as f32, i as f32 * 5.0);
+                    let p = |e: f32, y: f32| at(m + f * 6.5, e, y);
+                    b.flat(p(e - 1.1, y), p(e + 1.1, y), p(e + 1.1, y + 4.4), p(e - 1.1, y + 4.4));
+                }
+            }
+        }
+        // The last tower on the bank, and chains to it.
+        let far = 123.0 * x;
+        b.ink(mat::WORK, stone);
+        for e in [-1.0f32, 1.0] {
+            post(b, at(far, e * 9.0, -8.0), at(far, e * 9.0, 21.0), u * 3.6, w * 2.4, 1.0);
+            b.ink(mat::WORK, 0x4f5a63);
+            post(b, at(far, e * 9.0, 21.0), at(far, e * 9.0, 26.0), u * 3.6, w * 2.4, 0.1);
+            b.ink(mat::WORK, blue);
+            let hang = |t: f32| (mix(m + x * 6.0, far, t), mix(38.0, 19.0, t) - 4.0 * 9.0 * t * (1.0 - t));
+            for i in 0..12 {
+                let (p, q) = (hang(i as f32 / 12.0), hang((i + 1) as f32 / 12.0));
+                bar(b, at(p.0, e * 8.6, p.1), at(q.0, e * 8.6, q.1), 0.55, 4);
+                bar(b, at(p.0, e * 8.6, p.1), at(p.0, e * 8.6, 10.0), 0.14, 3);
+            }
+            b.ink(mat::WORK, stone);
+        }
+    }
+    b.ink(mat::WORK, blue);
+    for e in [-6.4f32, 6.4] {
+        // Walks high over the road.
+        for y in [40.0f32, 44.4] {
+            post(b, at(-35.0, e, y), at(35.0, e, y), w * 1.7, UP * 0.4, 1.0);
+        }
+        for i in 0..14 {
+            let (p, q) = (-35.0 + 5.0 * i as f32, -30.0 + 5.0 * i as f32);
+            for f in [-1.6f32, 1.6] {
+                bar(b, at(p, e + f, 40.0), at(q, e + f, 44.4), 0.2, 3);
+                bar(b, at(q, e + f, 40.0), at(p, e + f, 44.4), 0.2, 3);
+            }
+        }
+    }
+    // The two leaves of the road, and what holds them.
+    for e in [-8.2f32, 8.2] {
+        post(b, at(-31.0, e, 7.4), at(31.0, e, 7.4), w * 0.5, UP * 1.5, 1.0);
     }
 }
 
