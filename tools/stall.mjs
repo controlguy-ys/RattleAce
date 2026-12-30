@@ -1,5 +1,5 @@
 // stall.mjs [NUMBER..] : lets each type get too slow, flying level and straight up, and sees whether it falls, how far, and whether it catches itself
-import { core } from './core.mjs'; import { JETS } from '../web/v22/text.js'; const NAME = JETS.map(j => j.join(' ')), g = await core(), r = g.report, I = g.input; let bad = 0;
+import { core } from './core.mjs'; import { JETS } from '../web/v23/text.js'; const NAME = JETS.map(j => j.join(' ')), g = await core(), r = g.report, I = g.input; let bad = 0;
 const step = () => { g.call('step', 16667); g.call('stage', 64, 36, 64, 36, 32); }, nose = () => Math.asin(Math.max(-1, Math.min(1, -r[83]))) * 57.3;
 for (const k of (process.argv.length > 2 ? process.argv.slice(2).map(Number) : NAME.map((_, i) => i).filter(i => i !== 10))) {
   g.jet = k; const out = []; let ok = true;

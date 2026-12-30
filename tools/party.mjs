@@ -1,6 +1,6 @@
 // party.mjs MISSION HARD PLAYERS [-v] : so many games fly one mission together, each with its own pilot, over a line that is late and loses messages.
 // LATE=150 and SHAKE=30 are milliseconds, LOSS=5 in a hundred, VARY=n another flight, LEAVE=s lets the chief go away after so many seconds, SAME=1 gives all the same aircraft
-import { makeSorties } from '../web/v22/sortie.js'; import { core } from './core.mjs'; import { pilot } from './pilot.mjs';
+import { makeSorties } from '../web/v23/sortie.js'; import { core } from './core.mjs'; import { pilot } from './pilot.mjs';
 const E = (k, d) => +(process.env[k] ?? d), [mission, hard, many] = process.argv.slice(2).map(Number), loud = process.argv.includes('-v'), LATE = E('LATE', 150), SHAKE = E('SHAKE', 30), LOSS = E('LOSS', 5) / 100, VARY = E('VARY', 1), LEAVE = E('LEAVE', 1e9), DT = 16667;
 let seed = 12345 + VARY * 7919; const rnd = () => { seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0; return (seed >>> 0) / 4294967296; };
 const all = [await core()]; while (all.length < many) all.push(await core({ like: all[0] }));
