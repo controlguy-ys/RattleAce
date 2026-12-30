@@ -1,7 +1,7 @@
 // Loads the game without a picture, for tests on the command line. SEED=n takes another island, and JET=n another
 // aircraft, counted as in src/hangar.rs. With `bare` only the land is made. `like` copies the world of a game that is
 // there already, which is much quicker than making it again.
-import fs from 'node:fs'; import { wrap } from '../web/v21/core.js';
+import fs from 'node:fs'; import { wrap } from '../web/v22/core.js';
 let mod; export async function core({ seed = +(process.env.SEED ?? 0), jet = +(process.env.JET ?? 3), bare = false, like = null } = {}) {
   mod ??= await WebAssembly.compile(fs.readFileSync(process.env.WASM ?? 'out/ace.wasm')); const x = (await WebAssembly.instantiate(mod, { env: { panic: i => { throw new Error('rattle panic ' + i); } } })).exports, base = Math.ceil(x.heapBase.value / 4096) * 4096;
   x.memory.grow(Math.ceil((base + Number(x.size()) - x.memory.buffer.byteLength) / 65536) + 1);

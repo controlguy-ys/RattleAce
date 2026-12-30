@@ -59,10 +59,10 @@ pub struct World {
     pub kinds: [u32; jet::MOST],
     /// The weather that the page asks for: 0 as the flight has it, 1 dry, 2 rain, 3 a storm.
     pub weather: u32,
-    /// A mission for a real place, laid out by web/v21/sortie.js: its number, how many posts, fighters at first and
+    /// A mission for a real place, laid out by web/v22/sortie.js: its number, how many posts, fighters at first and
     /// later, where it is about (5..8), where one begins in the air and which way (8..12), how many cruise missiles,
     /// the sun and clouds and night (13..17), whence the missiles come; from 24 on six numbers for each post. With 99 as
-    /// its number a free flight begins in the air at that place and in that light, as web/v21/cities.js has it.
+    /// its number a free flight begins in the air at that place and in that light, as web/v22/cities.js has it.
     pub plan: [f32; 260],
     pub game: game::Game,
     /// How things stood half way through the mission.
@@ -212,7 +212,7 @@ pub fn api_hear(w: &mut World, n: u32) {
 pub fn api_dress(w: &mut World, mine: u32, mission: u32) -> u32 {
     scene::dress(w, mine, mission)
 }
-/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v21/core.js for the order.
+/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v22/core.js for the order.
 #[inline(never)]
 pub fn api_type(_w: &mut World, k: u32, what: u32) -> i32 {
     let (p, s) = (hangar::plan(k), hangar::spec(k));

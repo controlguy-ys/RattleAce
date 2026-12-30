@@ -166,7 +166,7 @@ fn wisps(w: &World, x: f32, y: f32, z: f32) -> f32 {
 
 /// How thick the clouds are at a place in the world, `h` of the way up in their layer.
 #[inline(always)]
-pub fn density(w: &World, p: V3, h: f32, fine: bool) -> f32 {
+pub fn density(w: &World, p: V3, h: f32, fine: bool, close: f32) -> f32 {
     if h <= 0.0 || h >= 1.0 {
         return 0.0;
     }
@@ -175,7 +175,7 @@ pub fn density(w: &World, p: V3, h: f32, fine: bool) -> f32 {
     // The weather: where clouds gather, and how high they grow.
     let a = bulges(w, x * (1.0 / 41000.0) + 0.37, 0.21, z * (1.0 / 41000.0));
     let b = bulges(w, x * (1.0 / 15500.0), 0.63, z * (1.0 / 15500.0) + 0.11);
-    let cover = sat((a * 0.62 + b * 0.50 - 0.50) * 3.0 + w.live.cover * 2.5);
+    let cover = sat((a * 0.62 + b * 0.50 - 0.520 + 0.022 * w.live.wet) * 3.0 + w.live.cover * 2.5);
     if cover <= 0.01 {
         return 0.0;
     }
@@ -190,7 +190,9 @@ pub fn density(w: &World, p: V3, h: f32, fine: bool) -> f32 {
         return 0.0;
     }
     if !fine {
-        return sat(d * 2.6 - 0.10) * mix(0.4, 1.0, smooth(0.0, 0.4, h)) + 0.001;
+        // About what the gaps leave of it, for shadows and for clouds far away.
+        let d = sat(d * 2.4 - mix(0.24, 0.10, w.live.wet));
+        return d * mix(0.4, 1.0, smooth(0.0, 0.4, h)) + 0.001;
     }
     // Lumps upon lumps. The two sizes lie askew, so that nobody sees them repeat.
     let m = bulges(w, x * (1.0 / 2300.0) + z * (1.0 / 5200.0), p.y * (1.0 / 2300.0), z * (1.0 / 2300.0) - x * (1.0 / 5200.0));
@@ -198,10 +200,18 @@ pub fn density(w: &World, p: V3, h: f32, fine: bool) -> f32 {
     let e = (1.0 - m) * 0.60 + (1.0 - n) * 0.40;
     // Wispy below, and round like cauliflower above.
     let e = mix((1.0 - e) * 0.8, e, smooth(0.02, 0.16, h));
-    let d = d - sat((e - 0.36) * 2.0) * 0.42 * (1.0 - sat(d * 1.6) * 0.8);
-    sat(d * mix(3.0, 9.0, smooth(0.03, 0.18, h))) * mix(0.4, 1.0, smooth(0.0, 0.4, h))
+    // They eat deep into it, so that light and sky come through between the heaps. Only rain clouds stay closed.
+    let mut d = d - sat((e - 0.30) * 1.8) * mix(0.60, 0.38, w.live.wet) * (1.0 - sat(d * 1.25) * 0.72);
+    if close > 0.0 && d > 0.0 && d < 0.40 {
+        // Near the eye the rim frays out into shreds, drawn along by the lumps.
+        let g = wisps(w, (x * 0.62 - z * 0.78) * (1.0 / 126.0) + n * 0.9, p.y * (1.0 / 104.0) + m * 0.8, (z * 0.62 + x * 0.78) * (1.0 / 126.0) + n * 0.6);
+        d -= (1.0 - g) * 0.26 * close * smooth(0.40, 0.03, d);
+    }
+    // Thin at the rim, and only well inside as thick as it gets.
+    let d = sat(d * mix(2.2, 3.2, smooth(0.03, 0.18, h)) * (1.0 + 1.2 * w.live.wet));
+    d * mix(0.16 + 0.84 * d, 1.5, w.live.wet) * (0.62 + 0.38 * n) * mix(0.4, 1.0, smooth(0.0, 0.4, h))
 }
-const THICK: f32 = 0.075;
+const THICK: f32 = 0.040;
 
 /// The share of sunlight that clouds let through to a place in the world.
 #[inline(always)]
@@ -215,12 +225,12 @@ pub fn overcast(w: &World, p: V3) -> f32 {
         let h = 0.14 + 0.20 * k as f32;
         let y = FLOOR + (ROOF - FLOOR) * h;
         if y > p.y {
-            sum += density(w, p + s * ((y - p.y) / s.y), h, false);
+            sum += density(w, p + s * ((y - p.y) / s.y), h, false, 0.0);
         }
         k += 1;
     }
     let far = (ROOF - FLOOR) * 0.20 / max(s.y, 0.18);
-    0.06 + 0.94 * gpu_exp(-sum * far * THICK * 0.55)
+    0.08 + 0.92 * gpu_exp(-sum * far * THICK * 0.60)
 }
 
 #[inline(always)]
@@ -255,7 +265,7 @@ pub fn follow(w: &World, d: V3, far: f32, dice: f32, steps: u32) -> (V3, f32, f3
     // A short way, to something close by in a cloud, is cut in three; a long one gets longer steps farther out.
     let short = t1 - t0 < 160.0;
     let third = (t1 - t0) * 0.34;
-    let step = |t: f32| if short { third } else { 15.0 + t * 0.0080 };
+    let step = |t: f32| if short { third } else { 17.0 + t * 0.0085 };
     // As far as a long step, or the steps would show as ripples.
     t += step(t) * dice * if short { 1.0 } else { 5.0 };
     // How many more short steps it takes before it dares long ones again.
@@ -270,7 +280,7 @@ pub fn follow(w: &World, d: V3, far: f32, dice: f32, steps: u32) -> (V3, f32, f3
         let y = p.y + t * t * crate::land::ROUND;
         let h = (y - FLOOR) / (ROOF - FLOOR);
         if inside == 0 {
-            if density(w, v3(p.x, y, p.z), h, false) > 0.0 {
+            if density(w, v3(p.x, y, p.z), h, false, 0.0) > 0.0 {
                 // Back to where the cloud may have begun.
                 inside = 8;
                 t = max(t - dt * 4.4, t0);
@@ -280,21 +290,21 @@ pub fn follow(w: &World, d: V3, far: f32, dice: f32, steps: u32) -> (V3, f32, f3
             continue;
         }
         // Close to the eye it is thinner than it should be, so that nobody loses sight of his own wings.
-        let v = density(w, v3(p.x, y, p.z), h, t < 26000.0) * mix(0.22, 1.0, smooth(8.0, 150.0, t));
+        let v = density(w, v3(p.x, y, p.z), h, t < 26000.0, smooth(5200.0, 1800.0, t)) * mix(0.30, 1.0, smooth(8.0, 150.0, t));
         if v > 0.004 {
             // How much cloud lies between here and the sun.
             let (mut deep, mut j, mut reach) = (0.0, 0, 38.0);
             let mut q = p;
             while j < 5 {
                 q = q + sun * reach;
-                deep += density(w, q, (q.y + t * t * crate::land::ROUND - FLOOR) / (ROOF - FLOOR), j < 2 && t < 9000.0) * reach;
+                deep += density(w, q, (q.y + t * t * crate::land::ROUND - FLOOR) / (ROOF - FLOOR), j < 2 && t < 9000.0, 0.0) * reach;
                 reach *= 1.95;
                 j += 1;
             }
             let deep = deep * THICK * 1.25;
             // Light that has bounced once, twice and three times.
             let glow = gpu_exp(-deep) * (lobe(c, 0.80) * 0.45 + lobe(c, -0.18) * 0.55) + gpu_exp(-deep * 0.20) * (lobe(c * 0.9, 0.42) * 0.42 + 0.0795775 * 0.14) + 0.0795775 * 0.62 / (1.0 + deep * 0.085);
-            let dark = 1.0 - 0.72 * gpu_exp(-v * 26.0 - deep * 2.0);
+            let dark = 1.0 - 0.46 * gpu_exp(-v * 26.0 - deep * 2.0);
             let s = w.live.sunny * (glow * dark * 2.2) + (w.live.sky_up * (0.40 + 0.60 * h) + w.live.sky_low * (0.50 * (1.0 - h))) * (0.52 * (0.50 + 0.50 * gpu_exp(-deep * 0.12)));
             let gone = gpu_exp(-v * dt * THICK);
             light = light + s * (left * (1.0 - gone));
