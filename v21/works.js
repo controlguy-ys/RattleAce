@@ -7,16 +7,21 @@ const near = (list, lat, lon, reach) => list.flatMap(q => { let d = q[1] - lon; 
 // ---- towers. What the map has of one is taken out of the houses, since a lattice has no walls.
 export function towers(plots, lat, lon, reach) {
   const list = near(TOWERS, lat, lon, reach - 120).map(({ x, z, q: [, , kind, h, up, wide, ink, ball] }) => ({ x, z, kind, h, up, wide, ink, ball }));
+  // How far around a single one what the map has is taken out, and from which height on.
+  const ROOM = { 10: [18, 0], 11: [45, 0], 12: [16, 0], 13: [85, 20], 14: [105, 0], 15: [112, 0], 16: [50, 60], 17: [140, 24], 18: [105, 60], 19: [60, 60] };
   for (const t of list) {
+    if (t.kind > 9) { const [r, from] = ROOM[t.kind]; plots = plots.filter(q => Math.hypot(q.x - t.x, q.z - t.z) > r || q.high < from && q.base < 8 || t.kind === 17 && q.base === 0 && q.area > 400); continue; }
     if (![3, 8, 9].includes(t.kind)) { let best = null; for (const q of plots) { const d = Math.hypot(q.x - t.x, q.z - t.z); if (d < 95 && (q.known && q.high > .4 * t.h || q.base > .2 * t.h) && (!best || d < best.d)) best = { d, q }; } if (best) [t.x, t.z] = [best.q.x, best.q.z]; }
     const r = t.kind === 9 ? .8 * t.h : t.kind === 8 ? .55 * t.h : t.kind === 3 ? 10 : clamp(t.h * .11, 16, 46);
-    plots = plots.filter(q => { const d = Math.hypot(q.x - t.x, q.z - t.z); return d > r || !(t.kind === 9 || q.known && q.high > .22 * t.h || q.base > .1 * t.h || t.kind !== 8 && q.area < 900); });
+    plots = plots.filter(q => { const d = Math.hypot(q.x - t.x, q.z - t.z); return d > r || !(t.kind === 9 || t.kind === 8 || q.known && q.high > .22 * t.h || q.base > .1 * t.h || q.area < 900); });
   }
   return { list, plots };
 }
 // A tower as a record, and the boxes that one runs into.
 export function tower(t, ground, block) {
-  const y = Math.max(ground(t.x, t.z), 0), { h, kind } = t, turn = [8, 9].includes(kind) ? 0 : (t.x * .37 + t.z * .73) % 1.57, c = Math.cos(turn), s = Math.sin(turn), up = t.up * h, wide = t.wide * h;
+  // The figure over Rio stands on the very top, wherever the heights have that.
+  if (t.kind === 12) { let top = -1e9, at = null; for (let a = -240; a <= 240; a += 12) for (let b = -240; b <= 240; b += 12) { const v = ground(t.x + a, t.z + b); if (v > top) { top = v; at = [t.x + a, t.z + b]; } } [t.x, t.z] = at; }
+  const y = Math.max(ground(t.x, t.z), 0), { h, kind } = t, turn = kind > 9 ? (t.ball - 90) * Math.PI / 180 : [8, 9].includes(kind) ? 0 : (t.x * .37 + t.z * .73) % 1.57, c = Math.cos(turn), s = Math.sin(turn), up = t.up * h, wide = t.wide * h;
   const box = (r, lo, hi, a = 0, e = 0, k = r) => block(t.x + a * c - e * s, t.z + a * s + e * c, r, k, c, s, y + lo, y + hi), stack = (n, lo, hi, r) => { for (let k = 0; k < n; k++) { const [a, b] = [mix(lo, hi, k / n), mix(lo, hi, (k + 1) / n)]; box(Math.max(r((a + b) / 2), 1), a - (k ? 0 : 5), b); } };
   if (kind === 1) stack(9, 0, h, e => e > h * .9 ? .004 * h : .128 * h * Math.exp(-e / h * 4.6) + .0065 * h), up && box(wide, up - wide * .4, up + wide * .4);
   if (kind === 2) { const end = up + (h - up) * .3; stack(5, 0, end, e => h * (.0095 + .0075 * (1 - e / h) + .02 * Math.exp(-e / h * 9))); box(h * .008, end, h); const tall = t.ball ? wide : Math.min(wide * 1.5, h * .11) * .6; box(wide * .88, up - tall, up + tall); }
@@ -27,7 +32,17 @@ export function tower(t, ground, block) {
   if (kind === 7) box(.032 * h, 0, up), box(wide * .88, up - .02 * h, up + .045 * h), box(.01 * h, up, h);
   if (kind === 8) for (let k = 0; k < 24; k++) { const at = v => { const x = 2 * v - 1, e = q => Math.cosh(3 * q); return [x * h * .475, h * .987 * (1 - (e(x) - e(0)) / (e(1) - e(0)))]; }, [a, b] = [at(k / 24), at((k + 1) / 24)], m = Math.abs(2 * (k + .5) / 24 - 1) ** 3, r = h * mix(.0165, .05, m) * .4; box(r, Math.min(a[1], b[1]) - r, Math.max(a[1], b[1]) + r, 0, (a[0] + b[0]) / 2, Math.abs(a[0] - b[0]) / 2 + r * .3); }
   if (kind === 9) stack(9, 0, h, e => .787 * (h - e));
-  return [10 + kind, t.x, t.z, c, s, 0, 0, y, 0, y + h, t.up, t.wide, t.ball, 0, 0, 0, t.ink];
+  if (kind === 10) stack(3, 0, h, e => h * (.05 - .018 * e / h));
+  if (kind === 11) { const k = h / 93; box(32 * k, 0, 9 * k); box(12 * k, 9 * k, 19 * k); box(8.8 * k, 19 * k, 47 * k); box(4 * k, 47 * k, 76 * k); box(1.8 * k, 76 * k, 82 * k); box(1.2 * k, 74 * k, h, .6 * k, -4.4 * k); }
+  if (kind === 12) { const k = h / 38; box(3.4 * k, 0, 8 * k); box(2.2 * k, 8 * k, 34 * k); box(1.3 * k, 34 * k, h); box(1 * k, 30 * k, 32.6 * k, 0, 0, 14 * k); }
+  if (kind === 13) { const r = .47 * h, y0 = h - r; for (let k = 0; k < 24; k++) { const a = (k + .5) / 24 * Math.PI * 2; box(.066 * h, y0 + r * Math.sin(a) - .062 * h, y0 + r * Math.sin(a) + .062 * h, r * Math.cos(a), 0, .024 * h); } for (const a of [-1, 1]) for (const e of [-1, 1]) box(.05 * h, 0, y0 * .5, a * .13 * h, e * .15 * h, .04 * h); box(.03 * h, y0 * .5, y0, 0, 0, .1 * h); }
+  if (kind === 14) { box(90, -9, 7, -2, 0, 55); box(72, 7, 13, 6, 0, 46); for (const [e, z] of [[-24, 1], [24, .84]]) for (const [a, y, w] of [[50, 26, 10], [26, 40, 12], [0, 56, 14], [-46, 30, 11]]) box(13 * z, 12, 12 + (y - 12) * z, a * z, e, w * z); }
+  if (kind === 15) for (let k = 0; k < 32; k++) { const a = (k + .5) / 32 * Math.PI * 2, top = k > 2 && k < 17; box(9, 0, top ? 48 : 33, 86 * Math.cos(a), 70 * Math.sin(a), 9); }
+  if (kind === 16) box(.056 * h, 0, .22 * h), box(.049 * h, .22 * h, .755 * h), box(.03 * h, .755 * h, .865 * h), box(.006 * h, .865 * h, h);
+  if (kind === 17) for (const x of [-1, 1]) { box(11, -14, 7, 41 * x, 0, 19); for (const e of [-7.6, 7.6]) box(6.4, 7, 20, 41 * x, e, 2.6); box(6.6, 20, 48, 41 * x, 0, 10.4); box(3.4, 48, 60, 41 * x, 0, 5.4); for (const e of [-9, 9]) box(3.6, -8, 24, 123 * x, e, 2.4); box(35, 39.4, 45, 0, 6.4 * x, 1.8); }
+  if (kind === 18) { const k = h / 828; box(10.5 * k, 0, 590 * k); box(7 * k, 590 * k, 640 * k); box(4.8 * k, 640 * k, 690 * k); box(2.6 * k, 690 * k, h); for (let i = 0; i < 3; i++) for (const [d, v] of [[48, 95], [37, 205], [26, 335], [15, 470]]) { const a = Math.PI * 2 * i / 3; box(8.6 * k, 0, (v + 42 * i) * k, d * k * Math.cos(a), d * k * Math.sin(a)); } }
+  if (kind === 19) stack(8, 0, h, e => { const v = e / h; return wide * (.8 + 1.05 * v - v * v) * (1 - v ** 4) * .82; });
+  return [10 + kind, t.x, t.z, c, s, 0, 0, y, 0, y + h, t.up, t.wide, kind > 9 ? 0 : t.ball, 0, 0, 0, t.ink];
 }
 
 // ---- bridges. `lines` are those of the map, each with `at`: points with x, z, how far along they are and how high
@@ -37,7 +52,7 @@ export function spans(lines, plots, lat, lon, ground, reach, block) {
   // The nearest place on a line: how far away, how far along, and how far to its side.
   const on = (l, x, z) => { let best = { d: 1e9 }; for (let i = 1; i < l.at.length; i++) { const [p, q] = [l.at[i - 1], l.at[i]], dx = q[0] - p[0], dz = q[1] - p[1], n = Math.hypot(dx, dz) || 1, t = clamp(((x - p[0]) * dx + (z - p[1]) * dz) / (n * n), 0, 1), d = Math.hypot(x - p[0] - dx * t, z - p[1] - dz * t); if (d < best.d) best = { d, s: mix(p[2], q[2], t), o: ((z - p[1]) * dx - (x - p[0]) * dz) / n }; } return best; };
   for (const { x, z, q: [, , code, main, high, clear, ink] } of near(BRIDGES, lat, lon, reach - 60).sort((a, b) => b.q[3] - a.q[3])) {
-    const kind = code % 10, one = code % 20 > 10, stone = code >= 20; let l = null, best = 1e9, span = main;
+    const kind = code % 10, one = code % 20 > 10, stone = code % 40 >= 20; let l = null, best = 1e9, span = main;
     for (const e of lines) { if (e.drop || e.long < .5 * span) continue; const q = on(e, x, z), worth = q.d + Math.max(0, 1.1 - e.long / span) * 300 - Math.min(e.wide, 20); if (q.d < clamp(span * .3, 90, 260) && worth < best) { best = worth; l = e; } }
     if (!l) continue; const L = l.at.at(-1)[2], wet = s => ground(...place(l, s)) < 0; let s0 = on(l, x, z).s; if (L < span * 1.08) span = L * .92; let half = span / 2;
     // The middle of the main span is over the middle of the water, unless there is far more water than that.
@@ -62,8 +77,8 @@ export function spans(lines, plots, lat, lon, ground, reach, block) {
       if (f) for (const e of m.at) if (!fixed.includes(e)) for (const k of fixed) e[3] = Math.max(e[3], k[3] - .065 * Math.abs(e[2] - k[2]));
     }
     (l.taken ??= []).push([sa - ra, sb + rb]); let lo = Math.min(...keep.map(k => k.o - k.m.wide / 2)), hi = Math.max(...keep.map(k => k.o + k.m.wide / 2));
-    // ---- the record. With one tower it begins at the one nearer to the bank
-    const flip = one && span >= 200 && ground(...place(l, sb)) > ground(...place(l, sa)); if (flip) [sa, sb, lo, hi] = [sb, sa, -hi, -lo]; const far = (s, r) => flip ? s + r : s - r, ea = far(sa, flip ? reachOf(L - sa, back) : ra), eb = flip ? sb : sb + rb, [a, b, pa, pb] = [sa, sb, ea, eb].map(s => place(l, s)), foot = p => { const y = ground(...p); return y < 0 ? -12 : y - 3; }, high_ = (s, p) => s < 0 || s > L ? Math.max(ground(...p), 0) + .6 : Y(s), fa = foot(a), fb = foot(b);
+    // ---- the record. With one tower it begins at the end that lies higher, or at the other one if the table says so
+    const flip = one && span >= 200 && ground(...place(l, sb)) > ground(...place(l, sa)) !== code >= 40; if (flip) [sa, sb, lo, hi] = [sb, sa, -hi, -lo]; const far = (s, r) => flip ? s + r : s - r, ea = far(sa, flip ? reachOf(L - sa, back) : ra), eb = flip ? sb : sb + rb, [a, b, pa, pb] = [sa, sb, ea, eb].map(s => place(l, s)), foot = p => { const y = ground(...p); return y < 0 ? -12 : y - 3; }, high_ = (s, p) => s < 0 || s > L ? Math.max(ground(...p), 0) + .6 : Y(s), fa = foot(a), fb = foot(b);
     out.push([kind, ...a, ...b, Y(sa), Y(sb), fa, fb, top, lo, hi, high_(ea, pa), high_(eb, pb), one ? 1 : 0, stone ? 1 : 0, ink, ...pa, ...pb]);
     // ---- and what one runs into
     const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, c = (b[0] - a[0]) / d, s = (b[1] - a[1]) / d, box = (t, o, hx, hz, y0, y1) => block(mix(a[0], b[0], t) - s * o, mix(a[1], b[1], t) + c * o, hx, hz, c, s, y0, y1), mid = (lo + hi) / 2, wide = hi - lo;

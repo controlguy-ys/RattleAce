@@ -60,6 +60,24 @@ export function guess(plots, lat, lon) {
     if (long > 34 && wide > 8 && wide < 22 && long / wide > 2.6) { h = east ? 34 + 34 * luck : 13 + 12 * luck; if (east && !q.ink) q.ink = FLATS[Math.floor(luck * 97) % FLATS.length]; } if (near && q.area > 110) h = h * .55 + near * (.75 + .5 * luck) * .45; q.high = Math.max(3, h);
   }
 }
+// Many a famous house is drawn twice: once as a whole, as high as its needle, and once part by part. The whole would hide
+// the parts, so it goes, or is cut down to where they begin when they do not cover its foot.
+export function husks(plots) {
+  const cells = new Map(), key = (x, z) => Math.floor(x / 64) * 4096 + Math.floor(z / 64), same = new Set(); plots = plots.filter(q => { const k = `${q.x.toFixed(1)} ${q.z.toFixed(1)} ${q.area.toFixed(0)} ${q.base} ${q.high}`; return !same.has(k) && same.add(k); }); for (const q of plots) { const k = key(q.x, q.z), l = cells.get(k); if (l) l.push(q); else cells.set(k, [q]); }
+  const inside = (m, x, z) => { let on = false; for (let i = 0, j = m.length - 2; i < m.length; j = i, i += 2) if (m[i + 1] > z !== m[j + 1] > z && x < (m[j] - m[i]) * (z - m[i + 1]) / (m[j + 1] - m[i + 1]) + m[i]) on = !on; return on; };
+  return plots.filter(q => {
+    if (q.base > 0 || !q.known || q.high < 25 || q.area < 120) return true; const r = Math.hypot(q.hx, q.hz); let n = 0, low = 0, top = 0, least = 1e9;
+    for (let a = Math.floor((q.x - r) / 64); a <= Math.floor((q.x + r) / 64); a++) for (let b = Math.floor((q.z - r) / 64); b <= Math.floor((q.z + r) / 64); b++) for (const p of cells.get(a * 4096 + b) ?? []) { if (p === q || p.area > .95 * q.area || !p.known || !inside(q.ring, p.x, p.z)) continue; n++; top = Math.max(top, p.high); if (p.base < 4) low += p.area; else least = Math.min(least, p.base); }
+    if (n < 2 || least > 1e8 || top < .85 * q.high || top > 1.04 * q.high) return true; if (low > .4 * q.area) return false; q.high = Math.max(6, Math.min(q.high, least)); return true;
+  });
+}
+// Some tiles of heights hold single points, or rows of them, that are hundreds of metres off, mostly along cliffs. A point that is far from
+// what lies around it, farther than that differs in itself, takes the middle of its neighbors. Three times, as such points stand together.
+export function calm(t) {
+  const H = k => t[k * 4] * 256 + t[k * 4 + 1] + t[k * 4 + 2] / 256 - 32768, near = [-257, -256, -255, -1, 1, 255, 256, 257], l = new Float64Array(8);
+  for (let n = 0; n < 3; n++) for (let j = 1; j < 255; j++) for (let i = 1; i < 255; i++) { const k = j * 256 + i, v = H(k); if (Math.abs(v - (H(k - 1) + H(k + 1)) / 2) < 40 && Math.abs(v - (H(k - 256) + H(k + 256)) / 2) < 40) continue; for (let e = 0; e < 8; e++) l[e] = H(k + near[e]); l.sort(); const mid = (l[3] + l[4]) / 2; if (Math.abs(v - mid) < 45 + 1.3 * (l[5] - l[2])) continue; const w = Math.max(0, mid + 32768); t[k * 4] = w >> 8; t[k * 4 + 1] = w & 255; t[k * 4 + 2] = (w - Math.floor(w)) * 256; }
+  return t;
+}
 // Where metres from the middle of the map are in the tiles, and back.
 export function frame(lat, lon) {
   const mx = 111320 * Math.cos(lat * RAD), mz = 110940, edge = 85.05;
@@ -78,6 +96,8 @@ export const bitmap = async blob => { const b = await createImageBitmap(blob, { 
 
 // Roads by what they are: how wide, and what the card takes them for. The large ones get lanes.
 const ROADS = { motorway: [15, 8], trunk: [14, 8], primary: [13, 8], secondary: [10.5, 7], tertiary: [8.5, 7], busway: [7, 7], minor: [6, 6], service: [4.2, 6], raceway: [11, 7], rail: [4.6, 5] }, DECKS = 5200, FACES = 560000, SQ = 4096, FINE = 2 * REACH / SQ;
+// What is mown. The rest of what the map calls grass is land as nature has it, and what it calls parks are whole mountains.
+const LAWNS = new Set(['park', 'garden', 'grass', 'golf_course', 'village_green', 'recreation_ground', 'allotments', 'flowerbed', 'shrubbery']);
 // The streets of the town, its parks and pitches, as one byte for every three and a half metres: how far inside a road a place
 // is in the upper half, and in the lower what lies there; the large roads tell how near their middle it is.
 async function streets(g, B, bs, F, flying, town, tell) {
@@ -89,7 +109,7 @@ async function streets(g, B, bs, F, flying, town, tell) {
     const [i0, j0] = [(part & 1) * H, (part >> 1) * H], near = L.filter(({ box: [a, b, c, d] }) => c > i0 - 20 && a < i0 + H + 20 && d > j0 - 20 && b < j0 + H + 20);
     lands.globalCompositeOperation = 'source-over'; lands.fillStyle = '#000'; lands.fillRect(0, 0, H, H); lands.globalCompositeOperation = 'lighten';
     const fill = (color, pick) => { lands.fillStyle = color; for (const { m, tx, ty } of near) for (const f of pick(m)) { if (f.type !== 3) continue; const p = new Path2D(); for (const r of f.parts) { for (let i = 0; i < r.length; i += 2) { const [x, z] = F.back(tx + r[i], ty + r[i + 1], 14); p[i ? 'lineTo' : 'moveTo'](on(x) - i0, on(z) - j0); } p.closePath(); } lands.fill(p, 'evenodd'); } };
-    fill('#f00', m => [...(m.landcover ?? []).filter(f => f.about.class === 'grass'), ...m.park ?? [], ...(m.landuse ?? []).filter(f => f.about.class === 'cemetery')]); fill('#0f0', m => (m.landcover ?? []).filter(f => f.about.class === 'wood')); fill('#00f', m => (m.landuse ?? []).filter(f => ['pitch', 'track', 'playground'].includes(f.about.class)));
+    fill('#f00', m => [...(m.landcover ?? []).filter(f => LAWNS.has(f.about.subclass)), ...(m.landuse ?? []).filter(f => f.about.class === 'cemetery')]); fill('#0f0', m => (m.landcover ?? []).filter(f => f.about.class === 'wood')); fill('#00f', m => (m.landuse ?? []).filter(f => ['pitch', 'track', 'playground'].includes(f.about.class)));
     const b = lands.getImageData(0, 0, H, H).data;
     for (let j = 0; j < H; j++) for (let i = 0, k = j * H * 4, o = (j + j0) * SQ + i0, bare = 0; i < H; i++, k += 4, o++) { if (!(i & 31)) bare = town((i + i0) * FINE - REACH, (j + j0) * FINE - REACH) ? 4 : 0; to[o] = b[k + 2] > 127 ? 3 : b[k + 1] > 127 ? 2 : b[k] > 127 ? 1 : bare; }
     tell('길 그리는 중', .69 + part * .015); await breathe();
@@ -150,9 +170,9 @@ export async function earth(g, { lat, lon }, { tell = () => {}, pixels = bitmap 
   // Towards the poles the tiles cover less and less, so larger ones do.
   const small = Math.round(Math.log2(Math.cos(lat * RAD))), zh = clamp(12 + Math.min(0, small + (Math.abs(lat) > 58 ? 0 : 1)), 8, 12), zm = clamp(11 + Math.min(0, small + 1), 8, 11), reach = Math.min(REACH, 4 * 40075000 * Math.cos(lat * RAD) / 16384), hs = F.range(half + 60, zh), ms = F.range(half, zm), bs = F.range(reach, 14);
   const [H, M, B] = await Promise.all([
-    all(hs, async ([x, y]) => { const r = await get(HEIGHTS(zh, wrapped(x, zh), y)); return r ? pixels(await r.blob()) : null; }, k => { a = k; say(); }),
+    all(hs, async ([x, y]) => { const r = await get(HEIGHTS(zh, wrapped(x, zh), y)); return r ? calm(await pixels(await r.blob())) : null; }, k => { a = k; say(); }),
     all(ms, ([x, y]) => tile(zm, x, y, ['aeroway', 'water', 'landuse', 'landcover', 'place', 'mountain_peak']), k => { b = k; say(); }),
-    all(bs, ([x, y]) => tile(14, x, y, ['building', 'transportation', 'landuse', 'landcover', 'park']), k => { c = k; say(); }),
+    all(bs, ([x, y]) => tile(14, x, y, ['building', 'transportation', 'landuse', 'landcover']), k => { c = k; say(); }),
   ]);
   if (H.every(q => !q)) throw new Error('no heights here');
   tell('지형 만드는 중', .56); await breathe();
@@ -199,7 +219,7 @@ export async function earth(g, { lat, lon }, { tell = () => {}, pixels = bitmap 
     }
     if (k % 6 === 5) { tell('건물 줄이는 중', .58 + .10 * k / bs.length); await breathe(); }
   }
-  const great = towers(plots, lat, lon, REACH); plots = great.plots; guess(plots, lat, lon); tell('건물 줄이는 중', .68); await breathe();
+  plots = husks(plots); const great = towers(plots, lat, lon, REACH); plots = great.plots; guess(plots, lat, lon); tell('건물 줄이는 중', .68); await breathe();
   // Not all of them fit. The large ones stay as they are, and small neighbors become one.
   const most = g.span(39) - DECKS, rank = q => q.area * (q.high + 4) / (1 + ((q.x * q.x + q.z * q.z) / 7e6) ** 1.5) * (q.base > 0 ? 9 : 1); let list = plots;
   if (plots.length > most) {
@@ -221,14 +241,14 @@ export async function earth(g, { lat, lon }, { tell = () => {}, pixels = bitmap 
   const T = new Map(hs.map(([x, y], k) => [x * 65536 + y, H[k]])), at = (px, py) => { const t = T.get((px >> 8) * 65536 + (py >> 8)); if (!t) return 0; const k = ((py & 255) * 256 + (px & 255)) * 4; return t[k] * 256 + t[k + 1] + t[k + 2] / 256 - 32768; };
   const h = new Float32Array(N * N), cols = new Float64Array(N); for (let i = 0; i < N; i++) cols[i] = F.tile((i - N / 2) * CELL, 0, zh)[0] * 256 - .5;
   for (let j = 0; j < N; j++) { const v = F.tile(0, (j - N / 2) * CELL, zh)[1] * 256 - .5, y = Math.floor(v), fy = v - y; for (let i = 0; i < N; i++) { const x = Math.floor(cols[i]), fx = cols[i] - x; h[j * N + i] = (at(x, y) * (1 - fx) + at(x + 1, y) * fx) * (1 - fy) + (at(x, y + 1) * (1 - fx) + at(x + 1, y + 1) * fx) * fy; } if (j % 256 === 255) { tell('지형 만드는 중', .68 + .07 * j / N); await breathe(); } }
-  // A narrow peak on level ground is no hill but a wrong point or a tower, and goes.
-  for (const [R, least] of [[5, 16], [9, 30]]) { const ring = Array.from({ length: 16 }, (_, k) => Math.round(R * Math.sin(k * Math.PI / 8)) * N + Math.round(R * Math.cos(k * Math.PI / 8))); for (let j = R; j < N - R; j++) for (let i = R; i < N - R; i++) { const k = j * N + i, y = h[k]; if (y - h[k + R] < least || y - h[k - R] < least || y - h[k + R * N] < least || y - h[k - R * N] < least) continue; let lo = 1e9, hi = -1e9; for (const o of ring) { const v = h[k + o]; if (v < lo) lo = v; if (v > hi) hi = v; } if (y - hi < least || hi - lo > 26) continue; for (let b = 1 - R; b < R; b++) for (let c = 1 - R; c < R; c++) if (b * b + c * c < R * R) h[k + b * N + c] = Math.min(h[k + b * N + c], hi); } }
-  // The heights were taken from above, so that high houses are hills in them. Around those the ground is cut down to what lies about it.
-  { const S = Math.ceil(REACH / CELL) + 14, W = 2 * S, o = N / 2 - S, near = new Uint8Array(W * W), R = 10; for (const q of plots) { if (q.high < 26 || q.base > 0) continue; const r = (Math.hypot(q.hx, q.hz) + 55) / CELL, x = q.x / CELL + S, z = q.z / CELL + S; for (let j = Math.max(0, Math.ceil(z - r)); j <= Math.min(W - 1, z + r); j++) for (let i = Math.max(0, Math.ceil(x - r)); i <= Math.min(W - 1, x + r); i++) near[j * W + i] = 1; }
+  // A narrow peak on level ground is no hill but a wrong point or a tower, and goes. A hill goes on falling further out.
+  for (const [R, least] of [[5, 16], [9, 30]]) { const round = r => Array.from({ length: 16 }, (_, k) => Math.round(r * Math.sin(k * Math.PI / 8)) * N + Math.round(r * Math.cos(k * Math.PI / 8))), ring = round(R), wide = round(R * 1.7), M = Math.ceil(R * 1.7) + 1; for (let j = M; j < N - M; j++) for (let i = M; i < N - M; i++) { const k = j * N + i, y = h[k]; if (y - h[k + R] < least || y - h[k - R] < least || y - h[k + R * N] < least || y - h[k - R * N] < least) continue; let lo = 1e9, hi = -1e9, near = 0, far = 0; for (const o of ring) { const v = h[k + o]; near += v / 16; if (v < lo) lo = v; if (v > hi) hi = v; } if (y - hi < least || hi - lo > Math.max(26, .5 * (y - hi))) continue; for (const o of wide) far += h[k + o] / 16; if (near - far > .22 * (y - near)) continue; for (let b = 1 - R; b < R; b++) for (let c = 1 - R; c < R; c++) if (b * b + c * c < R * R) h[k + b * N + c] = Math.min(h[k + b * N + c], hi); } }
+  // The heights were taken from above, so that high houses are hills in them. Around those the ground is cut down to what lies about it, though by no more than they are high, and less by slim ones.
+  { const S = Math.ceil(REACH / CELL) + 14, W = 2 * S, o = N / 2 - S, near = new Float32Array(W * W), R = 10; for (const q of plots) { if (q.high < 26 || q.base > 0) continue; const r = (Math.hypot(q.hx, q.hz) + 55) / CELL, x = q.x / CELL + S, z = q.z / CELL + S; for (let j = Math.max(0, Math.ceil(z - r)); j <= Math.min(W - 1, z + r); j++) for (let i = Math.max(0, Math.ceil(x - r)); i <= Math.min(W - 1, x + r); i++) near[j * W + i] = Math.max(near[j * W + i], q.high * Math.min(1, Math.min(q.hx, q.hz) / 28)); }
     // The least of R points to each side, for all at once: the least from the last mark on, and that up to the next one. `up` takes the most instead.
     const E = 2 * R + 1, P = W + 2 * R, l = new Float32Array(P), f = new Float32Array(P), e = new Float32Array(P), run = (a, step, line, up) => { const q = up ? -1 : 1; for (let n = 0; n < W; n++) { l.fill(1e9); for (let i = 0, k = n * line; i < W; i++, k += step) l[i + R] = a[k] * q; for (let i = 0; i < P; i++) f[i] = i % E && f[i - 1] < l[i] ? f[i - 1] : l[i]; for (let i = P - 1; i >= 0; i--) e[i] = i < P - 1 && (i + 1) % E && e[i + 1] < l[i] ? e[i + 1] : l[i]; for (let i = 0, k = n * line; i < W; i++, k += step) a[k] = (e[i] < f[i + 2 * R] ? e[i] : f[i + 2 * R]) * q; } };
     const was = new Float32Array(W * W); for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) was[j * W + i] = h[(j + o) * N + i + o]; const a = was.slice(); run(a, 1, W); run(a, W, 1); run(a, 1, W, true); run(a, W, 1, true);
-    for (let j = 1; j < W - 1; j++) for (let i = 1; i < W - 1; i++) { const k = j * W + i; let s = 0; for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) s += near[k + b * W + c]; if (s) h[(j + o) * N + i + o] = was[k] + (Math.min(was[k], a[k] + 1.5) - was[k]) * s / 9; } }
+    for (let j = 1; j < W - 1; j++) for (let i = 1; i < W - 1; i++) { const k = j * W + i; let s = 0, m = 0; for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) { const v = near[k + b * W + c]; if (v) { s++; m = Math.max(m, v); } } if (s) h[(j + o) * N + i + o] = was[k] - Math.min(Math.max(0, was[k] - a[k] - 1.5), m * 1.1 + 4) * s / 9; } }
   await breathe();
   // Far from the sea the land is let down, and mountains too high for the game are made a little lower.
   let low = 1e9, top = -1e9, wet = 0, dry = 0, lush = 0; for (let k = 0; k < N * N; k++) { if (ocean[k * 4] > 127) { wet++; continue; } const q = h[k]; if (q < low) low = q; if (q > top) top = q; if (sand[k * 4] > 127) dry++; if (green[k * 4] > 127) lush++; }
@@ -268,12 +288,12 @@ export async function earth(g, { lat, lon }, { tell = () => {}, pixels = bitmap 
   // The great ones hang from their towers, and stand on no piers.
   const works = [...spans(lines, list, lat, lon, ground, REACH, (...q) => later.push(q)), ...great.list.map(t => tower(t, ground, (...q) => later.push(q)))].slice(0, g.span(61)); works.forEach((q, k) => new Float32Array(g.memory.buffer, g.at(60) + k * 96, 24).set(q)); new Uint32Array(g.memory.buffer, g.at(62), 1)[0] = works.length;
   const STEP = 11, out = new Float32Array(g.memory.buffer, g.at(38), g.span(39) * STEP), whole = new Uint32Array(g.memory.buffer, g.at(38), g.span(39) * STEP), rings = new Float32Array(g.memory.buffer, g.at(53), g.span(54) * 2); let n = 0, used = 0, spent = 0;
-  for (const q of list) { const foot = ground(q.x, q.z); let least = foot; for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) least = Math.min(least, ground(q.x + a * q.hx * q.c - b * q.hz * q.s, q.z + a * q.hx * q.s + b * q.hz * q.c)); if (foot < 0 || q.gone) continue;
+  for (const q of list) { const foot = ground(q.x, q.z); let least = foot; for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) least = Math.min(least, ground(q.x + a * q.hx * q.c - b * q.hz * q.s, q.z + a * q.hx * q.s + b * q.hz * q.c)); if (q.gone || foot < 0 && !(q.known && q.high > 9)) continue; const base = Math.max(foot, 1); least = Math.max(least, -9);
     // What is nearly a box is one. The rest keeps its corners, as long as there is room for them.
     const p = q.ring && outline(q.ring, clamp(Math.hypot(q.x, q.z) / 2200, 1.1, 3)), own = p && p.length > 2 && spent < FACES - 90000 && used + p.length <= rings.length / 2 && !(p.length === 4 && q.area > .94 * 4 * q.hx * q.hz), k = own ? 1 : q.ring ? Math.sqrt(clamp(q.area / (4 * q.hx * q.hz), .3, 1)) : 1;
     // The card holds only so many triangles.
     spent += own ? 3 * p.length + 6 : 18; if (spent > FACES) break;
-    out.set([q.x, q.z, q.hx * k, q.hz * k, q.c, q.s, q.base > 3 ? foot + q.base : least - 6, foot + q.high], n * STEP); whole.set([used, own ? p.length : 0, q.ink ? q.ink | (FLATS.includes(q.ink) ? 1 << 24 : 0) : 0], n * STEP + 8); if (own) for (const [x, z] of p) rings.set([x, z], used++ * 2); n++; }
+    out.set([q.x, q.z, q.hx * k, q.hz * k, q.c, q.s, q.base > 3 ? base + q.base : least - 6, base + q.high], n * STEP); whole.set([used, own ? p.length : 0, q.ink ? q.ink | (FLATS.includes(q.ink) ? 1 << 24 : 0) : 0], n * STEP + 8); if (own) for (const [x, z] of p) rings.set([x, z], used++ * 2); n++; }
 
 
   // ---- decks of the bridges: from where to where, and how wide. Each stretch is a box to run into, with a pier here and there
@@ -291,7 +311,7 @@ export async function earth(g, { lat, lon }, { tell = () => {}, pixels = bitmap 
   const names = []; M.forEach((m, k) => { for (const f of [...m.place ?? [], ...m.mountain_peak ?? []]) { if (f.type !== 1) continue; const [x, z] = F.back(ms[k][0] + f.parts[0][0], ms[k][1] + f.parts[0][1], zm), s = f.about['name:ko'] ?? f.about['name:en'] ?? f.about['name:latin'] ?? f.about.name, ele = f.about.ele; if (!s || Math.max(Math.abs(x), Math.abs(z)) > 21500 || ground(x, z) < 0) continue; const order = { city: 0, town: 2, suburb: 3, borough: 3, village: 4, quarter: 5, neighbourhood: 6 }[f.about.class] ?? (ele !== undefined ? 2.6 - Math.min(1.5, ele / 2000) : 7); if (order < 7) names.push({ s, x: x / 1000, z: z / 1000, order: order + (f.about.rank ?? 10) * .04 }); } });
   names.sort((a, b) => a.order - b.order); const spots = []; for (const q of names) if (spots.length < 16 && spots.every(e => e.s !== q.s && Math.hypot(e.x - q.x, e.z - q.z) > 3.2)) spots.push(q);
   // How far down snow lies here, and whether it is a desert.
-  const line = lat < -62 ? -700 : clamp(5300 - Math.max(0, Math.abs(lat) - 18) * 82, -500, 5300), cold = clamp(1400 - (line - down) * tight, -4000, 1700), arid = Math.max(clamp((dry / Math.max(1, dry + lush) - .35) * 2, 0, 1), DESERTS.some(([a, b, c, d]) => lat > a && lat < b && lon > c && lon < d) ? clamp(1.25 - 2.2 * lush / Math.max(1, N * N - wet), 0, 1) : 0);
+  const SNOW = [[0, 5000], [18, 5300], [28, 5000], [34, 3100], [46, 2650], [60, 1300], [70, 300], [80, -500], [91, -500]], up = Math.abs(lat), at_ = SNOW.findIndex(q => q[0] > up), [s0, s1] = [SNOW[at_ - 1], SNOW[at_]], line = lat < -62 ? -700 : s0[1] + (s1[1] - s0[1]) * (up - s0[0]) / (s1[0] - s0[0]), cold = clamp(1400 - (line - down) * tight, -4000, 1700), arid = Math.max(clamp((dry / Math.max(1, dry + lush) - .35) * 2, 0, 1), DESERTS.some(([a, b, c, d]) => lat > a && lat < b && lon > c && lon < d) ? clamp(1.25 - 2.2 * lush / Math.max(1, N * N - wet), 0, 1) : 0);
   const seed = 1e6 + (Math.round((lat + 90) * 1e3) * 7919 + Math.round((lon + 180) * 1e3)) % 9e8;
   g.call('real', n, cold, arid * 1000, seed);
   const chart = new Float32Array(g.memory.buffer, g.at(23), 300); spots.forEach((q, k) => chart.set([q.x, q.z, 1.5], 170 + k * 3));
