@@ -189,7 +189,8 @@ pub fn stage(w: &mut World, width: u32, height: u32, ow: u32, oh: u32, mode: u32
         l.count = l.count.wrapping_add(1);
         (l.w, l.h, l.ow, l.oh) = (width, height, ow, oh);
         l.mode = l.mode & 4 | mode;
-        let k = l.count & 31;
+        // When all stands still, the points may look at many more places.
+        let k = if l.show[crate::flock::show::STILL] > 0.5 { l.count & 1023 } else { l.count & 31 };
         (l.jx, l.jy) = (halton(k + 1, 2) - 0.5, halton(k + 1, 3) - 0.5);
         (l.n4, l.n8, l.n16, l.n64) = (4, 8, 16, 64);
         l.nthings = 0;
@@ -575,6 +576,21 @@ const REAR: V3 = V3 { x: 0.0, y: 0.02, z: 1.95 };
 
 pub fn place(w: &mut World) {
     let World { live, bench, game: g, land, .. } = w;
+    (live.bird_root, live.bird_tris, live.bird_lo, live.bird_hi) = (bench.root[jet::SIMPLE], bench.tris[jet::SIMPLE], bench.lo[jet::SIMPLE], bench.hi[jet::SIMPLE]);
+    if live.show[crate::flock::show::EYE] > 0.5 {
+        use crate::flock::show::*;
+        // The show has an eye of its own.
+        let q = &live.show;
+        (g.anchor, g.off, g.fov) = (v3(q[EYE_AT], q[EYE_AT + 1], q[EYE_AT + 2]), ZERO, q[FOV]);
+        live.cam = M34::facing(v3(q[EYE_TO], q[EYE_TO + 1], q[EYE_TO + 2]), UP).then(&M34::roll(q[LEAN]));
+    }
+    if live.show[crate::flock::show::SUN] > 0.5 {
+        let q = &live.show[crate::flock::show::SUN + 1..];
+        let (e, a) = (q[0] * DEG, q[1] * DEG);
+        live.sun = v3(cos(e) * sin(a), sin(e), -cos(e) * cos(a));
+        live.night = q[2];
+        live.cover = live.cover_own + live.show[crate::flock::show::COVER];
+    }
     let reset = g.reset;
     // The last camera, and this one.
     live.was = live.cam_drawn;

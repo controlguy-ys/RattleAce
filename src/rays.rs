@@ -21,7 +21,7 @@ pub struct Hit {
 }
 
 #[inline(always)]
-fn enter(lo: V3, hi: V3, o: V3, inv: V3, t: f32) -> f32 {
+pub fn enter(lo: V3, hi: V3, o: V3, inv: V3, t: f32) -> f32 {
     let (ax, bx) = ((lo.x - o.x) * inv.x, (hi.x - o.x) * inv.x);
     let (ay, by) = ((lo.y - o.y) * inv.y, (hi.y - o.y) * inv.y);
     let (az, bz) = ((lo.z - o.z) * inv.z, (hi.z - o.z) * inv.z);
@@ -30,7 +30,7 @@ fn enter(lo: V3, hi: V3, o: V3, inv: V3, t: f32) -> f32 {
     if near <= far { near } else { 1e30 }
 }
 #[inline(always)]
-fn over(d: V3) -> V3 {
+pub fn over(d: V3) -> V3 {
     let q = |x: f32| 1.0 / if abs(x) < 1e-9 { if x < 0.0 { -1e-9 } else { 1e-9 } } else { x };
     v3(q(d.x), q(d.y), q(d.z))
 }

@@ -1,5 +1,5 @@
 //! The great bridges and towers of real places: what hangs from cables, stays and arches, and towers of lattice and
-//! concrete. web/v23/works.js finds out where they stand and how large they are; here they get their shape.
+//! concrete. web/v24/works.js finds out where they stand and how large they are; here they get their shape.
 
 use crate::math::*;
 use crate::mesh::*;

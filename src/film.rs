@@ -32,7 +32,9 @@ pub fn clouds(w: &World, p: &mut Pix, x: u32, y: u32) {
     if x >= cw || y >= (l.h + 1) >> 1 {
         return;
     }
-    let (ex, ey) = (min(fl(x * 2 + (l.count & 1)), fl(l.w - 1)), min(fl(y * 2 + (l.count >> 1 & 1)), fl(l.h - 1)));
+    // While time stands still, the turns must not go along with the shifts within a point, or they show as a grid.
+    let turn = if l.show[crate::flock::show::STILL] > 0.5 { hash2(l.count as i32, 5) >> 7 } else { l.count };
+    let (ex, ey) = (min(fl(x * 2 + (turn & 1)), fl(l.w - 1)), min(fl(y * 2 + (turn >> 1 & 1)), fl(l.h - 1)));
     let i = (ey as i32 as u32 * l.w + ex as i32 as u32) as usize;
     let q = p.seen[i];
     let t = if q[3] & 15 == VOID { 90000.0 } else { f32::from_bits(q[0]) };
@@ -381,7 +383,7 @@ pub fn compose(w: &World, p: &mut Pix, x: u32, y: u32) {
         let f0 = mix3(v3(0.04, 0.04, 0.04), s.color, s.metal);
         let nl = max(s.n.dot(l.sun), 0.0);
         let cv = max(v.dot(s.n), 0.0);
-        let own = if s.kind == THING { soft } else { mix3(l.sky_low, l.sky_up, s.n.y * 0.5 + 0.5) * s.open };
+        let own = if s.kind == THING || l.show[crate::flock::show::STILL] > 0.5 { soft } else { mix3(l.sky_low, l.sky_up, s.n.y * 0.5 + 0.5) * s.open };
         c = s.color * (1.0 - s.metal) * (light * (nl / PI) + own);
         let f = fresnel(f0, cv, s.rough);
         if s.kind == THING {
@@ -490,6 +492,8 @@ fn smog(w: &World, d: V3, far: f32) -> (V3, f32) {
     let (y0, y1) = (max(o.y + d.y * t0, 0.0), max(o.y + d.y * t1, 0.0));
     let (e0, e1) = (gpu_exp(-y0 / H), gpu_exp(-y1 / H));
     let long = if abs(y1 - y0) < 2.0 { e0 * (t1 - t0) } else { (e0 - e1) * H * (t1 - t0) / (y1 - y0) };
+    // It thins out towards its rim, so that it never looks like a jar.
+    let long = long * smooth(0.0, 0.75, q * q / (a * 25_000_000.0));
     let clear = gpu_exp(-long * (1.0 / 3400.0) * l.night);
     // Where most of it is: near the lower end.
     let m = if y0 < y1 { t0 + (t1 - t0) * 0.25 } else { t0 + (t1 - t0) * 0.75 };
@@ -592,6 +596,10 @@ pub fn steady(w: &World, p: &mut Pix, x: u32, y: u32) {
         let h = if r > 1.0 { mean + e * (1.0 / r) } else { h };
         let speed = (mx * mx + my * my).sqrt();
         let s = clamp(0.055 + 0.0022 * speed, 0.055, 0.16) * mix(0.20, 1.0, top * top);
+        // What something nearer hid a moment ago has no past of its own, only that of what was before it.
+        let (gx, gy) = (clamp((hx + 0.5) * kx, 0.0, fl(l.w - 1)), clamp((hy + 0.5) * ky, 0.0, fl(l.h - 1)));
+        let near = f32::from_bits(p.was[old][(gy as i32 as u32 * l.w + gx as i32 as u32) as usize][0]);
+        let s = if l.mode & 16 == 0 && near < best * 0.80 { 0.45 } else { s };
         out = mix3(h, c, s);
     }
     p.whole[now][(y * l.ow + x) as usize] = put(max3(join(out), ZERO), 1.0);

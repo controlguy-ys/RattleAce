@@ -5,7 +5,9 @@
 
 mod air;
 mod cloud;
+mod deep;
 mod film;
+mod flock;
 mod frame;
 mod gpu;
 mod hangar;
@@ -48,6 +50,8 @@ pub struct World {
     pub paint: Paint,
     pub shapes: mesh::Shapes,
     pub land: land::Land,
+    /// The flock of the show, which only the card fills in.
+    pub swarm: flock::Swarm,
     // The card carves this itself.
     pub sky: cloud::Sky,
     // Stays with the processor.
@@ -59,10 +63,10 @@ pub struct World {
     pub kinds: [u32; jet::MOST],
     /// The weather that the page asks for: 0 as the flight has it, 1 dry, 2 rain, 3 a storm.
     pub weather: u32,
-    /// A mission for a real place, laid out by web/v23/sortie.js: its number, how many posts, fighters at first and
+    /// A mission for a real place, laid out by web/v24/sortie.js: its number, how many posts, fighters at first and
     /// later, where it is about (5..8), where one begins in the air and which way (8..12), how many cruise missiles,
     /// the sun and clouds and night (13..17), whence the missiles come; from 24 on six numbers for each post. With 99 as
-    /// its number a free flight begins in the air at that place and in that light, as web/v23/cities.js has it.
+    /// its number a free flight begins in the air at that place and in that light, as web/v24/cities.js has it.
     pub plan: [f32; 260],
     pub game: game::Game,
     /// How things stood half way through the mission.
@@ -100,6 +104,17 @@ pub fn api_span(w: &mut World, what: u32) -> usize {
         10 => place!(w, w.game.report),
         11 => w.live.npuffs,
         52 => w.live.nballs,
+        // The numbers of the show, and where in the picture's memory the places of the flock are.
+        63 => place!(w, w.live.show),
+        64 => std::mem::offset_of!(Pix, flock),
+        68 => place!(w, w.swarm),
+        72 => w.live.count as usize,
+        69 => std::mem::offset_of!(flock::Swarm, boxes),
+        70 => std::mem::offset_of!(flock::Swarm, lead),
+        71 => std::mem::offset_of!(flock::Swarm, goal),
+        65 => flock::BIRDS,
+        66 => w.live.bird_tris as usize,
+        67 => w.bench.first[jet::SIMPLE] as usize,
         12 => place!(w, w.sea),
         13 => kern::IN,
         14 => kern::OUT,
@@ -212,7 +227,7 @@ pub fn api_hear(w: &mut World, n: u32) {
 pub fn api_dress(w: &mut World, mine: u32, mission: u32) -> u32 {
     scene::dress(w, mine, mission)
 }
-/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v23/core.js for the order.
+/// Numbers of a type that the page draws and shows, in thousandths. See `TYPE` in web/v24/core.js for the order.
 #[inline(never)]
 pub fn api_type(_w: &mut World, k: u32, what: u32) -> i32 {
     let (p, s) = (hangar::plan(k), hangar::spec(k));
@@ -260,6 +275,18 @@ kernels! {
     api_k_spread = film::spread, Pix, n;
     api_k_meter = film::meter, Pix;
     api_k_develop = film::develop, Pix;
+    api_k_fly = flock::fly, Pix;
+    api_k_key = flock::key, Pix;
+    api_k_swap = flock::swap, Pix, n;
+    api_k_lead = flock::lead, Pix;
+    api_k_wrap = flock::wrap, Pix, n;
+    api_k_spot = flock::spot, Pix;
+    api_k_plume = flock::plume, Pix;
+    api_k_shadow = flock::shadow, Pix;
+    api_k_glance = flock::glance, Pix;
+    api_k_deep = deep::deep, Pix;
+    api_k_pile = deep::pile, Pix;
+    api_k_peel = deep::peel, Pix;
 }
 #[inline(never)]
 pub fn api_v_puff(w: &World, at: u32, nth: u32) {
@@ -299,10 +326,10 @@ fn main() {
         api_hear(w, n as u32);
         api_stage(w, 8, 8, 8, 8, 0);
         println!("{}", api_command(w, 0, 0, 0, 0));
-        for f in [api_k_sky, api_k_env, api_k_haze, api_k_see, api_k_coat, api_k_earth, api_k_sun, api_k_soft, api_k_shine, api_k_blend, api_k_clouds, api_k_drift, api_k_compose, api_k_steady, api_k_meter, api_k_develop] {
+        for f in [api_k_sky, api_k_env, api_k_haze, api_k_see, api_k_coat, api_k_earth, api_k_sun, api_k_soft, api_k_shine, api_k_blend, api_k_clouds, api_k_drift, api_k_compose, api_k_steady, api_k_meter, api_k_develop, api_k_fly, api_k_key, api_k_lead, api_k_spot, api_k_plume, api_k_shadow, api_k_glance, api_k_deep, api_k_pile, api_k_peel] {
             f(w, p, n as u32, n as u32);
         }
-        for f in [api_k_roll, api_k_calm, api_k_shrink, api_k_spread] {
+        for f in [api_k_roll, api_k_calm, api_k_shrink, api_k_spread, api_k_swap, api_k_wrap] {
             f(w, p, n as u32, n as u32, 0);
         }
         api_k_carve(w, b, 0, 0);

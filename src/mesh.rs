@@ -111,6 +111,9 @@ pub struct Shapes {
 #[repr(C)]
 pub struct Bench {
     pub root: [u32; MAX_MESHES],
+    /// The first triangle of each, and how many it has.
+    pub first: [u32; MAX_MESHES],
+    pub tris: [u32; MAX_MESHES],
     pub lo: [V3; MAX_MESHES],
     pub hi: [V3; MAX_MESHES],
     pub nnodes: usize,
@@ -535,6 +538,7 @@ impl Bench {
                 mat: ink[1],
             };
         }
+        (self.first[id], self.tris[id]) = (base, n as u32);
         self.ntris += n;
         self.nmesh = self.nmesh.max(id + 1);
     }

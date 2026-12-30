@@ -21,12 +21,12 @@ export function wrap(x, base, land) {
   };
   return g;
 }
-export async function load({ dir = 'v23/', progress = () => {} } = {}) {
+export async function load({ dir = 'v24/', progress = () => {} } = {}) {
   const get = async (f, kind) => { const r = await fetch(dir + f); if (!r.ok) throw new Error('missing ' + f); return r[kind](); };
   const [bytes, kernels, land] = await Promise.all([get('ace.wasm', 'arrayBuffer'), get('kernels.json', 'json'), get('land.png', 'blob').then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }))]);
   progress('files');
   const x = (await WebAssembly.instantiate(bytes, { env: { panic: i => { throw new Error('rattle panic ' + i); } } })).instance.exports, base = Math.ceil(x.heapBase.value / 4096) * 4096;
   x.memory.grow(Math.ceil((base + Number(x.size()) - x.memory.buffer.byteLength) / 65536) + 1);
   const picture = to => { const c = new OffscreenCanvas(2048, 2048), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(land, 0, 0); to.set(g.getImageData(0, 0, 2048, 2048).data); };
-  return Object.assign(wrap(x, base, picture), { kernels });
+  return Object.assign(wrap(x, base, picture), { kernels, more: () => get('show.json', 'json') });
 }

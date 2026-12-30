@@ -88,10 +88,15 @@ fn ink(w: &World, who: u32, k: u32) -> u32 {
 #[inline(always)]
 pub fn thing<const FULL: bool>(w: &World, id: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> Spot {
     let q = &w.live.things[id as usize];
+    skin::<FULL>(w, v3(q.rx[0], q.rx[1], q.rx[2]), v3(q.ry[0], q.ry[1], q.ry[2]), v3(q.rz[0], q.rz[1], q.rz[2]), q.glow, q.flags, tri, u, v, d, size)
+}
+/// The same for anything whose axes are known.
+#[inline(always)]
+pub fn skin<const FULL: bool>(w: &World, rx: V3, ry: V3, rz: V3, lit: f32, flags: u32, tri: u32, u: f32, v: f32, d: V3, size: f32) -> Spot {
     let (t, f) = (&w.shapes.tris[tri as usize], &w.shapes.faces[tri as usize]);
     let c = 1.0 - u - v;
     let mut ln = unfold(f.n[0]) * c + unfold(f.n[1]) * u + unfold(f.n[2]) * v;
-    let turn = |l: V3| v3(q.rx[0] * l.x + q.ry[0] * l.y + q.rz[0] * l.z, q.rx[1] * l.x + q.ry[1] * l.y + q.rz[1] * l.z, q.rx[2] * l.x + q.ry[2] * l.y + q.rz[2] * l.z).norm();
+    let turn = |l: V3| (rx * l.x + ry * l.y + rz * l.z).norm();
     let mut n = turn(ln);
     let g = turn(t.e.cross(t.f));
     let g = if g.dot(d) > 0.0 { -g } else { g };
@@ -160,7 +165,7 @@ pub fn thing<const FULL: bool>(w: &World, id: u32, tri: u32, u: f32, v: f32, d: 
             s.rough = 0.55;
             // Deep in the pipe it is hottest.
             s.metal = 0.6;
-            let hot = q.glow;
+            let hot = lit;
             if hot > 0.01 {
                 s.color = mix3(s.color, v3(1.0, 0.36, 0.10), min(hot, 1.0));
                 s.glow = hot * hot * 14.0;
@@ -298,7 +303,7 @@ pub fn thing<const FULL: bool>(w: &World, id: u32, tri: u32, u: f32, v: f32, d: 
             curtain(w, &mut s, f.color, across, p, size);
         }
     }
-    if q.flags & flag::TOWN != 0 && (m == mat::HOUSE || m == mat::TOWER) && abs(ln.y) < 0.5 && long > 7.0 && w.live.night > 0.0 {
+    if flags & flag::TOWN != 0 && (m == mat::HOUSE || m == mat::TOWER) && abs(ln.y) < 0.5 && long > 7.0 && w.live.night > 0.0 {
         // Tubes of light along the corners and the upper edges of some, and bright shops at the foot.
         let own = hash2(f.color as i32, (high * 8.0) as i32);
         let half = max(0.30, size * 0.55);
@@ -317,7 +322,7 @@ pub fn thing<const FULL: bool>(w: &World, id: u32, tri: u32, u: f32, v: f32, d: 
             s.glow = max(s.glow, k * 1.1);
         }
     }
-    if q.flags & flag::TOWN != 0 {
+    if flags & flag::TOWN != 0 {
         // Soot and embers where something hit.
         let at = p + v3(1600.0, 0.0, 12000.0);
         let mut k = 0;
@@ -360,7 +365,7 @@ pub fn thing<const FULL: bool>(w: &World, id: u32, tri: u32, u: f32, v: f32, d: 
             s.rough = mix(s.rough, min(s.rough, if painted { 0.24 } else { 0.46 }), k);
         }
     }
-    if q.flags & flag::BURNT != 0 {
+    if flags & flag::BURNT != 0 {
         let (e, b) = noise(w, p.x * 0.3, p.y * 0.3, p.z * 0.3);
         let (e2, b2) = noise(w, p.x * 0.031, p.y * 0.031 + 0.4, p.z * 0.031);
         let k = smooth(0.38, 0.62, e * 0.45 + e2 * 0.55);
@@ -368,7 +373,7 @@ pub fn thing<const FULL: bool>(w: &World, id: u32, tri: u32, u: f32, v: f32, d: 
         s.rough = 0.85;
         s.metal = 0.0;
         // Embers in some places only, and the rest is soot.
-        let hot = smooth(0.72, 0.92, b * 0.50 + b2 * 0.62) * sat(q.glow * 1.5);
+        let hot = smooth(0.72, 0.92, b * 0.50 + b2 * 0.62) * sat(lit * 1.5);
         if hot > 0.0 {
             s.color = mix3(s.color, v3(1.0, 0.27 + 0.20 * hot, 0.05), hot);
             s.glow = hot * hot * 2.2;

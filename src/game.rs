@@ -901,6 +901,7 @@ pub fn weather(w: &mut World) {
     l.wet = if sky > 0 { 1.0 } else { 0.0 };
     l.snow = if sky > 0 && c.cold > 1500.0 { 1.0 } else { 0.0 };
     l.cover = w.game.cover + [0.0f32, 0.30, 0.36][sky.min(2) as usize];
+    l.cover_own = l.cover;
     l.haze = [1.0f32, 3.0, 3.8][sky.min(2) as usize];
     l.sea_w.x = [0.7f32, 1.0, 1.25][sky.min(2) as usize];
     // How high the swell runs.

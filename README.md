@@ -19,9 +19,26 @@
 | ![시드니 하버브리지](docs/sydney.jpg) | ![도쿄타워](docs/tokyo.jpg) |
 | ![리우의 그리스도상](docs/rio.jpg) | ![런던 타워 브리지](docs/london.jpg) |
 
+## 쇼
+
+첫 화면의 **쇼**는 이 렌더러의 한계를 보여 주는 2분 27초짜리 상영이다. 장마다 따로 볼 수도 있다.
+
+| | |
+|---|---|
+| ![13만 대가 만든 전투기](docs/show_jet.jpg) | ![멈춘 시간](docs/show_still.jpg) |
+| ![노을 속의 터널](docs/show_tube.jpg) | ![도시 위의 지구](docs/show_globe.jpg) |
+
+- **전투기 131,072대.** 한 대가 삼각형 2,566개짜리 실제 모양이라 모두 3억 3,600만 개다. 매 프레임 그래픽카드가 한 대씩 조종하고, 전체를 감싸는 탐색 나무를 새로 만들어 모든 점에서 광선을 쏜다. 그림자와 바다에 비친 모습도 광선이다.
+- **시간 정지.** 멈춘 동안 빛이 다섯 번까지 튀는 길을 따라가 계속 쌓는다. 오래 둘수록 깨끗해진다.
+- **화면 분해.** 거리, 방향, 재질, 햇빛, 튄 빛, 거울 빛, 광선이 나무를 탐색한 횟수를 따로 본다.
+
+끌면 시점이 돌고, Space는 시간 정지, 좌우 화살표는 앞뒤 장, 숫자 0~8은 화면 분해, Esc는 나가기다.
+
+정렬에 원자 연산을 쓰지 않는다. 나무는 순서가 조금 낡아도 틀리지 않고 느려질 뿐이므로, 정렬은 여러 프레임에 나누고 상자만 매번 다시 잰다. [src/flock.rs](src/flock.rs), [src/deep.rs](src/deep.rs)
+
 ## 실행
 
-빌드한 파일이 `web/v23`에 들어 있어 Node.js만 있으면 된다.
+빌드한 파일이 `web/v24`에 들어 있어 Node.js만 있으면 된다.
 
 ```
 node tools/serve.mjs
@@ -212,10 +229,12 @@ src/*.rs ─ Rattle 컴파일러(WSL) ─ IR ─┬─ backend/ir2wasm.mjs ─ W
 | `spots.rs` | 도시 밖의 장소: 모델, 배치, 충돌용 상자, 배와 여객기의 길 |
 | `town.rs` | 도시: 거리, 탑, 간판, 다리와 충돌용 상자, 건물 사이에서 빠져나갈 길 찾기. 실제 도시의 윤곽, 다리, 에펠탑 |
 | `works.rs` | 실제 장소의 큰 다리와 탑의 모양: 케이블, 아치, 트러스, 철탑 |
-| `web/v23/real.js` | 실제 장소: 지도 타일을 읽어 지형, 건물 윤곽, 모르는 높이, 도로와 다리를 게임의 메모리에 쓴다 |
-| `web/v23/cities.js`, `world/` | 세계 탭의 도시들: 무엇을 어느 쪽에서 보며 도착하는지, 카드의 사진 |
-| `web/v23/synth.js`, `sound.js` | 효과음: 폭발, 발사, 기총, 금속, 엔진 등 46가지를 잡음과 음으로 한 점씩 깎는 부분(페이지가 뜬 뒤 따로 계산) / 거리, 방향, 도플러, 조종석 유리, 메아리를 입혀 트는 부분과 음악 |
-| `web/v23/works.js`, `marks.js` | 큰 다리와 탑: 표(`marks.js`)를 지도에서 찾은 다리에 맞춰 주탑, 상판 높이, 충돌용 상자를 정한다 |
+| `web/v24/real.js` | 실제 장소: 지도 타일을 읽어 지형, 건물 윤곽, 모르는 높이, 도로와 다리를 게임의 메모리에 쓴다 |
+| `web/v24/cities.js`, `world/` | 세계 탭의 도시들: 무엇을 어느 쪽에서 보며 도착하는지, 카드의 사진 |
+| `web/v24/synth.js`, `sound.js` | 효과음: 폭발, 발사, 기총, 금속, 엔진 등 46가지를 잡음과 음으로 한 점씩 깎는 부분(페이지가 뜬 뒤 따로 계산) / 거리, 방향, 도플러, 조종석 유리, 메아리를 입혀 트는 부분과 음악 |
+| `src/flock.rs`, `src/deep.rs` | 쇼: 군무의 조종, 정렬, 탐색 나무, 광선 / 경로추적 정지 화면과 화면 분해 |
+| `web/v24/demo.js`, `mask.js` | 쇼의 장면: 대형, 카메라, 해, 순서 / 지구의 육지 자리. 쇼에만 쓰는 커널은 `show.json`에 따로 있어 처음 볼 때 받는다 |
+| `web/v24/works.js`, `marks.js` | 큰 다리와 탑: 표(`marks.js`)를 지도에서 찾은 다리에 맞춰 주탑, 상판 높이, 충돌용 상자를 정한다 |
 | `hangar.rs` | 기체 18종의 선과 성능표 |
 | `isle.rs`, `make_land.rs`, `places.rs` | 섬을 만드는 잡음과 빗물 침식, 번호로 섬 만들기 / 빌드할 때 기본 섬을 한 번 만든다(물방울 310만 개) / 장소와 섬의 지도 |
 
@@ -246,7 +265,7 @@ bash build.sh                                # 나머지
 
 `--unproved` 빌드이므로 Rattle의 안전성 증명은 적용되지 않는다.
 
-웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v23` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
+웹에 올릴 때는 커밋한 뒤 `bash tools/pages.sh`를 돌린다. 파일을 바꿨으면 `web/v24` 폴더 번호를 올린다(브라우저가 옛 파일을 기억한다).
 
 ## 시험
 
@@ -283,7 +302,7 @@ bash build.sh                                # 나머지
 | `bash tools/same.sh 옛.wasm` | 혼자 하는 임무 31판이 옛 빌드와 모든 순간 같은지 비교 |
 | `node tools/crew.mjs 포트 W H 출력` | 친구 일곱과 편대로 나는 장면과 GPU 시간 |
 | `node tools/ground.mjs` | 활주로에서 속도별 러더 조향과 기울기 확인 |
-| `bash tools/check.sh [win half keys arms mouse pad padmap rudder touch thumbs city world hangar isle weather stall earth cities sortie crew lesson giants besides sounds noises]` | 실제 페이지에서 승리, 중간 지점 재개, 키보드의 모든 키, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`), 기체 고르기(`hangar`), 섬 번호(`isle`), 날씨(`weather`), 실속(`stall`), 실제 장소(`earth`), 세계 탭(`cities`), 그곳의 임무(`sortie`, 셋 다 인터넷 필요), 도색과 계기와 편대(`crew`), 훈련(`lesson`), 거대 병기와 보조 목표와 별(`giants`), 상황마다 나야 할 소리(`sounds`, `noises`) 확인 |
+| `bash tools/check.sh [win half keys arms mouse pad padmap rudder touch thumbs city world hangar isle weather stall earth cities sortie crew lesson giants besides sounds noises show]` | 실제 페이지에서 승리, 중간 지점 재개, 키보드의 모든 키, 잠금 없는 마우스, 게임패드(가짜 장치), 러더, 터치 조작(`touch`, `thumbs`), 도심 임무(`city`), 코스와 지도와 장소(`world`), 기체 고르기(`hangar`), 섬 번호(`isle`), 날씨(`weather`), 실속(`stall`), 실제 장소(`earth`), 세계 탭(`cities`), 그곳의 임무(`sortie`, 셋 다 인터넷 필요), 도색과 계기와 편대(`crew`), 훈련(`lesson`), 거대 병기와 보조 목표와 별(`giants`), 상황마다 나야 할 소리(`sounds`, `noises`) 확인 |
 | `node tools/view.mjs 포트 JSON`, `node tools/fight.mjs 포트 W H 출력` | 장면 촬영, 미사일 격추 촬영 |
 | `node tools/cost.mjs 포트 W H 배율 임무:시점` | 패스별 GPU 시간(다른 것과 함께 돌리지 말 것) |
 | `node tools/ear.mjs 포트 [서버포트] [이름] [nomusic]` | 실제 페이지에서 비행하며 나는 소리를 녹음해 `out/ears`에 WAV와 스펙트럼으로 남기고, 장면마다 귀에 들리는 크기와 깨짐을 잰다. 옛 `web/`를 다른 포트에 띄우면 전후를 비교할 수 있다 |
@@ -292,4 +311,4 @@ bash build.sh                                # 나머지
 
 ## 다른 저작물
 
-`web/v23/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.
+`web/v24/ace.wasm`에는 Rattle 표준 라이브러리의 일부가 컴파일되어 들어 있다. 그 라이선스(Apache-2.0)와 고지는 `third_party/rattle`에 있다.

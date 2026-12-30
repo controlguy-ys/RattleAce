@@ -59,6 +59,7 @@ pub struct Pix {
     /// The sea: its waves on the way to being summed, and its slopes at the four corners of each cell.
     pub swell: [[[f32; 2]; crate::sea::M * crate::sea::M * 3]; 2],
     pub slope: [[u32; 2]; crate::sea::M * crate::sea::M * 3],
+    pub flock: crate::flock::Flock,
 }
 
 // ---------------------------------------------------------------- small things
@@ -87,14 +88,14 @@ pub fn dice(x: u32, y: u32, count: u32, salt: u32) -> (f32, f32) {
     (fract(fract(a) + c * 0.7548777), fract(fract(b) + c * 0.5698403))
 }
 #[inline(always)]
-fn across(n: V3) -> (V3, V3) {
+pub fn across(n: V3) -> (V3, V3) {
     let s = if n.z >= 0.0 { 1.0 } else { -1.0 };
     let a = -1.0 / (s + n.z);
     let b = n.x * n.y * a;
     (v3(1.0 + s * n.x * n.x * a, s * b, -s * n.x), v3(b, s + n.y * n.y * a, -n.y))
 }
 #[inline(always)]
-fn scatter(n: V3, q: (f32, f32)) -> V3 {
+pub fn scatter(n: V3, q: (f32, f32)) -> V3 {
     let (u, v) = across(n);
     let (r, a) = (q.0.sqrt(), TAU * q.1);
     (u * (r * gpu_cos(a)) + v * (r * gpu_sin(a)) + n * max(1.0 - q.0, 0.0).sqrt()).norm()
@@ -105,7 +106,7 @@ pub fn mirror(d: V3, n: V3) -> V3 {
 }
 /// A normal of the small facets of a rough surface.
 #[inline(always)]
-fn facet(n: V3, rough: f32, q: (f32, f32)) -> V3 {
+pub fn facet(n: V3, rough: f32, q: (f32, f32)) -> V3 {
     let (u, v) = across(n);
     let a = rough * rough;
     let q0 = q.0 * 0.92;
@@ -349,7 +350,7 @@ pub fn see(w: &World, p: &mut Pix, x: u32, y: u32) {
 const BARE: Spot = Spot { n: UP, color: ZERO, rough: 1.0, metal: 0.0, glow: 0.0, open: 1.0 };
 /// Notes what a point of the picture is like.
 #[inline(always)]
-fn leave(p: &mut Pix, i: usize, t: f32, kind: u32, s: &Spot) {
+pub fn leave(p: &mut Pix, i: usize, t: f32, kind: u32, s: &Spot) {
     let c = pack(v3(max(s.color.x, 0.0).sqrt(), max(s.color.y, 0.0).sqrt(), max(s.color.z, 0.0).sqrt()));
     p.seen[i] = [t.to_bits(), fold(s.n), c | ((sat(s.rough) * 255.0 + 0.5) as i32 as u32) << 24, kind | ((s.metal * 15.0 + 0.5) as i32 as u32) << 4 | ((sat(s.open) * 255.0) as i32 as u32) << 8 | gpu_half(s.glow, 0.0) << 16];
 }
@@ -358,7 +359,7 @@ pub fn coat(w: &World, p: &mut Pix, x: u32, y: u32) {
     let l = &w.live;
     let i = (y * l.w + x) as usize;
     let q = p.raw[i];
-    if q[1] != THING {
+    if q[1] != THING || q[2] & crate::flock::BIRD != 0 {
         return;
     }
     let (t, at) = (f32::from_bits(q[0]), p.calm[0][i]);

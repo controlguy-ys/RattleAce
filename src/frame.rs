@@ -148,6 +148,14 @@ pub struct Live {
     pub nballs: usize,
     /// The great waves: how far each turns in a metre to the east and to the south, how high it is, and where it stands.
     pub swell: [[f32; 4]; 5],
+    /// What the page asks of the show, see `show` in src/flock.rs, and the mesh that all in the flock have.
+    pub show: [f32; 48],
+    /// The clouds as the weather has them.
+    pub cover_own: f32,
+    pub bird_root: u32,
+    pub bird_tris: u32,
+    pub bird_lo: V3,
+    pub bird_hi: V3,
     /// Ships under way, two entries for each: place and heading, then half its length and width, speed, and how much it stirs.
     pub wakes: [[f32; 4]; WAKES * 2],
     pub nwakes: u32,
